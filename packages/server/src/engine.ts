@@ -86,12 +86,19 @@ export function createEngine(deps: EngineDeps): Engine {
   ): Promise<{ done: Promise<void> }> {
     const runner = deps.runners()[rule.agent]
     const token = tokens.issue(run.id, rule)
-    const renew = setInterval(
-      () => {
-        store.renewLease(run.id, limits().leaseSeconds).catch((e: unknown) => log(String(e)))
-      },
-      (limits().leaseSeconds * 1000) / 3,
-    )
+    // The interval is read again each time: a fixed one outlives a shorter lease saved on the
+    // General page, and the Run expires while its agent is still alive.
+    let renew: NodeJS.Timeout
+    const scheduleRenew = (): void => {
+      renew = setTimeout(
+        () => {
+          store.renewLease(run.id, limits().leaseSeconds).catch((e: unknown) => log(String(e)))
+          scheduleRenew()
+        },
+        (limits().leaseSeconds * 1000) / 3,
+      )
+    }
+    scheduleRenew()
     const logPath = join(deps.logDir, `${run.id}.log`)
     let exit: Promise<RunExit>
     try {
@@ -138,7 +145,7 @@ export function createEngine(deps: EngineDeps): Engine {
     return {
       done: exit.then(async (result) => {
         agents.delete(run.id)
-        clearInterval(renew)
+        clearTimeout(renew)
         tokens.revoke(run.id)
         deps.approvals.drop(run.id)
         if (result.denials !== undefined)

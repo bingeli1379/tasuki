@@ -72,7 +72,7 @@
 ## Lease 與當機復原
 
 - Run 建立時帶 `leaseUntil = now + leaseSeconds`（草稿：120 秒）。
-- 執行中每 `leaseSeconds / 3` 續約一次。
+- 執行中每 `leaseSeconds / 3` 續約一次。每次續約都重讀 `leaseSeconds`，在 General 頁改短之後，跑著的 Run 下一次就照新的間隔續，不會在 agent 還活著時過期。
 - 每次 Poller tick 掃描：`state = running` 且 `leaseUntil < now` 的 Run，標成 `abandoned` 並結束，同一台機器上殘留的 process 一併終止。
 - 啟動時先跑同一輪掃描。
 

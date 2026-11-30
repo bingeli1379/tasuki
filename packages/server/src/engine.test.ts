@@ -25,7 +25,7 @@ import {
 import { appendFileSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import { createLiveInstance } from './instance'
 import type { LiveAgents } from './agent-settings'
 import { createApprovals } from './approvals'
@@ -248,6 +248,8 @@ function setup(
   }
   const logs: string[] = []
   const beats: Heartbeat[] = []
+  // Saved on the General page while the engine runs.
+  const lease = { seconds: 120 }
   const engine = (rules: Rule[] | ReturnType<typeof liveFlow> = [split], maxConcurrentRuns = 2) =>
     createEngine({
       tracker: {
@@ -261,7 +263,7 @@ function setup(
       flow: Array.isArray(rules) ? liveFlow(rules) : rules,
       limits: () => ({
         maxConcurrentRuns,
-        leaseSeconds: 120,
+        leaseSeconds: lease.seconds,
         defaultMaxAttempts: 3,
         softGraceSeconds: 300,
         hardGraceSeconds: 10,
@@ -318,6 +320,7 @@ function setup(
     now,
     logs,
     beats,
+    lease,
     logDir,
     storeDb,
     trackerDb,
@@ -1236,6 +1239,20 @@ describe('lease expiry (stop-and-recovery.md, D38)', () => {
     expect((await second.tracker.comments(item.ref))[0]?.body).toBe(
       'Rule `split`, attempt 1: the agent stopped answering. Moved **Splitting** → **Ready to Split** to try again.',
     )
+  })
+
+  it('renews on a lease shortened while the Run goes, before the old interval comes round', async () => {
+    const t = setup()
+    t.lease.seconds = 3
+    t.scripts.push(hang)
+    await t.readyItem()
+    const renewed = vi.spyOn(t.store, 'renewLease')
+    await t.engine().tick()
+    // The first renewal was due in a second; the one after reads the new lease.
+    t.lease.seconds = 0.3
+    await new Promise((r) => setTimeout(r, 1350))
+    expect(renewed.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(renewed.mock.calls.at(-1)?.[1]).toBe(0.3)
   })
 
   it('past maxAttempts it goes to blocked; pulled back by a person it starts over at 1', async () => {
