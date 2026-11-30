@@ -596,7 +596,7 @@ describe('the flow settings (D91)', () => {
       body: JSON.stringify({ ...(version === undefined ? {} : { version }), flow }),
     })
   const stations = DEFAULT_FLOW['workflow'] as { statuses: { id: string; name: string }[] }
-  const withStations = (statuses: unknown[], entry = 'refining') => ({
+  const withStations = (statuses: unknown[], entry = 'to-do') => ({
     ...DEFAULT_FLOW,
     workflow: { ...stations, statuses, roles: { entry, failure: 'blocked' } },
   })

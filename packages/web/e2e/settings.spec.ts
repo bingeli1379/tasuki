@@ -243,7 +243,7 @@ test('a rule added from a template is an ordinary rule, and runs', async ({ page
   const created = await request.post('/api/items', { data: { title: `e2e ${id}`, body: '' } })
   const { ref } = (await created.json()) as { ref: string }
   const moved = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: watch },
+    data: { from: 'to-do', to: watch },
   })
   expect(moved.ok()).toBe(true)
   await expect(

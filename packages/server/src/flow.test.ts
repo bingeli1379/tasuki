@@ -27,7 +27,7 @@ const split = {
 describe('parseFlow', () => {
   it('the default is the default stations but splitting, keyed by logical name, with no rules', () => {
     const flow = parse(DEFAULT_FLOW)
-    expect(flow.workflow.roles).toEqual({ entry: 'refining', failure: 'blocked' })
+    expect(flow.workflow.roles).toEqual({ entry: 'to-do', failure: 'blocked' })
     expect(flow.workflow.statuses.map((s) => s.id)).not.toContain('splitting')
     expect(flow.workflow.statuses.find((s) => s.id === 'in-review')).toEqual({
       id: 'in-review',

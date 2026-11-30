@@ -40,6 +40,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
   // may share a key; the store keeps which one each item is in (D104).
   "workflow": {
     "statuses": [
+      { "id": "to-do", "name": "To Do", "key": "10003" },
       { "id": "refining", "key": "10003" },
       { "id": "ready-to-split", "name": "Ready to Split", "key": "10006" },
       { "id": "needs-answers", "key": "10008", "handledBy": "person" },
@@ -52,7 +53,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
       { "id": "blocked", "key": "10011", "handledBy": "person" },
       { "id": "done", "key": "10005" }
     ],
-    "roles": { "entry": "refining", "failure": "blocked" },
+    "roles": { "entry": "to-do", "failure": "blocked" },
     "taskStatuses": {
       "to-do": "10003", "in-progress": "3", "in-review": "10004", "manual": "10012", "done": "10005"
     }

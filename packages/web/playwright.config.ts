@@ -146,13 +146,16 @@ const stations = [
 // Stations keyed to another one's tracker status.
 const sharing: Record<string, string> = { 'split-done': 'refining' }
 
+// KAN has one To Do for both, so To Do shares Refining's there (D104, D113).
+const jiraSharing: Record<string, string> = { ...sharing, 'to-do': 'refining' }
+
 // Keyed by the KAN status ids the env maps each logical name to.
 function jiraWorkflow(): object {
   const keys: Record<string, string> = JSON.parse(String(process.env['JIRA_TEST_ITEM_STATUSES']))
   return {
     statuses: stations
-      .filter((s) => keys[sharing[s.id] ?? s.id] !== undefined)
-      .map((s) => ({ ...s, key: keys[sharing[s.id] ?? s.id] })),
+      .filter((s) => keys[jiraSharing[s.id] ?? s.id] !== undefined)
+      .map((s) => ({ ...s, key: keys[jiraSharing[s.id] ?? s.id] })),
     roles: DEFAULT_WORKFLOW.roles,
     taskStatuses: JSON.parse(String(process.env['JIRA_TEST_TASK_STATUSES'])),
   }

@@ -1230,3 +1230,27 @@
 - 理由：W7 一定要；B 讓內建的拿到第三方沒有的待遇，跟 D44 打架；`init` 裡向 Jira 查 id 的程式剛好有地方放，`init` 不用再認得 Jira。
 - 代價：plugin 契約變大，欄位型別先只有三種，數字、清單、巢狀物件都還不行。表單只做必填檢查，其他的驗證照舊在工廠裡做，錯誤在存檔時回給頁面。
 - 重新檢視：W7 的 runner 表單需要更多型別時；有第三方 plugin 需要條件欄位（選了 A 才出現 B）時。
+- 後續（2026-11-30，作者自測）：claude 的 API key 與 OAuth token 不管 Sign-in 選什麼都顯示，作者以為兩個都要填。欄位多一個選填的 `showWhen: { key, value }`，另一欄是那個值時才顯示、才算必填；藏起來時已存的值照留，換回來還在。claude 的兩格與 codex 的 API key 掛上去。
+
+## D112 一台 instance 一個家目錄，不看工作目錄
+
+- 背景：2026-11-30 作者自測前提出。D105 讓沒有 config 時的 `dataDir` 預設 `~/.tasuki`，`init` 卻在工作目錄寫 config 並寫死 `dataDir: ./data`，其他指令也從工作目錄找 config。同一台 instance 換個資料夾打指令就找不到 config，兩個資料夾各 `init` 又會長出兩份。
+- 決定：
+  - 家目錄是 `TASUKI_DATA_DIR`，沒設是 `~/.tasuki`。沒帶 `--config` 的 `start`、`doctor`、`pause`、`resume` 讀家目錄的 `tasuki.config.jsonc`，不看工作目錄。`dataDir` 沒寫時就是家目錄。
+  - `init` 先問家目錄（Enter 是上面那個），config 寫進那裡、不寫 `dataDir`，資料夾不存在就建。已經有 config 時問要不要沿用，預設不沿用：沿用就原封不動，不沿用就重問資料夾。兩台同時跑在同一份資料上不是正常情況，正常會碰到舊 config 的只有接回自己的 instance。
+  - 選的資料夾不是其他指令找得到的那個，`init` 結束時印出 `export TASUKI_DATA_DIR=...`。
+  - `init` 不再收 `--config`。其他指令的 `--config` 與檔案裡的 `dataDir` 留著，dev、E2E、container 都靠它指定別處的檔案與資料。
+- 理由：跟 `gh`、`docker` 一樣一台機器一個家，在哪個資料夾打指令都是同一台；同一份 config 跑兩次 `start`，port 會撞，第二台起不來。沿用不沿用交給人，因為沿用是正當的（config 留著、重跑 `init`）。
+- 代價：自訂家目錄的人每個 shell 都要帶 `TASUKI_DATA_DIR`。開發時要帶 `--config tasuki.config.jsonc`，不然讀到的是 `~/.tasuki`。
+- 實作（2026-11-30）：server 匯出 `tasukiHome`、`configFileIn`，`loadConfig` 與 `init` 共用。`verify-cli-install` 改用 `TASUKI_DATA_DIR` 指到自己的資料夾，不然它會讀到作者自己的 `~/.tasuki`。
+- 重新檢視：要在一台機器上常態跑好幾台 instance 時（改成具名的 profile）。
+
+## D113 預設流程最前面多一站 To Do
+
+- 背景：2026-11-30 作者自測時提出。新開的 item 直接落在 `refining`，分不出「還沒人接」跟「有人正在寫」。
+- 決定：預設流程最前面多一站 `to-do`（顯示 To Do），`entry` 改成它。人要做時自己拉到 `refining`。兩站預設都沒有規則，AI 不碰；`to-do` 不標 `handledBy`，它是還沒人接，不是在等誰確認。
+  - id 跟 task 的 `to-do` 同名：item 的站與 task status 是分開的命名空間，程式不會混；顯示名與邏輯名對得起來比較要緊（CLAUDE.md 的命名規則）。
+  - Jira 上 item 多半只有一個 To Do：`to-do` 與 `refining` 共用它（D104），Jira 上同一欄。共用組裡 `to-do` 排第一，所以在 Jira 上直接建的卡落在 To Do。
+- 理由：前台一眼分得出有沒有人在做，後台只多一站、改一個角色，沒有新規則或新 status 的驗證。
+- 影響：store 存過流程的 instance 不受影響，照它存的跑；沒存過的直接換成新的預設。E2E 的 Jira 流程讓 `to-do` 共用 `refining` 的 KAN status。
+- 重新檢視：要讓 AI 在 To Do 做初步整理（例如自動分類）時。

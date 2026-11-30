@@ -29,14 +29,14 @@ test.afterEach(async ({ request }) => {
   await request.post('/api/engine/resume')
 })
 
-test('a new item shows up in Refining and is still there after a reload', async ({
+test('a new item shows up in To Do and is still there after a reload', async ({
   page,
   request,
 }) => {
   const title = `e2e ${Date.now()}`
   await page.goto('/')
-  const refining = page.getByRole('region', { name: /^Refining/ })
-  await expect(refining).toBeVisible()
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await expect(toDo).toBeVisible()
 
   await page.getByRole('button', { name: 'New item' }).click()
   const dialog = page.getByRole('dialog', { name: 'New item' })
@@ -55,7 +55,7 @@ test('a new item shows up in Refining and is still there after a reload', async 
   await dialog.getByRole('button', { name: 'Create' }).click()
   await expect(dialog).toBeHidden()
 
-  const card = refining.getByRole('article', { name: title })
+  const card = toDo.getByRole('article', { name: title })
   await expect(card).toContainText('first line\nsecond line')
   const ref = (await card.getByText(/^[A-Z][A-Z0-9]*-\d+$/).textContent()) ?? ''
   expect(ref).not.toBe('')
@@ -65,7 +65,7 @@ test('a new item shows up in Refining and is still there after a reload', async 
   }
   expect(stored.item.body).toBe('first line\nsecond line **loud**')
 
-  await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 })
 
 const createThroughApi = async (request: APIRequestContext, title: string): Promise<string> => {
@@ -83,16 +83,16 @@ test('dragging an item to another column moves it, and it stays there', async ({
   const title = `e2e drag ${Date.now()}`
   await createThroughApi(request, title)
   await page.goto('/')
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  // Someone picks it up: no rule watches Refining, so the engine leaves it there (D113).
   const refining = page.getByRole('region', { name: /^Refining/ })
-  // Not Ready to Split: a rule watches it, and the engine would take the item away.
-  const needsAnswers = page.getByRole('region', { name: /^Needs Answers/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
+
+  await toDo.getByRole('article', { name: title }).dragTo(refining)
+  await expect(refining.getByRole('article', { name: title })).toBeVisible()
+  await expect(toDo.getByRole('article', { name: title })).toHaveCount(0)
+
   await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
-
-  await refining.getByRole('article', { name: title }).dragTo(needsAnswers)
-  await expect(needsAnswers.getByRole('article', { name: title })).toBeVisible()
-  await expect(refining.getByRole('article', { name: title })).toHaveCount(0)
-
-  await reloadUntilVisible(page, needsAnswers.getByRole('article', { name: title }))
 })
 
 test('two stations on one tracker status keep the item apart, and the tracker still wins', async ({
@@ -102,12 +102,12 @@ test('two stations on one tracker status keep the item apart, and the tracker st
   const title = `e2e shared ${Date.now()}`
   const ref = await createThroughApi(request, title)
   await page.goto('/')
-  const refining = page.getByRole('region', { name: /^Refining/ })
+  const toDo = page.getByRole('region', { name: /^To Do/ })
   const splitDone = page.getByRole('region', { name: /^Split Done/ })
-  await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 
   // Split Done is the last column, past the edge of the window, so not a drag.
-  await refining.getByRole('button', { name: title, exact: true }).click()
+  await toDo.getByRole('button', { name: title, exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Move to' }).click()
@@ -115,7 +115,7 @@ test('two stations on one tracker status keep the item apart, and the tracker st
   await dialog.getByRole('button', { name: 'Close' }).click()
   await expect(splitDone.getByRole('article', { name: title })).toBeVisible()
   await reloadUntilVisible(page, splitDone.getByRole('article', { name: title }))
-  await expect(refining.getByRole('article', { name: title })).toHaveCount(0)
+  await expect(toDo.getByRole('article', { name: title })).toHaveCount(0)
   if (info.project.name !== 'jira') return
 
   // Jira only holds the shared status; moving the card there takes it off both stations.
@@ -151,17 +151,17 @@ test('moving an item someone else already moved says where it went', async ({ pa
   const title = `e2e conflict ${Date.now()}`
   const ref = await createThroughApi(request, title)
   await page.goto('/')
-  const refining = page.getByRole('region', { name: /^Refining/ })
-  await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 
-  // Someone else moves it while this page still shows it in Refining.
+  // Someone else moves it while this page still shows it in To Do.
   const behind = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'needs-answers' },
+    data: { from: 'to-do', to: 'needs-answers' },
   })
   expect(behind.ok()).toBe(true)
 
   // Moving without dragging is in the item's More menu.
-  await refining.getByRole('button', { name: title, exact: true }).click()
+  await toDo.getByRole('button', { name: title, exact: true }).click()
   const dialog = page.getByRole('dialog')
   await dialog.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Move to' }).click()
@@ -188,7 +188,7 @@ test('a status added in the config is a column, marked by who handles it, with i
   const title = `e2e triage ${Date.now()}`
   const ref = await createThroughApi(request, title)
   const moved = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'triage' },
+    data: { from: 'to-do', to: 'triage' },
   })
   expect(moved.ok()).toBe(true)
   await page.goto('/')
@@ -200,7 +200,7 @@ test('a status added in the config is a column, marked by who handles it, with i
       .getByRole('region', { name: /^Ready to Split/ })
       .getByRole('img', { name: 'An agent picks items up from here on its own' }),
   ).toBeVisible()
-  await expect(page.getByRole('region', { name: /^Refining/ }).getByRole('img')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: /^To Do/ }).getByRole('img')).toHaveCount(0)
 
   await triage.getByRole('button', { name: title, exact: true }).click()
   const detail = page.getByRole('dialog')
@@ -224,7 +224,7 @@ test('an AI review station sends the item where the outcome the agent picked goe
   const refs = [await createThroughApi(request, approved), await createThroughApi(request, changes)]
   for (const ref of refs) {
     const moved = await request.post(`/api/items/${ref}/transition`, {
-      data: { from: 'refining', to: 'ai-review' },
+      data: { from: 'to-do', to: 'ai-review' },
     })
     expect(moved.ok()).toBe(true)
   }
@@ -265,7 +265,7 @@ test('an AI review station sends the item where the outcome the agent picked goe
   }).toPass({ timeout: 90_000 })
 })
 
-// The board is too wide to drag from Refining to Ready to Rework in one viewport, so this
+// The board is too wide to drag from To Do to Ready to Rework in one viewport, so this
 // takes the item's More menu; a drop asks with the same words from the board.
 test('moving to Ready to Rework asks what to rework, and cancelling leaves the card', async ({
   page,
@@ -274,10 +274,10 @@ test('moving to Ready to Rework asks what to rework, and cancelling leaves the c
   const title = `e2e rework ask ${Date.now()}`
   await createThroughApi(request, title)
   await page.goto('/')
-  const refining = page.getByRole('region', { name: /^Refining/ })
-  await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 
-  await refining.getByRole('button', { name: title, exact: true }).click()
+  await toDo.getByRole('button', { name: title, exact: true }).click()
   const detail = page.getByRole('dialog')
   await detail.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Move to' }).click()
@@ -287,7 +287,7 @@ test('moving to Ready to Rework asks what to rework, and cancelling leaves the c
   await expect(detail.getByRole('button', { name: 'Send back for rework' })).toHaveCount(0)
   await detail.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(refining.getByRole('article', { name: title })).toBeVisible()
+  await expect(toDo.getByRole('article', { name: title })).toBeVisible()
 })
 
 test('open an item, edit it in markdown with an image, comment, and find it all after a reload', async ({
@@ -298,11 +298,11 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   const title = `e2e detail ${Date.now()}`
   await createThroughApi(request, title)
   await page.goto('/')
-  const refining = page.getByRole('region', { name: /^Refining/ })
-  await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 
   // Anywhere on the card opens it, not only the title.
-  await refining.getByRole('article', { name: title }).click()
+  await toDo.getByRole('article', { name: title }).click()
   const dialog = page.getByRole('dialog')
   await expect(dialog.getByRole('heading', { name: title })).toBeVisible()
 
@@ -348,8 +348,8 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText('Looks fine')
 
   await page.reload()
-  await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
-  await refining.getByRole('button', { name: title, exact: true }).click()
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
+  await toDo.getByRole('button', { name: title, exact: true }).click()
   await expect(dialog.locator('.markdown strong')).toHaveText('care')
   await expect(dialog.locator('.markdown img')).toBeVisible()
   await expect(dialog.locator('.markdown em')).toHaveText('fine')
@@ -381,10 +381,10 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   const title = `e2e split ${Date.now()}`
   await createThroughApi(request, title)
   await page.goto('/')
-  const refining = page.getByRole('region', { name: /^Refining/ })
-  await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 
-  await refining
+  await toDo
     .getByRole('article', { name: title })
     .dragTo(page.getByRole('region', { name: /^Ready to Split/ }))
 
@@ -457,7 +457,7 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   const title = `e2e fix tasks ${Date.now()}`
   const ref = await createThroughApi(request, title)
   const move = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'ready-to-split' },
+    data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(move.ok()).toBe(true)
   await page.goto('/')
@@ -521,7 +521,7 @@ test('a blocked item carries on once its manual task is done, and finished work 
   const title = `e2e rework ${Date.now()} [fake:manual]`
   const ref = await createThroughApi(request, title)
   const move = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'ready-to-split' },
+    data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(move.ok()).toBe(true)
   await page.goto('/')
@@ -582,7 +582,7 @@ test('a dispatch rule runs each task on its own, and Stop on a task ends only th
   const title = `e2e dispatch ${Date.now()}`
   const ref = await createThroughApi(request, title)
   const split = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'ready-to-split' },
+    data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(split.ok()).toBe(true)
   await page.goto('/')
@@ -650,7 +650,7 @@ test('Stop ends a running agent and holds the item; released, it starts over', a
   const title = `e2e stop ${Date.now()} [fake:hang]`
   const ref = await createThroughApi(request, title)
   const moved = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'ready-to-split' },
+    data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(moved.ok()).toBe(true)
   await page.goto('/')
@@ -710,7 +710,7 @@ test('a paused engine starts nothing; resumed, it picks the waiting item up', as
   const title = `e2e pause ${Date.now()}`
   const ref = await createThroughApi(request, title)
   const moved = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'ready-to-split' },
+    data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(moved.ok()).toBe(true)
   const waiting = page
@@ -738,7 +738,7 @@ test('an item a failed Run moved is marked until a person moves it on', async ({
   const title = `e2e fails [fake:failed] ${Date.now()}`
   const ref = await createThroughApi(request, title)
   const moved = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'refining', to: 'ready-to-split' },
+    data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(moved.ok()).toBe(true)
   await page.goto('/')
@@ -771,7 +771,7 @@ test('a call the agent asks about lights the card, and Approve or Deny on the it
   for (const title of [approved, denied]) {
     const ref = await createThroughApi(request, title)
     const moved = await request.post(`/api/items/${ref}/transition`, {
-      data: { from: 'refining', to: 'ready-to-split' },
+      data: { from: 'to-do', to: 'ready-to-split' },
     })
     expect(moved.ok()).toBe(true)
   }

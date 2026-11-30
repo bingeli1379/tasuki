@@ -87,7 +87,7 @@ test('the first admin comes from the setup token, adds a member, and the member 
   await create.getByLabel('Title').fill('signed in')
   await create.getByRole('button', { name: 'Create' }).click()
   await page
-    .getByRole('region', { name: /^Refining/ })
+    .getByRole('region', { name: /^To Do/ })
     .getByRole('button', { name: 'signed in' })
     .click()
   const detail = page.getByRole('dialog')
