@@ -380,6 +380,21 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   test.setTimeout(180_000)
   const title = `e2e split ${Date.now()}`
   await createThroughApi(request, title)
+  // How each card flight went: two cards of one name abort it, without an error on the page.
+  await page.addInitScript(() => {
+    const flights: string[] = []
+    Object.assign(window, { flights })
+    const start = document.startViewTransition?.bind(document)
+    if (start === undefined) return
+    document.startViewTransition = (update) => {
+      const t = start(update)
+      t.ready.then(
+        () => flights.push('played'),
+        () => flights.push('aborted'),
+      )
+      return t
+    }
+  })
   await page.goto('/')
   const toDo = page.getByRole('region', { name: /^To Do/ })
   await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
@@ -397,6 +412,10 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   const review = page.getByRole('region', { name: /^Split Review/ })
   await expect(review.getByRole('article', { name: title })).toBeVisible({ timeout: 60_000 })
   await expect(review.getByRole('article', { name: title }).getByText('Running')).toHaveCount(0)
+  // The engine's moves flew the card across, none aborted (the drop itself does not fly).
+  const flights = await page.evaluate(() => (window as unknown as { flights: string[] }).flights)
+  expect(flights).toContain('played')
+  expect(flights).not.toContain('aborted')
 
   await review.getByRole('button', { name: title, exact: true }).click()
   const dialog = page.getByRole('dialog')
@@ -426,6 +445,9 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   await expect(inReview.getByRole('article', { name: title })).toContainText('2/2 tasks', {
     timeout: 60_000,
   })
+  // Gone from where it ran at once: the running ring's endless animation once held the
+  // leaving card there for its full 3 seconds.
+  await expect(inProgress.getByRole('article', { name: title })).toHaveCount(0, { timeout: 500 })
 
   await inReview.getByRole('button', { name: title, exact: true }).click()
   await expect(dialog.getByRole('listitem', { name: 'Run execute attempt 1' })).toContainText(

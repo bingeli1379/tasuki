@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Roles } from '@tasuki/core'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
   call,
@@ -142,9 +142,34 @@ function openDetail(item: Item): void {
 const statusName = (status: string): string =>
   columns.value.find((c) => c.status === status)?.displayName ?? status
 
+const canAnimate = (): boolean =>
+  typeof document.startViewTransition === 'function' &&
+  !matchMedia('(prefers-reduced-motion: reduce)').matches
+
+// A card that changed column flies there (View Transitions). Not one a person is dragging:
+// it is already where they dropped it.
+function columnsChange(moved: boolean, update: () => void): void {
+  if (!moved || dragging.value || !canAnimate()) return update()
+  document.startViewTransition(async () => {
+    update()
+    await nextTick()
+  })
+}
+
+const columnOf = (columns: readonly Column[]): Map<string, string> =>
+  new Map(columns.flatMap((c) => c.items.map((i) => [i.ref, c.status] as const)))
+
+// A view-transition-name is an identifier: anything else in a ref becomes _.
+const flightName = (ref: string): string => `card-${ref.replace(/[^A-Za-z0-9_-]/g, '_')}`
+
 // Puts the card in the column its status names: in place when it is already there (an
 // edit), at the end when it moved.
 function place(item: Item): void {
+  const was = columnOf(columns.value).get(item.ref)
+  columnsChange(was !== undefined && was !== item.status, () => put(item))
+}
+
+function put(item: Item): void {
   const target = columns.value.find((c) => c.status === item.status)
   const at = target?.items.findIndex((i) => i.ref === item.ref) ?? -1
   if (target && at >= 0) {
@@ -169,17 +194,23 @@ async function load(): Promise<void> {
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
       approvals: Approval[]
     }>('/api/board')
-    columns.value = board.columns
-    for (const [ref, mine] of recent) {
-      const listed = stateOf(board.columns.flatMap((c) => c.items).find((i) => i.ref === ref))
-      if (Date.now() - mine.at > 60_000 || listed !== mine.before) {
-        recent.delete(ref)
-        continue
+    const before = columnOf(columns.value)
+    const after = columnOf(board.columns)
+    const moved = [...after].some(([ref, status]) => (before.get(ref) ?? status) !== status)
+    columnsChange(moved, () => {
+      columns.value = board.columns
+      for (const [ref, mine] of recent) {
+        const listed = stateOf(board.columns.flatMap((c) => c.items).find((i) => i.ref === ref))
+        if (Date.now() - mine.at > 60_000 || listed !== mine.before) {
+          recent.delete(ref)
+          continue
+        }
+        if (mine.item) put(mine.item)
+        else
+          for (const column of columns.value)
+            column.items = column.items.filter((i) => i.ref !== ref)
       }
-      if (mine.item) place(mine.item)
-      else
-        for (const column of columns.value) column.items = column.items.filter((i) => i.ref !== ref)
-    }
+    })
     loaded.value = true
     running.value = board.running
     stopping.value = board.stopping
@@ -392,12 +423,13 @@ function toggleTheme(e: MouseEvent): void {
   const root = document.documentElement.style
   root.setProperty('--reveal-x', `${e.clientX}px`)
   root.setProperty('--reveal-y', `${e.clientY}px`)
-  if (
-    typeof document.startViewTransition !== 'function' ||
-    matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
-    apply()
-  else document.startViewTransition(apply)
+  if (!canAnimate()) return apply()
+  // Marks the reveal as this switch's, so a card's flight never plays it.
+  const html = document.documentElement
+  html.classList.add('theme-switch')
+  void document
+    .startViewTransition(apply)
+    .finished.finally(() => html.classList.remove('theme-switch'))
 }
 
 async function start(): Promise<void> {
@@ -610,6 +642,7 @@ onMounted(start)
                   v-for="item in column.items"
                   :key="item.ref"
                   :aria-label="item.title"
+                  :style="{ viewTransitionName: flightName(item.ref) }"
                   :draggable="!pending.includes(item.ref)"
                   class="card-frame rounded-[calc(var(--radius-xl)+1.5px)] p-[1.5px] transition-colors duration-150"
                   :class="{
@@ -625,7 +658,7 @@ onMounted(start)
                     class="relative rounded-xl bg-default p-3 shadow-[0_1px_2px_rgb(22_26_46/0.06)]"
                   >
                     <div class="flex items-center justify-between">
-                      <p class="flex items-center gap-2 text-xs text-muted">
+                      <p class="flex min-h-5 items-center gap-2 text-xs text-muted">
                         <span class="font-medium text-dimmed">{{ item.ref }}</span>
                         <UBadge
                           v-if="waitingOn(item.ref).length > 0"

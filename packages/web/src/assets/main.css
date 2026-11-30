@@ -111,6 +111,15 @@ body {
 .card-move {
   transition: transform 220ms ease-out;
 }
+/* A card leaves its column at once. Vue waits out the longest transition or animation on a
+   leaving element, and the running ring's is endless, so the old card stayed 3 seconds.
+   Two classes, to outweigh .card-frame.agent-ring above. Its flight name goes too, over the
+   inline one: Vue drops it a frame later, and two cards of one name abort the flight. */
+.card-frame.card-leave-active {
+  transition: none;
+  animation: none;
+  view-transition-name: none !important;
+}
 
 /* Switching day and night spreads out from the button that did it. */
 ::view-transition-old(root),
@@ -118,8 +127,13 @@ body {
   animation: none;
   mix-blend-mode: normal;
 }
-::view-transition-new(root) {
+html.theme-switch::view-transition-new(root) {
   animation: theme-reveal 480ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* A card the engine moved flies to its new column; the rest of the page just swaps. */
+::view-transition-group(*) {
+  animation-duration: 500ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 @keyframes theme-reveal {
   from {
