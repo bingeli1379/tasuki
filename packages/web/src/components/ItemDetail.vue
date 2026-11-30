@@ -570,7 +570,14 @@ const authorOf = (c: Comment): string =>
               label="What to rework"
               help="The agent makes new tasks from this alone, so say what is wrong and what you expect."
             >
-              <UTextarea v-model="reworkDraft" :rows="3" autoresize class="w-full" />
+              <UTextarea
+                v-model="reworkDraft"
+                :rows="3"
+                autoresize
+                :ui="{ base: 'resize-y' }"
+                :maxrows="10"
+                class="w-full"
+              />
             </UFormField>
             <span class="flex justify-end gap-2">
               <UButton
@@ -656,7 +663,14 @@ const authorOf = (c: Comment): string =>
                 </h3>
                 <form class="flex flex-col gap-2" @submit.prevent="addComment">
                   <UFormField label="Add a comment">
-                    <UTextarea v-model="commentDraft" :rows="3" autoresize class="w-full" />
+                    <UTextarea
+                      v-model="commentDraft"
+                      :rows="3"
+                      autoresize
+                      :ui="{ base: 'resize-y' }"
+                      :maxrows="10"
+                      class="w-full"
+                    />
                   </UFormField>
                   <UButton
                     type="submit"

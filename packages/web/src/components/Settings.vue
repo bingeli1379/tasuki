@@ -730,6 +730,7 @@ function dropOutcome(rule: RuleDraft, name: string): void {
                   :rows="4"
                   :maxrows="10"
                   autoresize
+                  :ui="{ base: 'resize-y' }"
                   class="w-full font-mono"
                 />
               </UFormField>

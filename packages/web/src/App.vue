@@ -730,7 +730,15 @@ onMounted(start)
         <template #body>
           <form class="flex flex-col gap-3" @submit.prevent="sendRework">
             <UFormField label="What to rework">
-              <UTextarea v-model="reworkNote" :rows="4" autoresize autofocus class="w-full" />
+              <UTextarea
+                v-model="reworkNote"
+                :rows="4"
+                autoresize
+                :ui="{ base: 'resize-y' }"
+                :maxrows="10"
+                autofocus
+                class="w-full"
+              />
             </UFormField>
             <span class="flex justify-end gap-2">
               <UButton
