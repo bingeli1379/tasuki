@@ -165,7 +165,7 @@ export async function createLiveTracker(
     async save(actor, expected, rawPlugin, rawOptions) {
       assertEditsInstance(actor)
       if (typeof rawPlugin !== 'string' || rawPlugin === '')
-        throw new InvalidInput('plugin must be a package name')
+        throw new InvalidInput('plugin must be a package name or a folder')
       if (rawOptions !== undefined && !isObject(rawOptions))
         throw new InvalidInput('options must be an object')
       const form = await formOf(rawPlugin)
@@ -189,9 +189,12 @@ export async function createLiveTracker(
           .workflow.statuses.map((s) => s.id)
           .filter((id) => !flow.unmatched.includes(id))
         const left = await port.list('item', ids)
+        const refs = left.map((i) => i.ref).join(', ')
         if (left.length > 0)
           throw new InvalidInput(
-            `move these off the tracker in use before changing it: ${left.map((i) => i.ref).join(', ')}`,
+            next.plugin === settings.plugin
+              ? `the board still has items, and these settings change only on an empty board: ${refs}`
+              : `empty the board before switching trackers; its items do not move over: ${refs}`,
           )
       }
       let built: TrackerPort

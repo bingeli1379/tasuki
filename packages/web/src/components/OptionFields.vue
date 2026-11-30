@@ -11,11 +11,14 @@ defineProps<{
   isSet: (key: string) => boolean
   lookup?: boolean
 }>()
+
+const shown = (f: OptionField): boolean =>
+  f.showWhen === undefined || values.value[f.showWhen.key] === f.showWhen.value
 </script>
 
 <template>
   <UFormField
-    v-for="f in fields"
+    v-for="f in fields.filter(shown)"
     :key="f.key"
     :label="f.label"
     :description="f.description ?? ''"
@@ -25,7 +28,7 @@ defineProps<{
       v-if="f.type === 'select'"
       :model-value="values[f.key] ?? ''"
       :items="choices?.[f.key] ?? f.choices ?? []"
-      :placeholder="lookup ? 'Look up first' : ''"
+      :placeholder="lookup ? 'Look up first' : (f.placeholder ?? '')"
       class="w-full"
       @update:model-value="(v) => (values[f.key] = String(v))"
     />
@@ -35,6 +38,8 @@ defineProps<{
       :placeholder="f.placeholder ?? (f.type === 'json' ? '{ }' : '')"
       :rows="f.type === 'textarea' ? 4 : 3"
       autoresize
+      :ui="{ base: 'resize-y' }"
+      :maxrows="10"
       :class="['w-full', f.type === 'textarea' ? '' : 'font-mono']"
       @update:model-value="(v) => (values[f.key] = String(v))"
     />

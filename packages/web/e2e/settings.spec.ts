@@ -140,13 +140,13 @@ test('the Tracker page shows the tracker in use and never its token', async ({ p
   await page.getByRole('menuitem', { name: 'Tracker' }).click()
   const dialog = page.getByRole('dialog', { name: 'Tracker' })
   if (test.info().project.name === 'jira') {
-    await expect(dialog.getByText('Jira Cloud')).toBeVisible()
+    await expect(dialog.getByText('Jira', { exact: true })).toBeVisible()
     const token = dialog.getByLabel('API token')
     await expect(token).toHaveValue('')
     await expect(token).toHaveAttribute('placeholder', 'Set; leave blank to keep it')
     await expect(dialog.getByLabel('Project key')).toHaveValue(/\S/)
   } else {
-    await expect(dialog.getByText('sqlite, kept by tasuki')).toBeVisible()
+    await expect(dialog.getByText('Local', { exact: true })).toBeVisible()
     await expect(dialog.getByLabel('Ref prefix')).toBeVisible()
   }
   await dialog.getByRole('button', { name: 'Save' }).click()
@@ -171,10 +171,13 @@ test('the Agents page adds a claude agent in auto and never shows its token', as
   await dialog.getByRole('button', { name: 'Add agent' }).click()
   await dialog.getByLabel('Name', { exact: true }).fill('claude-auto')
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  // Only the credential of the sign-in picked is asked for.
+  await expect(dialog.getByLabel('OAuth token')).toHaveCount(0)
   await dialog.getByLabel('Permissions').click()
   await page.getByRole('option', { name: /^Auto/ }).click()
   await dialog.getByLabel('Sign-in').click()
   await page.getByRole('option', { name: 'A token from claude setup-token' }).click()
+  await expect(dialog.getByLabel('API key')).toHaveCount(0)
   await dialog.getByLabel('OAuth token').fill('sk-ant-oat-e2e')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Saved: the next Run uses it', { exact: true })).toBeVisible()

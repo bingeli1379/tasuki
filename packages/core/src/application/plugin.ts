@@ -47,6 +47,9 @@ export interface OptionField {
   placeholder?: string
   // The choices of a select that are known without looking anything up.
   choices?: OptionChoice[]
+  // Shown, and required, only while another field holds this value, e.g. an API key only
+  // while the sign-in picked is api-key. Hidden, what it holds is kept.
+  showWhen?: { key: string; value: string }
 }
 
 export interface OptionChoice {

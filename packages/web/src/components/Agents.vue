@@ -274,7 +274,11 @@ async function save(): Promise<void> {
               @update:model-value="pickPlugin(current)"
             />
           </UFormField>
-          <UFormField v-if="current.kind === OTHER" label="Package name">
+          <UFormField
+            v-if="current.kind === OTHER"
+            label="Package or folder"
+            description="An npm package installed next to the config, or the path to a built plugin's folder; ~ works, and a relative one starts from the config's folder."
+          >
             <UInput
               v-model="current.otherPlugin"
               placeholder="@acme/tasuki-gemini"

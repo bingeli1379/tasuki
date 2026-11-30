@@ -138,21 +138,27 @@ const FORM: OptionsForm = {
       type: 'select',
       required: true,
       choices: [
-        { value: 'allowlist', label: 'Workspace only, anything more refused' },
-        { value: 'auto', label: "Auto: codex's reviewer decides" },
-        { value: 'bypass', label: 'Everything, no sandbox: only in a container' },
+        { value: 'allowlist', label: 'Workspace write: anything more refused' },
+        { value: 'auto', label: 'Approve for me (--approve-for-me)' },
+        { value: 'bypass', label: 'YOLO mode (--yolo), no sandbox: only in a container' },
       ],
     },
     {
       key: 'auth',
       label: 'Sign-in',
       type: 'select',
+      placeholder: "This machine's codex login",
       choices: [
         { value: 'inherit-login', label: "This machine's codex login" },
         { value: 'api-key', label: 'An OpenAI API key' },
       ],
     },
-    { key: 'env.CODEX_API_KEY', label: 'API key', type: 'secret' },
+    {
+      key: 'env.CODEX_API_KEY',
+      label: 'API key',
+      type: 'secret',
+      showWhen: { key: 'auth', value: 'api-key' },
+    },
     { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },
     {
       key: 'appendSystemPrompt',

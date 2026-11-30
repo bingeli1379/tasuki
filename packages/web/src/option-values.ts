@@ -9,6 +9,7 @@ export interface OptionField {
   description?: string
   placeholder?: string
   choices?: { value: string; label: string }[]
+  showWhen?: { key: string; value: string }
 }
 
 const getPath = (options: Record<string, unknown>, key: string): unknown =>

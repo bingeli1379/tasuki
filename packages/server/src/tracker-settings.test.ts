@@ -93,7 +93,12 @@ describe('the tracker settings (D105, D106)', () => {
     const item = await live.port.createItem({ title: 'first', body: '', status: 'refining' })
     expect(item.ref).toBe('LAB-1')
     await expect(live.save(admin, 1, '@tasuki/sqlite', { refPrefix: 'NEW' })).rejects.toThrow(
-      'move these off the tracker in use before changing it: LAB-1',
+      'the board still has items, and these settings change only on an empty board: LAB-1',
+    )
+    await expect(
+      live.save(admin, 1, './secret-tracker.mjs', { site: 'a', auth: { token: 't1' } }),
+    ).rejects.toThrow(
+      'empty the board before switching trackers; its items do not move over: LAB-1',
     )
     expect(live.current().options).toEqual({ refPrefix: 'LAB' })
   })
@@ -112,7 +117,9 @@ describe('the tracker settings (D105, D106)', () => {
       ).resolves.toBe(2)
       await expect(
         live.save(admin, 2, './secret-tracker.mjs', { site: 'b', auth: { token: '' } }),
-      ).rejects.toThrow('move these off the tracker in use before changing it: S-1')
+      ).rejects.toThrow(
+        'the board still has items, and these settings change only on an empty board: S-1',
+      )
     } finally {
       delete (globalThis as { onTracker?: unknown }).onTracker
     }

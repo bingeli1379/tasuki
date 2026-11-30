@@ -19,8 +19,8 @@ interface TrackerView {
 }
 
 const BUILT_IN = [
-  { label: 'sqlite, kept by tasuki', value: '@tasuki/sqlite' },
-  { label: 'Jira Cloud', value: '@tasuki/jira-cloud' },
+  { label: 'Local', value: '@tasuki/sqlite' },
+  { label: 'Jira', value: '@tasuki/jira-cloud' },
 ]
 const OTHER = '_other'
 
@@ -161,7 +161,11 @@ async function save(): Promise<void> {
             @update:model-value="pickPlugin"
           />
         </UFormField>
-        <UFormField v-if="kind === OTHER" label="Package name">
+        <UFormField
+          v-if="kind === OTHER"
+          label="Package or folder"
+          description="An npm package installed next to the config, or the path to a built plugin's folder; ~ works, and a relative one starts from the config's folder."
+        >
           <UInput
             v-model="otherPlugin"
             placeholder="@acme/tasuki-linear"

@@ -76,6 +76,8 @@ export function sameOptions(a: unknown, b: unknown): boolean {
 
 export function checkRequired(options: Raw, form: OptionsForm | undefined): string | undefined {
   for (const field of form?.fields ?? []) {
+    const when = field.showWhen
+    if (when !== undefined && getPath(options, when.key) !== when.value) continue
     const v = getPath(options, field.key)
     if (field.required === true && (v === undefined || v === ''))
       return `${field.label} is required`

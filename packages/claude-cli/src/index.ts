@@ -221,9 +221,9 @@ const FORM: OptionsForm = {
       type: 'select',
       required: true,
       choices: [
-        { value: 'allowlist', label: 'Allowed tools, a person asked about the rest' },
-        { value: 'auto', label: "Auto: Claude's classifier decides" },
-        { value: 'bypass', label: 'Everything: only in a container' },
+        { value: 'allowlist', label: 'Default mode: Allowed tools, the rest asked on the board' },
+        { value: 'auto', label: 'Auto mode' },
+        { value: 'bypass', label: 'Bypass permissions: only in a container' },
       ],
     },
     {
@@ -237,17 +237,24 @@ const FORM: OptionsForm = {
       key: 'auth',
       label: 'Sign-in',
       type: 'select',
+      placeholder: "This machine's claude login",
       choices: [
         { value: 'inherit-login', label: "This machine's claude login" },
         { value: 'api-key', label: 'An Anthropic API key' },
         { value: 'oauth-token', label: 'A token from claude setup-token' },
       ],
     },
-    { key: 'env.ANTHROPIC_API_KEY', label: 'API key', type: 'secret' },
+    {
+      key: 'env.ANTHROPIC_API_KEY',
+      label: 'API key',
+      type: 'secret',
+      showWhen: { key: 'auth', value: 'api-key' },
+    },
     {
       key: 'env.CLAUDE_CODE_OAUTH_TOKEN',
       label: 'OAuth token',
       type: 'secret',
+      showWhen: { key: 'auth', value: 'oauth-token' },
       description: 'Run claude setup-token on a machine you are signed in on, and paste it here.',
     },
     { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },

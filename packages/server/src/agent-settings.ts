@@ -165,7 +165,7 @@ export async function createLiveAgents(
             `agent name ${name}: lowercase letters, digits and dashes, starting with a letter or digit`,
           )
         if (!isObject(agent) || typeof agent['plugin'] !== 'string' || agent['plugin'] === '')
-          throw new InvalidInput(`agent ${name}: plugin must be a package name`)
+          throw new InvalidInput(`agent ${name}: plugin must be a package name or a folder`)
         const plugin = agent['plugin']
         const options = agent['options'] ?? {}
         if (!isObject(options)) throw new InvalidInput(`agent ${name}: options must be an object`)

@@ -56,11 +56,11 @@ export default definePlugin({
 - `ctx` 是 engine 注入的東西：`Clock`、config 所在的資料夾 `configDir`（options 裡的相對路徑對它解析）、解析成絕對路徑的 `dataDir`、`statuses`（邏輯名與 tracker 端 status key 的雙向對照）。plugin 不自己取時間，也不自己決定資料放哪裡。port 進出的 status 一律是邏輯名，翻成 tracker 的 key 是 plugin 的事。logger 等第一個需要它的切片再加。
 - `options` 是 config 裡該 plugin 的 `options`，`${VAR}` 已經展開；tracker 與 runner 的 `options` 從 store 來，不展開，secret 已經解開。
 - 工廠用函式而不是 class，因為注入點就是參數，第三方不用繼承 `core` 的任何東西。
-- `forms.tracker` 選填，描述 Tracker 頁要畫的表單（D111）：`fields` 每一欄是 `key`（options 裡的點路徑，例如 `issueTypes.item`）、`label`、`type`（`text`、`textarea`、`secret`、`select`、`list`、`json`；`list` 是字串陣列，頁面上一行一個，`json` 是任意 JSON）、`required`、`description`、`placeholder`、`choices`（不用查就知道的 `select` 選項）；`secret` 的欄位 engine 會加密存放、不再顯示（D106）。`forms.runner` 一樣，畫在 Agents 頁上（W7）。`choices(options)` 選填，用填到一半的 options 查出 `select` 欄位的選項，例如 Jira 用網址、token 與 project 查 issue type；查不到就丟 `Error`，訊息給填表的人看。沒有 `forms.tracker` 的 tracker plugin，Tracker 頁沒有欄位可填，只能用預設的 options。
+- `forms.tracker` 選填，描述 Tracker 頁要畫的表單（D111）：`fields` 每一欄是 `key`（options 裡的點路徑，例如 `issueTypes.item`）、`label`、`type`（`text`、`textarea`、`secret`、`select`、`list`、`json`；`list` 是字串陣列，頁面上一行一個，`json` 是任意 JSON）、`required`、`description`、`placeholder`、`choices`（不用查就知道的 `select` 選項）、`showWhen`（`{ key, value }`，另一欄是這個值時才顯示、才算必填，藏起來時已存的值照留）；`secret` 的欄位 engine 會加密存放、不再顯示（D106）。`forms.runner` 一樣，畫在 Agents 頁上（W7）。`choices(options)` 選填，用填到一半的 options 查出 `select` 欄位的選項，例如 Jira 用網址、token 與 project 查 issue type；查不到就丟 `Error`，訊息給填表的人看。沒有 `forms.tracker` 的 tracker plugin，Tracker 頁沒有欄位可填，只能用預設的 options。
 
 ## config 怎麼指定
 
-tracker 在 Tracker 頁、其他角色在 config 用 npm 套件名指定 plugin，engine 從 config 所在的資料夾解析套件（跟那個資料夾的專案解析自己的相依一樣），找不到再從 engine 自己安裝的位置解析，再用 `import()` 載入。內建的 plugin 是 CLI 的依賴，全域裝 CLI 就一起裝好；第三方的裝在 config 旁邊，同名時 config 旁邊的優先（D98）。plugin 自己的設定放在同一層的 `options`，engine 不看內容，原封不動交給工廠。
+tracker 在 Tracker 頁、其他角色在 config 用 npm 套件名指定 plugin，engine 從 config 所在的資料夾解析套件（跟那個資料夾的專案解析自己的相依一樣），找不到再從 engine 自己安裝的位置解析，再用 `import()` 載入。也可以填 build 好的 plugin 資料夾路徑，不用發佈到 npm；開頭的 `~` 會換成使用者的家目錄，相對路徑從 config 所在的資料夾算，沒有 config 時是家目錄（D112）。內建的 plugin 是 CLI 的依賴，全域裝 CLI 就一起裝好；第三方的裝在 config 旁邊，同名時 config 旁邊的優先（D98）。plugin 自己的設定放在同一層的 `options`，engine 不看內容，原封不動交給工廠。
 
 ```jsonc
 "tracker": {
