@@ -29,16 +29,19 @@ describe('loadConfig', () => {
     expect(config.dataDir).toBe(join(config.configDir, 'data'))
   })
 
-  it('needs no file: with none in the working folder it runs on the defaults (D105)', () => {
+  it('needs no file: with none in the home folder it runs on the defaults (D105)', () => {
     const empty = mkdtempSync(join(tmpdir(), 'tasuki-config-'))
-    const config = loadConfig(undefined, empty)
-    expect(config).toMatchObject({ configDir: empty, host: '127.0.0.1', port: 8787 })
+    process.env['TASUKI_DATA_DIR'] = empty
+    const config = loadConfig()
+    expect(config).toMatchObject({ configDir: empty, dataDir: empty, port: 8787 })
     expect(config.auth).toBeUndefined()
   })
 
-  it('takes tasuki.config.jsonc in the working folder when no --config is given', () => {
-    const path = write('{ "server": { "port": 9000 } }')
-    expect(loadConfig(undefined, join(path, '..')).port).toBe(9000)
+  it('takes the config in the home folder, not the working one, when no --config is given (D112)', () => {
+    const home = join(write('{ "server": { "port": 9000 } }'), '..')
+    const elsewhere = join(write('{ "server": { "port": 9001 } }'), '..')
+    process.env['TASUKI_DATA_DIR'] = home
+    expect(loadConfig(undefined, elsewhere)).toMatchObject({ port: 9000, dataDir: home })
   })
 
   it('refuses a --config that does not exist', () => {

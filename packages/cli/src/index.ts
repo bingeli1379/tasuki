@@ -2,7 +2,7 @@
 import type { Clock } from '@tasuki/core'
 import { pauseCommand, resumeCommand, runDoctor, startEngine } from '@tasuki/server'
 import { existsSync } from 'node:fs'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { init } from './init'
 
@@ -12,8 +12,8 @@ const COMMANDS = ['init', 'start', 'doctor', 'pause', 'resume']
 try {
   const { values, positionals } = parseArgs({
     options: {
-      // Left out: tasuki.config.jsonc here when there is one, else defaults and the
-      // environment only (D105).
+      // Left out: tasuki.config.jsonc in TASUKI_DATA_DIR or ~/.tasuki when there is one, else
+      // defaults and the environment only (D105, D112).
       config: { type: 'string' },
       kill: { type: 'boolean', default: false },
     },
@@ -22,7 +22,7 @@ try {
   const command = positionals[0] ?? 'start'
   if (!COMMANDS.includes(command))
     throw new Error(`unknown command ${command}: ${COMMANDS.join(', ')}`)
-  if (command === 'init') await init(resolve(values.config ?? 'tasuki.config.jsonc'))
+  if (command === 'init') await init()
   if (command === 'doctor') process.exit(await runDoctor(values.config, clock))
   if (command === 'pause') await pauseCommand(values.config, clock, values.kill)
   if (command === 'resume') await resumeCommand(values.config, clock)

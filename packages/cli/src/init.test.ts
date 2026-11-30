@@ -1,8 +1,8 @@
-import { runDoctor } from '@tasuki/server'
+import { configFileIn, runDoctor } from '@tasuki/server'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it, vi } from 'vite-plus/test'
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { init } from './init'
 
 // Each question takes the next answer, in the order init asks them. A select answer is the
@@ -18,16 +18,18 @@ const pick = (opts: { options: { value: unknown; label: string }[] }, label: unk
   return found.value
 }
 const CANCEL = Symbol('cancel')
+const notes: string[] = []
 vi.mock('@clack/prompts', () => ({
   isCancel: (v: unknown) => v === CANCEL,
   intro: () => {},
   outro: () => {},
-  note: () => {},
+  note: (text: string) => void notes.push(text),
   cancel: () => {},
   log: { info: () => {} },
   spinner: () => ({ start: () => {}, stop: () => {}, error: () => {} }),
   text: async () => next(),
   password: async () => next(),
+  confirm: async () => next(),
   select: async (opts: { options: { value: unknown; label: string }[] }) => {
     const answer = next()
     return answer === CANCEL ? CANCEL : pick(opts, answer)
@@ -37,45 +39,82 @@ vi.mock('@clack/prompts', () => ({
 }))
 const scripted = (list: unknown[]): void => {
   answers.splice(0, answers.length, ...list)
+  notes.splice(0)
 }
 
-const configIn = (): string =>
-  join(mkdtempSync(join(tmpdir(), 'tasuki-init-')), 'tasuki.config.jsonc')
+const folder = (): string => mkdtempSync(join(tmpdir(), 'tasuki-init-'))
 const clock = { now: () => new Date() }
 vi.spyOn(console, 'log').mockImplementation(() => {})
 
 describe('tasuki init', () => {
-  it('writes a config that doctor passes, the tracker and agents left to the board (D105)', async () => {
-    const config = configIn()
-    scripted(['none', '8787'])
-    await init(config)
+  afterEach(() => {
+    delete process.env['TASUKI_DATA_DIR']
+  })
+
+  it('writes a config into the folder that doctor passes, the tracker and agents left to the board (D105)', async () => {
+    const home = folder()
+    process.env['TASUKI_DATA_DIR'] = home
+    scripted([home, 'none', '8787'])
+    await init()
     expect(answers).toEqual([])
-    const text = readFileSync(config, 'utf8')
+    const text = readFileSync(configFileIn(home), 'utf8')
     expect(text).not.toContain('"tracker"')
     expect(text).not.toContain('"agents"')
-    expect(await runDoctor(config, clock)).toBe(0)
+    expect(text).not.toContain('"dataDir"')
+    expect(await runDoctor(undefined, clock)).toBe(0)
   })
 
   it('writes the port and the sign-in picked', async () => {
-    const config = configIn()
-    scripted(['auth-builtin', '9000'])
-    await init(config)
-    const text = readFileSync(config, 'utf8')
+    const home = folder()
+    scripted([home, 'auth-builtin', '9000'])
+    await init()
+    const text = readFileSync(configFileIn(home), 'utf8')
     expect(text).toContain('"port": 9000')
     expect(text).toContain('"@tasuki/auth-builtin"')
   })
 
-  it('writes nothing when cancelled', async () => {
-    const config = configIn()
-    scripted([CANCEL])
-    await init(config)
-    expect(existsSync(config)).toBe(false)
+  it('makes a folder that is not there yet', async () => {
+    const home = join(folder(), 'a', 'b')
+    scripted([home, 'none', '8787'])
+    await init()
+    expect(existsSync(configFileIn(home))).toBe(true)
   })
 
-  it('leaves an existing config alone', async () => {
-    const config = configIn()
-    writeFileSync(config, '{}')
-    await expect(init(config)).rejects.toThrow('already exists')
-    expect(readFileSync(config, 'utf8')).toBe('{}')
+  it('tells the shell variable only for a folder the other commands would not find (D112)', async () => {
+    const home = folder()
+    scripted([home, 'none', '8787'])
+    await init()
+    expect(notes).toContain(`export TASUKI_DATA_DIR=${JSON.stringify(home)}`)
+    const other = folder()
+    process.env['TASUKI_DATA_DIR'] = other
+    scripted([other, 'none', '8787'])
+    await init()
+    expect(notes.some((n) => n.startsWith('export'))).toBe(false)
+  })
+
+  it('writes nothing when cancelled', async () => {
+    const home = folder()
+    scripted([home, CANCEL])
+    await init()
+    expect(existsSync(configFileIn(home))).toBe(false)
+  })
+
+  it('asks for another folder when the one picked has a config and it is not taken over', async () => {
+    const taken = folder()
+    writeFileSync(configFileIn(taken), '{}')
+    const home = folder()
+    scripted([taken, false, home, 'none', '8787'])
+    await init()
+    expect(readFileSync(configFileIn(taken), 'utf8')).toBe('{}')
+    expect(existsSync(configFileIn(home))).toBe(true)
+  })
+
+  it('takes over an existing config as it is', async () => {
+    const taken = folder()
+    writeFileSync(configFileIn(taken), '{}')
+    scripted([taken, true])
+    await init()
+    expect(answers).toEqual([])
+    expect(readFileSync(configFileIn(taken), 'utf8')).toBe('{}')
   })
 })

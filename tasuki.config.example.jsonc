@@ -1,5 +1,6 @@
 {
-  // Copy this file to tasuki.config.jsonc and edit it. The file is optional: without one,
+  // tasuki init writes one of these into ~/.tasuki (or TASUKI_DATA_DIR), where every command
+  // looks for it; elsewhere it takes --config (D112). The file is optional: without one,
   // tasuki start runs on the defaults, and TASUKI_DATA_DIR, TASUKI_HOST, TASUKI_PORT and
   // TASUKI_PUBLIC_URL set what is below (D105).
   // Relative paths in this file resolve against the folder this file lives in.
@@ -7,7 +8,7 @@
   "version": 1,
 
   // Where this instance keeps its state: tracker.db, store.db (Runs, accounts and the
-  // settings), logs/, workspaces/. Left out, ~/.tasuki.
+  // settings), logs/, workspaces/. Left out, TASUKI_DATA_DIR or ~/.tasuki.
   "dataDir": "./data",
 
   "server": { "host": "127.0.0.1", "port": 8787, "allowInsecure": false },

@@ -130,28 +130,29 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 
 ## 路徑
 
-- config 檔是選用的（D105）。用 `--config <path>` 指定時一定要存在，找不到就報錯；沒給就找工作目錄的 `tasuki.config.jsonc`，也沒有就全部用預設值與環境變數，`tasuki start` 照樣起得來。`tasuki init` 只問要不要登入與 port，寫出 config，tracker 與 agent 都在看板上設（D105）；config 已經存在就不動（D99）。
+- config 檔是選用的（D105）。用 `--config <path>` 指定時一定要存在，找不到就報錯；沒給就找家目錄（`TASUKI_DATA_DIR`，沒設是 `~/.tasuki`）裡的 `tasuki.config.jsonc`，不看工作目錄，在哪個資料夾打指令都是同一台（D112）。家目錄也沒有 config 就全部用預設值與環境變數，`tasuki start` 照樣起得來。
+- `tasuki init` 先問家目錄（Enter 是 `TASUKI_DATA_DIR` 或 `~/.tasuki`），再問要不要登入與 port，把 config 寫進那裡，不寫 `dataDir`，資料跟 config 在同一個資料夾；tracker 與 agent 都在看板上設（D105）。選的資料夾已經有 config 就問要不要沿用，沿用就原封不動，不沿用就重問資料夾（D112）。選的資料夾不是其他指令找得到的那個，結束時印出要加進 shell 的 `export TASUKI_DATA_DIR=...`。
 - config 裡所有相對路徑都相對於 config 檔所在的資料夾，不是 process 的工作目錄。
-- `dataDir` 預設 `~/.tasuki`（D105），寫在檔案裡的相對路徑相對於 config 所在的資料夾。tracker 是 sqlite 時，檔案固定在 `<dataDir>/tracker.db`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`，`workspace.root` 沒設時是 `<dataDir>/workspaces`。
+- `dataDir` 預設是家目錄（D105、D112），寫在檔案裡的相對路徑相對於 config 所在的資料夾。tracker 是 sqlite 時，檔案固定在 `<dataDir>/tracker.db`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`，`workspace.root` 沒設時是 `<dataDir>/workspaces`。
 - 啟動時印出解析後的絕對路徑。
-- 環境變數蓋過檔案：`TASUKI_DATA_DIR`（相對於工作目錄）、`TASUKI_HOST`、`TASUKI_PORT`、`TASUKI_PUBLIC_URL`。`auth`、`store` 的 options 形狀比較複雜，只能寫在檔案裡。`.env` 讀 config 所在資料夾的那份，沒有 config 時是工作目錄的。
+- 環境變數蓋過檔案：`TASUKI_DATA_DIR`（相對於工作目錄）、`TASUKI_HOST`、`TASUKI_PORT`、`TASUKI_PUBLIC_URL`。`auth`、`store` 的 options 形狀比較複雜，只能寫在檔案裡。`.env` 讀 config 所在資料夾的那份，沒有 config 時是家目錄的。
 
-什麼都不寫的時候，一個 instance 就是 `~/.tasuki` 這個資料夾。要放 config 時，習慣上一個 instance 一個資料夾，`dataDir` 寫 `./data`，第一次啟動時旁邊長出 `data/`，要備份或搬家整包帶走：
+一個 instance 就是一個家目錄，config 與資料都在裡面，要備份或搬家整包帶走：
 
 ```
-my-instance/
-  tasuki.config.jsonc      你寫的
-  .env                     選用，放 token，不進 git
-  data/                    第一次啟動時建立，不進 git
-    tracker.db             tracker 是 sqlite 時才有
-    store.db               Run 與 lease，store 是 sqlite 時才有
-    logs/
-    workspaces/            每張 item 一個工作目錄
+~/.tasuki/                 或 TASUKI_DATA_DIR 指的資料夾
+  tasuki.config.jsonc      tasuki init 寫的，選用
+  .env                     選用，放 token
+  secret.key               第一次存 secret 時建立
+  tracker.db               tracker 是 sqlite 時才有
+  store.db                 Run 與 lease，store 是 sqlite 時才有
+  logs/
+  workspaces/              每張 item 一個工作目錄
 ```
 
-資料夾放哪裡都可以，用 `tasuki start --config <路徑>` 指定，或先 `cd` 進去直接 `tasuki start`。container 裡把 `dataDir` 設成 `/data` 再掛 volume。
+一台機器要跑第二個 instance，就給它另一個家目錄，跑它的每個指令都帶 `TASUKI_DATA_DIR`。`--config <路徑>` 照樣能指定別處的檔案，這時資料放哪看檔案裡的 `dataDir`，沒寫就是家目錄。container 裡用 `--config` 指到掛進去的檔案，`dataDir` 設成 `/data` 再掛 volume。
 
-範例見根目錄的 `tasuki.config.example.jsonc`，複製成 `tasuki.config.jsonc` 來改。server 啟動時讀目前目錄的 `tasuki.config.jsonc`，或用 `--config <路徑>` 指定。範例寫了登入的寫法。
+範例見根目錄的 `tasuki.config.example.jsonc`，範例寫了登入的寫法。
 
 目前 server 從檔案讀的欄位（W7）：`dataDir`、`server.port`、`store`、`auth`。檔案裡出現這些與 `$schema`、`version` 以外的欄位就拒絕啟動，store 裡的 `tracker`、`agents`、`poll`、`limits`、`workspace`、`workflow`、`rules`、`labels` 也一樣（D91、D105）。
 
