@@ -1254,3 +1254,16 @@
 - 理由：前台一眼分得出有沒有人在做，後台只多一站、改一個角色，沒有新規則或新 status 的驗證。
 - 影響：store 存過流程的 instance 不受影響，照它存的跑；沒存過的直接換成新的預設。E2E 的 Jira 流程讓 `to-do` 共用 `refining` 的 KAN status。
 - 重新檢視：要讓 AI 在 To Do 做初步整理（例如自動分類）時。
+
+## D114 預設流程帶三條規則，全新的 engine 先暫停
+
+- 背景：2026-11-30 作者自測時提出。D91 讓沒存過的 store 跑預設的站、沒有規則，裝好之後要自己到 Workflow 頁從範本加規則，引擎才會做事；state-machine.md 的圖上卻早就畫著規則 A、B、C。
+- 決定：
+  - 預設流程帶 split（盯 `ready-to-split`）、execute（`in-progress`）、rework（`ready-to-rework`，開 `needsFeedback`、`per-item`），出口照狀態機的圖，prompt 用範本的。To Do 與 Refining 不掛規則（D113）。
+  - 規則的 agent 是 Agents 頁的第一個（預設 claude）。流程沒存過時，Agents 頁換了第一個，規則跟著換，存 Agents 頁也不因為預設規則用著某個 agent 而擋；存過就跟以前一樣擋。沒有 agent 時沒有規則。
+  - `tasuki init` 多問一題 agent（claude 或 codex），把用它的預設流程存成第一版。
+  - 全新的 store 是暫停的。sqlite 的旗標反過來存：有 `running` 才在跑，沒有就是暫停，舊的 `paused` 列由 migration 清掉。開關沿用看板的 Pause／Resume（D73），不另做一個。StorePort 契約改成「新的 store 一開始是暫停的」。
+- 理由：裝好就有一套能跑的流程，不用先懂規則的欄位；先暫停，人看過規則再按 Resume，連上一個已經有卡的 Jira project 時，engine 不會馬上撿走在 In Progress 的卡。
+- 代價：既有的 instance 升級後先變成暫停，要按一次 Resume（還沒上線，不顧兼容）。第三方 store plugin 要讓新 store 從暫停開始。
+- 推翻：D91 的「沒存過時沒有規則」、D73 隱含的「預設在跑」。
+- 重新檢視：有人要的預設流程不是 split／execute 這套時（例如只要 review）。

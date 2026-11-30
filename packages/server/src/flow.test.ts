@@ -1,6 +1,6 @@
 import { DEFAULT_WORKFLOW, InvalidInput } from '@tasuki/core'
 import { describe, expect, it } from 'vite-plus/test'
-import { DEFAULT_FLOW, parseFlow } from './flow'
+import { DEFAULT_FLOW, defaultFlow, parseFlow } from './flow'
 
 const ctx = { agents: ['fake'], defaultMaxAttempts: 3 }
 const parse = (raw: unknown) => parseFlow(raw, ctx)
@@ -25,6 +25,36 @@ const split = {
 }
 
 describe('parseFlow', () => {
+  it('the default on an agent carries the rules of the state machine, none on to-do or refining (D114)', () => {
+    const flow = parse(defaultFlow('fake'))
+    // What the engine itself ends a Run with goes to the failure station.
+    const failure = { failed: 'blocked', max_attempts: 'blocked' }
+    expect(flow.rules.map((r) => [r.id, r.watch, r.agent, r.outcomes])).toEqual([
+      [
+        'split',
+        'ready-to-split',
+        'fake',
+        { ...failure, succeeded: 'split-review', needs_input: 'needs-answers' },
+      ],
+      [
+        'execute',
+        'in-progress',
+        'fake',
+        { ...failure, succeeded: 'in-review', blocked_manual: 'blocked', needs_input: 'blocked' },
+      ],
+      [
+        'rework',
+        'ready-to-rework',
+        'fake',
+        { ...failure, succeeded: 'split-review', needs_input: 'blocked' },
+      ],
+    ])
+    expect(flow.rules.find((r) => r.id === 'rework')).toMatchObject({
+      session: 'per-item',
+      needsFeedback: true,
+    })
+  })
+
   it('the default is the default stations but splitting, keyed by logical name, with no rules', () => {
     const flow = parse(DEFAULT_FLOW)
     expect(flow.workflow.roles).toEqual({ entry: 'to-do', failure: 'blocked' })

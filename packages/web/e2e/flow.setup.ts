@@ -24,4 +24,6 @@ setup('save the settings the board tests need', async ({ request }, info) => {
   if (tracker !== undefined) await save(request, '/api/tracker', tracker)
   await save(request, '/api/agents', { agents: info.project.metadata['agents'] })
   await save(request, '/api/flow', { flow: info.project.metadata['flow'] })
+  // A new engine starts paused (D114); turned on once its rules are in, as a person would.
+  expect((await request.post('/api/engine/resume')).ok()).toBe(true)
 })

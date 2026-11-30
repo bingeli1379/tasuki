@@ -23,7 +23,7 @@ const PINNED = {} as LiveTracker
 const AGENTS = {} as LiveAgents
 const APPROVALS = createApprovals({ now: () => new Date() }, async () => {})
 import { createApp } from './app'
-import { createLiveFlow, DEFAULT_FLOW, loadFlow } from './flow'
+import { createLiveFlow, DEFAULT_FLOW, defaultFlow, loadFlow } from './flow'
 import { TEMPLATES } from './prompts'
 import { createRunTokens } from './run-tokens'
 
@@ -604,7 +604,8 @@ describe('the flow settings (D91)', () => {
   it('starts on the default, never saved, with what the form picks from', async () => {
     const { app } = await setup()
     expect(await (await app.request('/api/flow')).json()).toEqual({
-      flow: DEFAULT_FLOW,
+      // The default rules run on the first agent (D114).
+      flow: defaultFlow('fake'),
       agents: ['fake'],
       defaultMaxAttempts: 3,
       // What a new rule starts from on the page (D109).

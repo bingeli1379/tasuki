@@ -162,4 +162,6 @@ export const STORE_MIGRATIONS: readonly string[] = [
   DROP TABLE flow_version;`,
   // W8 (D107): what the agent's CLI refused it, as JSON, once the Run is over.
   `ALTER TABLE run ADD COLUMN denials TEXT;`,
+  // D114: the engine runs only once someone turns it on, so the flag kept is running.
+  `DELETE FROM engine_state WHERE key = 'paused';`,
 ]

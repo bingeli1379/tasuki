@@ -210,7 +210,10 @@ export function describeStoreContract(
       expect((await store.latestRunsEndedIn('blocked_manual')).map((r) => r.id)).toEqual([a1.id])
     })
 
-    it('the pause starts off and can be set and cleared any number of times', async () => {
+    it('the pause starts on and can be set and cleared any number of times (D114)', async () => {
+      expect(await store.isPaused()).toBe(true)
+      await store.setPaused(false)
+      await store.setPaused(false)
       expect(await store.isPaused()).toBe(false)
       await store.setPaused(true)
       await store.setPaused(true)

@@ -89,7 +89,8 @@ export interface StorePort {
   liveRuns(): Promise<Run[]>
   // Newest first.
   runsFor(target: Ref): Promise<Run[]>
-  // The global pause (stop-and-recovery.md). Survives a restart.
+  // The global pause (stop-and-recovery.md). Survives a restart; a new store starts paused,
+  // so nothing runs until someone turns the engine on (D114).
   isPaused(): Promise<boolean>
   setPaused(paused: boolean): Promise<void>
   // The newest Run of each target, where that Run ended in outcome.

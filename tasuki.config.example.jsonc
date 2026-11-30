@@ -25,8 +25,8 @@
 
   // The statuses, the rules and the hold label are not in this file either: they live in the
   // store and are edited on the Workflow page, for an admin or a maintainer. A store never
-  // saved to runs the default statuses with no rules, so the engine leaves every item alone
-  // until a rule is added there (D91).
+  // saved to runs the default statuses with split, execute and rework on the first agent, and
+  // a new store starts paused: nothing runs until Resume on the board (D91, D114).
 
   // The agents are not in this file either: they are on the Agents page under the gear, for
   // an admin. A store never saved to has claude and codex, each on this machine's login, and

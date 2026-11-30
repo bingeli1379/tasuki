@@ -1,5 +1,5 @@
 import * as p from '@clack/prompts'
-import { configFileIn, expandHome, tasukiHome } from '@tasuki/server'
+import { configFileIn, expandHome, seedFlow, tasukiHome } from '@tasuki/server'
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
@@ -40,6 +40,8 @@ export async function init(): Promise<void> {
       )
       if (reuse) break
     }
+    // Before the seed below points TASUKI_DATA_DIR at it.
+    const found = tasukiHome() === home
     if (!reuse) {
       const auth = answered(
         await p.select({
@@ -66,6 +68,15 @@ export async function init(): Promise<void> {
           }),
         ),
       )
+      const agent = answered(
+        await p.select({
+          message: 'Agent for the default rules',
+          options: [
+            { value: 'claude', label: 'claude', hint: 'Claude Code' },
+            { value: 'codex', label: 'codex', hint: 'OpenAI Codex' },
+          ],
+        }),
+      )
       const lines = [
         '{',
         '  // Written by tasuki init. The data lives in this folder too. ${VAR} expands from the',
@@ -81,10 +92,17 @@ export async function init(): Promise<void> {
       mkdirSync(home, { recursive: true })
       writeFileSync(configFileIn(home), `${lines.join('\n')}\n`)
       p.note(configFileIn(home), 'Written')
+      // The config has no dataDir, so its store is the one in the home folder.
+      process.env['TASUKI_DATA_DIR'] = home
+      await seedFlow(undefined, { now: () => new Date() }, agent)
+      p.note(
+        `split, execute and rework on ${agent}. The engine starts paused: Resume on the board when the rules fit.`,
+        'Default rules',
+      )
     }
     // The other commands look in TASUKI_DATA_DIR, else ~/.tasuki; a folder they would not find
     // has to be named in the shell that runs them.
-    if (tasukiHome() !== home)
+    if (!found)
       p.note(`export TASUKI_DATA_DIR=${JSON.stringify(home)}`, 'Add to your shell profile')
     p.outro('next: tasuki doctor, then tasuki start')
   } catch (e) {

@@ -21,6 +21,7 @@ import {
   type TrackerPort,
   type Workflow,
 } from '@tasuki/core'
+import { TEMPLATES } from './prompts'
 
 // The part of the settings kept in the store and edited on the settings page (D91).
 export interface Flow {
@@ -65,9 +66,41 @@ function fail(message: string): never {
   throw new InvalidInput(message)
 }
 
+// The rules of the state machine's picture (state-machine.md) on one agent: split, execute
+// and rework, their prompts from the templates (D114).
+const defaultRules = (agent: string): Record<string, unknown>[] => {
+  const prompt = (id: string): string => TEMPLATES.find((t) => t.id === id)?.prompt ?? ''
+  return [
+    {
+      id: 'split',
+      watch: 'ready-to-split',
+      agent,
+      prompt: prompt('split'),
+      outcomes: { succeeded: 'split-review', needs_input: 'needs-answers' },
+    },
+    {
+      id: 'execute',
+      watch: 'in-progress',
+      agent,
+      prompt: prompt('execute'),
+      outcomes: { succeeded: 'in-review', blocked_manual: 'blocked', needs_input: 'blocked' },
+    },
+    {
+      id: 'rework',
+      watch: 'ready-to-rework',
+      agent,
+      prompt: prompt('rework'),
+      session: 'per-item',
+      needsFeedback: true,
+      outcomes: { succeeded: 'split-review', needs_input: 'blocked' },
+    },
+  ]
+}
+
 // What a store that was never saved to runs on: the default stations, keyed for sqlite, and
-// no rules. splitting is left out, since only a rule's claim ever fills it (D74).
-export const DEFAULT_FLOW: Readonly<Record<string, unknown>> = {
+// the default rules on agent, none without one. splitting is left out, since only a rule's
+// claim ever fills it (D74).
+export const defaultFlow = (agent?: string): Readonly<Record<string, unknown>> => ({
   workflow: {
     statuses: DEFAULT_WORKFLOW.statuses
       .filter((s) => s.id !== 'splitting')
@@ -80,9 +113,12 @@ export const DEFAULT_FLOW: Readonly<Record<string, unknown>> = {
     roles: { ...DEFAULT_WORKFLOW.roles },
     taskStatuses: TASK_KEYS,
   },
-  rules: [],
+  rules: agent === undefined ? [] : defaultRules(agent),
   labels: { hold: 'hold' },
-}
+})
+
+// The default stations with no rules: what the first saved version is compared against.
+export const DEFAULT_FLOW: Readonly<Record<string, unknown>> = defaultFlow()
 
 // The stations, their roles and the tracker keys of them and of the task statuses
 // (config-and-rules.md). Rules are checked against it after.
@@ -348,6 +384,8 @@ export function createLiveFlow(
     },
     rebase(next) {
       context = next
+      // Never saved, the default rules follow the first agent (D114).
+      if (saved.version === undefined) saved = { flow: defaultFlow(next.agents[0]) }
       flow = parseFlow(saved.flow, next)
     },
     current: () => flow,
@@ -380,7 +418,7 @@ export function createLiveFlow(
 // The Agents page refuses to drop an agent a rule uses, so it takes a store edited by hand.
 export async function loadFlow(store: StorePort, ctx: FlowContext): Promise<LiveFlow> {
   const latest = await store.latestSettings('flow')
-  const raw = latest?.value ?? DEFAULT_FLOW
+  const raw = latest?.value ?? defaultFlow(ctx.agents[0])
   let flow: Flow
   try {
     flow = parseFlow(raw, ctx)

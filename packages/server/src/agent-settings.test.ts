@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
 import { createLiveAgents, DEFAULT_AGENTS, readAgentSettings } from './agent-settings'
-import { createLiveFlow, DEFAULT_FLOW, parseFlow } from './flow'
+import { createLiveFlow, DEFAULT_FLOW, defaultFlow, parseFlow } from './flow'
 import { loadSecrets } from './secrets'
 
 const actor = (access: Account['access']): Account => ({
@@ -62,7 +62,7 @@ const setup = async () => {
   const store = createSqliteStore(db, clock)
   const raw = { ...DEFAULT_FLOW, rules: RULES }
   const ctx = { agents: ['main'], defaultMaxAttempts: 3 }
-  const flow = createLiveFlow(ctx, { flow: parseFlow(raw, ctx), raw })
+  const flow = createLiveFlow(ctx, { flow: parseFlow(raw, ctx), raw, version: 1 })
   const secrets = loadSecrets(dir)
   const live = await createLiveAgents(
     {
@@ -128,6 +128,30 @@ describe('the agents settings (D107, D110)', () => {
     expect((await readAgentSettings(store, secrets, dir)).settings).toEqual({
       main: { plugin: RUNNER, options: { model: 'm2', env: { KEY: 'k1' } } },
     })
+  })
+
+  it('moves the default rules of a flow never saved to the first agent, refusing nothing (D114)', async () => {
+    const { store, secrets, dir } = await setup()
+    const ctx = { agents: ['main'], defaultMaxAttempts: 3 }
+    const raw = defaultFlow('main')
+    const flow = createLiveFlow(ctx, { flow: parseFlow(raw, ctx), raw })
+    const live = await createLiveAgents(
+      {
+        store,
+        flow,
+        secrets,
+        ctx: {
+          clock: { now: () => new Date() },
+          configDir: dir,
+          dataDir: dir,
+          statuses: flow.statuses,
+        },
+      },
+      { settings: { main: { plugin: RUNNER, options: { model: 'm1' } } } },
+    )
+    await live.save(admin, undefined, { other: { plugin: RUNNER, options: { model: 'o' } } })
+    expect(flow.current().rules.map((r) => r.agent)).toEqual(['other', 'other', 'other'])
+    expect(flow.saved().version).toBeUndefined()
   })
 
   it('refuses to drop an agent a rule picks, and keeps the agents in use', async () => {

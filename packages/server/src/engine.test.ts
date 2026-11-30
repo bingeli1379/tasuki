@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
@@ -190,10 +191,11 @@ const ask: Script = async (mcp, spec) => {
 // The real sqlite tracker and store, a clock the test moves, and the app serving
 // the facade, so a scripted agent goes through the same HTTP path as the fake runner.
 function setup(
-  storeDb = openDatabase(':memory:'),
+  reopened?: DatabaseSync,
   trackerDb = openDatabase(':memory:'),
   now = { t: Date.parse('2026-11-20T12:00:00Z') },
 ) {
+  const storeDb = reopened ?? openDatabase(':memory:')
   migrate(storeDb, STORE_MIGRATIONS)
   migrate(trackerDb, TRACKER_MIGRATIONS)
   const clock = { now: () => new Date(now.t) }
@@ -203,6 +205,8 @@ function setup(
     'T',
   )
   const store = createSqliteStore(storeDb, clock)
+  // A new store starts paused (D114); these tests turn the engine on, a restart keeps its state.
+  if (reopened === undefined) void store.setPaused(false)
   const logDir = mkdtempSync(join(tmpdir(), 'tasuki-logs-'))
   const tokens = createRunTokens()
   const approvals = createApprovals(clock, async () => {})

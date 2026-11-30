@@ -183,7 +183,11 @@ export async function createLiveAgents(
         sealed[name] = { plugin, options: mapSecrets(filled, secret, (v) => secrets.seal(v)) }
       }
       const names = Object.keys(next)
-      const orphaned = flow.current().rules.filter((r) => !names.includes(r.agent))
+      // A flow never saved has the default rules, which move to the first agent (D114).
+      const orphaned =
+        flow.saved().version === undefined
+          ? []
+          : flow.current().rules.filter((r) => !names.includes(r.agent))
       if (orphaned.length > 0)
         throw new InvalidInput(
           `rules still use these agents; point them elsewhere on the Workflow page first: ${orphaned

@@ -2,6 +2,7 @@ import { configFileIn, runDoctor } from '@tasuki/server'
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { init } from './init'
 
@@ -54,7 +55,7 @@ describe('tasuki init', () => {
   it('writes a config into the folder that doctor passes, the tracker and agents left to the board (D105)', async () => {
     const home = folder()
     process.env['TASUKI_DATA_DIR'] = home
-    scripted([home, 'none', '8787'])
+    scripted([home, 'none', '8787', 'claude'])
     await init()
     expect(answers).toEqual([])
     const text = readFileSync(configFileIn(home), 'utf8')
@@ -66,7 +67,7 @@ describe('tasuki init', () => {
 
   it('writes the port and the sign-in picked', async () => {
     const home = folder()
-    scripted([home, 'auth-builtin', '9000'])
+    scripted([home, 'auth-builtin', '9000', 'claude'])
     await init()
     const text = readFileSync(configFileIn(home), 'utf8')
     expect(text).toContain('"port": 9000')
@@ -75,21 +76,39 @@ describe('tasuki init', () => {
 
   it('makes a folder that is not there yet', async () => {
     const home = join(folder(), 'a', 'b')
-    scripted([home, 'none', '8787'])
+    scripted([home, 'none', '8787', 'claude'])
     await init()
     expect(existsSync(configFileIn(home))).toBe(true)
   })
 
   it('tells the shell variable only for a folder the other commands would not find (D112)', async () => {
     const home = folder()
-    scripted([home, 'none', '8787'])
+    scripted([home, 'none', '8787', 'claude'])
     await init()
     expect(notes).toContain(`export TASUKI_DATA_DIR=${JSON.stringify(home)}`)
     const other = folder()
     process.env['TASUKI_DATA_DIR'] = other
-    scripted([other, 'none', '8787'])
+    scripted([other, 'none', '8787', 'claude'])
     await init()
     expect(notes.some((n) => n.startsWith('export'))).toBe(false)
+  })
+
+  it('saves the default rules on the agent picked, the engine left paused (D114)', async () => {
+    const home = folder()
+    scripted([home, 'none', '8787', 'codex'])
+    await init()
+    const db = new DatabaseSync(join(home, 'store.db'))
+    const row = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").get() as {
+      value: string
+    }
+    const flow = JSON.parse(row.value) as { rules: { id: string; agent: string }[] }
+    expect(flow.rules.map((r) => [r.id, r.agent])).toEqual([
+      ['split', 'codex'],
+      ['execute', 'codex'],
+      ['rework', 'codex'],
+    ])
+    expect(db.prepare("SELECT 1 FROM engine_state WHERE key = 'running'").get()).toBeUndefined()
+    db.close()
   })
 
   it('writes nothing when cancelled', async () => {
@@ -103,7 +122,7 @@ describe('tasuki init', () => {
     const taken = folder()
     writeFileSync(configFileIn(taken), '{}')
     const home = folder()
-    scripted([taken, false, home, 'none', '8787'])
+    scripted([taken, false, home, 'none', '8787', 'claude'])
     await init()
     expect(readFileSync(configFileIn(taken), 'utf8')).toBe('{}')
     expect(existsSync(configFileIn(home))).toBe(true)

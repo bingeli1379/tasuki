@@ -190,12 +190,13 @@ export function createSqliteStore(db: DatabaseSync, clock: Clock): StorePort {
          WHERE id = ?4 AND state = 'running'`,
       ).run(clock.now().toISOString(), mode, by, id)
     },
+    // Running is what gets written, so a new store starts paused (D114).
     async isPaused() {
-      return db.prepare("SELECT 1 FROM engine_state WHERE key = 'paused'").get() !== undefined
+      return db.prepare("SELECT 1 FROM engine_state WHERE key = 'running'").get() === undefined
     },
     async setPaused(paused) {
-      if (paused) db.prepare("INSERT OR IGNORE INTO engine_state VALUES ('paused', 'true')").run()
-      else db.prepare("DELETE FROM engine_state WHERE key = 'paused'").run()
+      if (paused) db.prepare("DELETE FROM engine_state WHERE key = 'running'").run()
+      else db.prepare("INSERT OR IGNORE INTO engine_state VALUES ('running', 'true')").run()
     },
     async liveRuns() {
       return db
