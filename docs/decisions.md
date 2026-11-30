@@ -1221,6 +1221,7 @@
 - 背景：同 D105。
 - 決定：Agents 頁一開始預先放好 claude 與 codex 兩個 agent，認證沒設好或 CLI 沒裝的標出來（D108）。fake runner 不出現在設定頁，只給測試與 E2E 用。`init` 不再問 agent。
 - 重新檢視：第三方 runner plugin 要出現在預設清單時。
+- 後續（2026-11-30，作者自測）：Agents 頁新加一個跑在 claude 上的 agent 時，Permissions 是空的、Allowed tools 也是空的，預設值只綁在名叫 `claude` 的那個 agent 上。表單多一個 `defaults`，由 plugin 自己帶；新加的從它開始，沒存過的 store 上的 claude 與 codex 也從它來，工具清單只寫在 claude 的 plugin 裡。
 
 ## D111 plugin 自己描述 options 的表單
 

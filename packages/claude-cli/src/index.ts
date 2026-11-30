@@ -214,6 +214,11 @@ const INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash'
 
 // What the Agents page asks for (D111).
 const FORM: OptionsForm = {
+  // May read and edit files and run git and node; asked before anything else (D110).
+  defaults: {
+    permissions: 'allowlist',
+    allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git:*)', 'Bash(node:*)'],
+  },
   fields: [
     {
       key: 'permissions',

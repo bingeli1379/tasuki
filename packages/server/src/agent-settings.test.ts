@@ -90,8 +90,19 @@ const builtWith = async (live: Awaited<ReturnType<typeof setup>>['live']) =>
 describe('the agents settings (D107, D110)', () => {
   it('starts on claude and codex, never saved', async () => {
     const { dir, store, secrets } = await setup()
-    expect(await readAgentSettings(store, secrets, dir)).toEqual({ settings: DEFAULT_AGENTS })
-    expect(Object.keys(DEFAULT_AGENTS)).toEqual(['claude', 'codex'])
+    // Each on its plugin's own defaults.
+    expect(await readAgentSettings(store, secrets, dir)).toEqual({
+      settings: {
+        claude: {
+          plugin: DEFAULT_AGENTS['claude'],
+          options: {
+            permissions: 'allowlist',
+            allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git:*)', 'Bash(node:*)'],
+          },
+        },
+        codex: { plugin: DEFAULT_AGENTS['codex'], options: { permissions: 'allowlist' } },
+      },
+    })
   })
 
   it('a save adds an agent, runs the next Run on the new options, and lets rules pick it', async () => {

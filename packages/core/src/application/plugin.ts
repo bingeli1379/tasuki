@@ -59,6 +59,9 @@ export interface OptionChoice {
 
 export interface OptionsForm {
   fields: OptionField[]
+  // The options a new one starts from on the page, and a built-in agent a store never saved
+  // to runs on (D110).
+  defaults?: Record<string, unknown>
   // The choices of the select fields, looked up from what is filled in so far, e.g. a Jira
   // project's issue types once its address and token are in. Keyed by field key; throws, with
   // a message for the person filling the form, when what is filled cannot find them.

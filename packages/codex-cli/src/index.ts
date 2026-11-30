@@ -131,6 +131,7 @@ const INSTALL = 'npm install -g @openai/codex'
 
 // What the Agents page asks for (D111).
 const FORM: OptionsForm = {
+  defaults: { permissions: 'allowlist' },
   fields: [
     {
       key: 'permissions',

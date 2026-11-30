@@ -112,11 +112,11 @@ async function pickPlugin(a: Agent): Promise<void> {
     return
   }
   try {
-    const form = await call<{ fields: OptionField[] }>(
+    const form = await call<{ fields: OptionField[]; defaults: Record<string, unknown> }>(
       `/api/agents/form?plugin=${encodeURIComponent(plugin)}`,
     )
     a.fields = form.fields
-    a.values = toValues(form.fields, {})
+    a.values = toValues(form.fields, form.defaults)
   } catch (e) {
     toast.add({ title: messageOf(e), color: 'error' })
   }

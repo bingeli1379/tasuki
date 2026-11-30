@@ -171,6 +171,9 @@ test('the Agents page adds a claude agent in auto and never shows its token', as
   await dialog.getByRole('button', { name: 'Add agent' }).click()
   await dialog.getByLabel('Name', { exact: true }).fill('claude-auto')
   await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  // A new agent starts from its plugin's defaults, like the built-in one.
+  await expect(dialog.getByLabel('Permissions')).toContainText('Default mode')
+  await expect(dialog.getByLabel('Allowed tools')).toHaveValue(/^Read\nEdit/)
   // Only the credential of the sign-in picked is asked for.
   await expect(dialog.getByLabel('OAuth token')).toHaveCount(0)
   await dialog.getByLabel('Permissions').click()

@@ -36,17 +36,11 @@ export interface AgentSettings {
 
 export type AgentsSettings = Record<string, AgentSettings>
 
-// What a store never saved to runs on (D110). Both CLIs with this machine's login; the claude
-// one may read and edit files and run git and node, and is asked before anything else.
-export const DEFAULT_AGENTS: AgentsSettings = {
-  claude: {
-    plugin: '@tasuki/claude-cli',
-    options: {
-      permissions: 'allowlist',
-      allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git:*)', 'Bash(node:*)'],
-    },
-  },
-  codex: { plugin: '@tasuki/codex-cli', options: { permissions: 'allowlist' } },
+// What a store never saved to runs on (D110): both CLIs with this machine's login, each on
+// its plugin's own defaults.
+export const DEFAULT_AGENTS: Readonly<Record<string, string>> = {
+  claude: '@tasuki/claude-cli',
+  codex: '@tasuki/codex-cli',
 }
 
 // A rule names its agent by this, so it never changes once made.
@@ -66,7 +60,7 @@ export interface LiveAgents {
   current(): AgentsSettings
   view(): Promise<{ version?: number; agents: AgentView[] }>
   // The form of any runner plugin, for adding an agent on it.
-  form(plugin: string): Promise<{ fields: OptionField[] }>
+  form(plugin: string): Promise<{ fields: OptionField[]; defaults: Record<string, unknown> }>
   // Each agent's own preflight: the CLI is there, signed in, has what it needs (D108).
   check(): Promise<Finding[]>
   save(actor: Account, expected: number | undefined, raw: unknown): Promise<number>
@@ -96,7 +90,15 @@ export async function readAgentSettings(
   configDir: string,
 ): Promise<{ settings: AgentsSettings; version?: number }> {
   const latest = await store.latestSettings('agents')
-  if (latest === undefined) return { settings: DEFAULT_AGENTS }
+  if (latest === undefined) {
+    const settings: AgentsSettings = {}
+    for (const [name, plugin] of Object.entries(DEFAULT_AGENTS))
+      settings[name] = {
+        plugin,
+        options: (await loadRunnerForm(plugin, configDir))?.defaults ?? {},
+      }
+    return { settings }
+  }
   const saved = latest.value as AgentsSettings
   const settings: AgentsSettings = {}
   for (const [name, agent] of Object.entries(saved)) {
@@ -151,7 +153,8 @@ export async function createLiveAgents(
       return { ...(version === undefined ? {} : { version }), agents }
     },
     async form(plugin) {
-      return { fields: (await formOf(plugin, ctx.configDir))?.fields ?? [] }
+      const form = await formOf(plugin, ctx.configDir)
+      return { fields: form?.fields ?? [], defaults: form?.defaults ?? {} }
     },
     check: () => agentChecks(runners),
     async save(actor, expected, raw) {
