@@ -262,7 +262,14 @@ const FORM: OptionsForm = {
       showWhen: { key: 'auth', value: 'oauth-token' },
       description: 'Run claude setup-token on a machine you are signed in on, and paste it here.',
     },
-    { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },
+    {
+      key: 'model',
+      label: 'Model',
+      type: 'text',
+      placeholder: 'the CLI default',
+      description:
+        'An alias for the latest one, e.g. fable, opus or sonnet, or a full name such as claude-opus-5-5.',
+    },
     {
       key: 'appendSystemPrompt',
       label: 'Base prompt',
