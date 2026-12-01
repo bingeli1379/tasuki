@@ -113,7 +113,8 @@ const toast = useToast()
 // A constant, not a literal in the template: a new object each render rebuilds the editor.
 // Height and padding go on the editable element, so all of the box takes a click.
 const newItemEditorUi = {
-  content: 'markdown [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+  content:
+    'markdown numbered [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
 }
 const detailOpen = ref(false)
 const detailRef = ref('')
@@ -614,7 +615,7 @@ onMounted(start)
           </span>
         </header>
 
-        <main class="flex flex-1 flex-col px-6 pt-2 pb-6">
+        <main class="flex flex-1 flex-col px-6 pt-2 pb-2">
           <UAlert v-if="error" color="error" variant="subtle" :title="error" class="mb-4" />
           <UAlert
             v-if="paused"
@@ -640,7 +641,7 @@ onMounted(start)
           </p>
           <div
             ref="boardEl"
-            class="scrollbar-always flex flex-1 items-stretch gap-4 overflow-x-auto p-1 pb-4"
+            class="scrollbar-always flex flex-1 items-stretch gap-4 overflow-x-auto pb-3"
             @dragover="edgeScroll"
           >
             <section
@@ -649,7 +650,9 @@ onMounted(start)
               :aria-labelledby="`column-${column.status}`"
               class="flex w-72 shrink-0 flex-col gap-2 rounded-2xl p-2.5 transition-[background-color,box-shadow] duration-200"
               :class="
-                target === column.status ? 'bg-primary/10 ring-2 ring-primary' : 'bg-(--lane)'
+                target === column.status
+                  ? 'bg-primary/10 ring-2 ring-primary ring-inset'
+                  : 'bg-(--lane)'
               "
               @dragenter.prevent="over = column.status"
               @dragleave="leave($event, column.status)"
@@ -766,8 +769,13 @@ onMounted(start)
                     >
                       {{ item.title }}
                     </button>
-                    <p v-if="item.body" class="mt-1 line-clamp-3 text-sm text-muted">
+                    <!-- One line each, an empty body included, so cards line up. -->
+                    <p class="mt-1 line-clamp-1 text-sm text-muted">
                       {{ previewText(item.body) }}
+                      <template v-if="!previewText(item.body)">
+                        <span class="text-dimmed" aria-hidden="true">—</span>
+                        <span class="sr-only">No description</span>
+                      </template>
                     </p>
                   </div>
                 </article>

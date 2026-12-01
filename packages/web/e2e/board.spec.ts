@@ -387,6 +387,12 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   await dialog.getByRole('button', { name: 'Comment' }).click()
   // The author is "You" on sqlite and the Jira account's name on Jira.
   await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText('Looks fine')
+  // The thread folds away and back; adding a comment stays at hand either way.
+  await dialog.getByRole('button', { name: '1 comment · Hide' }).click()
+  await expect(dialog.getByRole('article', { name: /^Comment by / })).toBeHidden()
+  await expect(dialog.getByLabel('Add a comment')).toBeVisible()
+  await dialog.getByRole('button', { name: '1 comment · Show' }).click()
+  await expect(dialog.getByRole('article', { name: /^Comment by / })).toBeVisible()
 
   await page.reload()
   await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))

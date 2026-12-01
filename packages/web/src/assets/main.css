@@ -105,6 +105,30 @@ body {
   }
 }
 
+/* The body editors number each block in a gutter: a paragraph, a heading, a list, a code block
+   count one each, however many lines they wrap to. An editor that renders as you type has no
+   source lines to count. Unlayered, so the gutter wins over the editor's px-3. */
+.numbered .ProseMirror {
+  counter-reset: block;
+  padding-left: 2.75rem;
+}
+.numbered .ProseMirror > * {
+  counter-increment: block;
+  position: relative;
+}
+.numbered .ProseMirror > *::before {
+  content: counter(block);
+  position: absolute;
+  left: -2.25rem;
+  width: 1.5rem;
+  text-align: right;
+  font-size: 0.75rem;
+  font-weight: 400;
+  font-style: normal;
+  color: var(--ui-text-dimmed);
+  font-variant-numeric: tabular-nums;
+}
+
 /* A card that just arrived in a column settles in, so the eye finds where it went. */
 .card-enter-active {
   transition:
@@ -183,6 +207,16 @@ html.theme-switch::view-transition-new(root) {
   gap: 0.5rem;
   font-size: 0.875rem;
   overflow-wrap: anywhere;
+}
+/* The editors space blocks as the rendered body does; Nuxt UI's own is 1.25rem each side. */
+.markdown .ProseMirror {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.markdown .ProseMirror > * {
+  margin-top: 0;
+  margin-bottom: 0;
 }
 .markdown h1 {
   font-size: 1.25rem;

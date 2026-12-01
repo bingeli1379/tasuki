@@ -57,6 +57,25 @@ const draftTitle = ref('')
 const draftBody = ref('')
 const saving = ref(false)
 const commentDraft = ref('')
+// The comment thread can be folded away; the choice is the viewer's own and outlives the
+// dialog. Storage may be blocked, so a failed read or write just keeps the default.
+const COMMENTS_KEY = 'tasuki-comments-shown'
+const readShown = (): boolean => {
+  try {
+    return localStorage.getItem(COMMENTS_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+const commentsShown = ref(readShown())
+function toggleComments(): void {
+  commentsShown.value = !commentsShown.value
+  try {
+    localStorage.setItem(COMMENTS_KEY, String(commentsShown.value))
+  } catch {
+    // Blocked storage: the choice lasts until the page reloads.
+  }
+}
 const commenting = ref(false)
 const uploading = ref(false)
 const moving = ref(false)
@@ -83,7 +102,8 @@ const extensions = [Embed, AttachmentImage.configure({ itemRef: props.itemRef })
 // On the editable element itself, not the wrapper: padding and height on the wrapper are
 // blank space a click does not reach the editor through.
 const editorUi = {
-  content: 'markdown [&_.ProseMirror]:min-h-[60vh] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+  content:
+    'markdown numbered [&_.ProseMirror]:min-h-[60vh] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
 }
 
 const item = computed(() => detail.value?.item ?? props.initial)
@@ -681,22 +701,48 @@ const authorOf = (c: Comment): string =>
                   />
                 </form>
                 <p v-if="comments.length === 0" class="text-sm text-muted">No comments yet.</p>
-                <article
-                  v-for="c in comments"
-                  :key="c.id"
-                  :aria-label="`Comment by ${authorOf(c)}`"
-                  class="rounded-md border border-default p-3"
+                <UButton
+                  v-else
+                  :label="`${comments.length} ${comments.length === 1 ? 'comment' : 'comments'} · ${commentsShown ? 'Hide' : 'Show'}`"
+                  :icon="commentsShown ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+                  :aria-expanded="commentsShown"
+                  aria-controls="comment-thread"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  class="self-start"
+                  @click="toggleComments"
+                />
+                <!-- Rows of 1fr to 0fr slide the thread shut at its own height; hidden once shut. -->
+                <div
+                  id="comment-thread"
+                  class="grid transition-[grid-template-rows,visibility] duration-300 ease-out"
+                  :class="commentsShown ? 'grid-rows-[1fr]' : 'invisible grid-rows-[0fr]'"
                 >
-                  <p class="mb-1 flex items-center gap-2 text-xs text-muted">
-                    <span class="font-medium text-default">{{ authorOf(c) }}</span>
-                    <UBadge v-if="c.kind !== 'note'" :label="c.kind" size="sm" variant="subtle" />
-                    <time :datetime="c.createdAt">{{
-                      new Date(c.createdAt).toLocaleString()
-                    }}</time>
-                  </p>
-                  <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
-                  <div class="markdown" v-html="c.html" />
-                </article>
+                  <div class="flex min-h-0 flex-col gap-3 overflow-hidden">
+                    <article
+                      v-for="c in comments"
+                      :key="c.id"
+                      :aria-label="`Comment by ${authorOf(c)}`"
+                      class="rounded-md border border-default p-3"
+                    >
+                      <p class="mb-1 flex items-center gap-2 text-xs text-muted">
+                        <span class="font-medium text-default">{{ authorOf(c) }}</span>
+                        <UBadge
+                          v-if="c.kind !== 'note'"
+                          :label="c.kind"
+                          size="sm"
+                          variant="subtle"
+                        />
+                        <time :datetime="c.createdAt">{{
+                          new Date(c.createdAt).toLocaleString()
+                        }}</time>
+                      </p>
+                      <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
+                      <div class="markdown" v-html="c.html" />
+                    </article>
+                  </div>
+                </div>
               </section>
             </div>
             <aside
