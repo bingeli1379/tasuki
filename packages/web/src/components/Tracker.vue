@@ -43,7 +43,11 @@ const isSet = (key: string) => !switched.value && (loaded.value?.secretsSet.incl
 function fill(view: { fields: Field[]; lookup: boolean }, options: Record<string, unknown>): void {
   fields.value = view.fields
   lookup.value = view.lookup
-  values.value = toValues(view.fields, options)
+  values.value = toValues(
+    view.fields,
+    options,
+    switched.value ? [] : (loaded.value?.secretsSet ?? []),
+  )
   // What is saved shows as a choice of its own until a lookup brings the real list.
   choices.value = Object.fromEntries(
     view.fields

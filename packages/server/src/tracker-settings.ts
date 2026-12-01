@@ -90,7 +90,7 @@ export async function readTrackerSettings(
   return {
     settings: {
       plugin: value.plugin,
-      options: mapSecrets(value.options, secretKeys(form), (v) => secrets.open(v)),
+      options: mapSecrets(value.options, secretKeys(form, value.options), (v) => secrets.open(v)),
     },
     version: latest.version,
   }
@@ -133,7 +133,7 @@ export async function createLiveTracker(
   const filled = (plugin: string, options: Raw, form: OptionsForm | undefined): Raw =>
     keepSecrets(
       options,
-      secretKeys(form),
+      secretKeys(form, options),
       plugin === settings.plugin ? settings.options : undefined,
     )
   return {
@@ -141,7 +141,7 @@ export async function createLiveTracker(
     current: () => settings,
     async view() {
       const form = await loadTrackerForm(settings.plugin, ctx.configDir)
-      const secret = secretKeys(form)
+      const secret = secretKeys(form, settings.options)
       return {
         ...(version === undefined ? {} : { version }),
         plugin: settings.plugin,
@@ -172,11 +172,11 @@ export async function createLiveTracker(
       if (rawOptions !== undefined && !isObject(rawOptions))
         throw new InvalidInput('options must be an object')
       const form = await formOf(rawPlugin)
-      const secret = secretKeys(form)
       const next: TrackerSettings = {
         plugin: rawPlugin,
         options: filled(rawPlugin, rawOptions ?? {}, form),
       }
+      const secret = secretKeys(form, next.options, settings.options)
       const missing = checkRequired(next.options, form)
       if (missing !== undefined) throw new InvalidInput(missing)
       // Only the secrets changed: the same tracker with a new token, nothing to move off it.

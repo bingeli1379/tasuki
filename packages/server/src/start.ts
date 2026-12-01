@@ -64,8 +64,8 @@ export async function startEngine(
   if (second !== undefined) throw new Error(second)
   flow.unmatched = await unmatchedStatuses(tracker, flow.current().statuses)
   const agents = await createLiveAgents({ store, flow, secrets, ctx }, savedAgents)
-  // All of it is put right on the settings pages, so it is only printed (D95): an agent whose
-  // CLI is missing fails the Runs that pick it, and the Agents page says why (D108).
+  // All of it is put right on the settings pages, so it is only printed (D95): an agent with an
+  // error starts nothing until it is fixed, and the board and the Agents page say why (D119).
   printFindings([
     ...(await trackerChecks(tracker, live.current().plugin, flow)),
     ...(await agents.check()),
@@ -132,6 +132,7 @@ export async function startEngine(
     workspaceRoot: join(config.dataDir, 'workspaces'),
     logDir: join(config.dataDir, 'logs'),
     runners: () => agents.runners(),
+    blockedAgents: () => agents.blocked(),
     tokens,
     approvals,
     mcpUrl: `http://${agentHost}:${config.port}/agent-mcp`,

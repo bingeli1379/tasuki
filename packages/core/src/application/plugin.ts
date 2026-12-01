@@ -41,7 +41,8 @@ export interface OptionField {
   label: string
   // A secret is kept encrypted and never shown again once saved (D106). A list is strings,
   // one per line on the page; json is any JSON value, an object for most.
-  type: 'text' | 'textarea' | 'secret' | 'select' | 'list' | 'json'
+  // secrets: names the person picks, each mapped to a value sealed like a secret.
+  type: 'text' | 'textarea' | 'secret' | 'secrets' | 'select' | 'list' | 'json'
   required?: boolean
   description?: string
   placeholder?: string
@@ -50,6 +51,9 @@ export interface OptionField {
   // Shown, and required, only while another field holds this value, e.g. an API key only
   // while the sign-in picked is api-key. Hidden, what it holds is kept.
   showWhen?: { key: string; value: string }
+  // A list, or a json object of named entries, shown one entry to a row with this on the
+  // button that adds one, e.g. "Add plugin"; the page can put a line of its own under each.
+  add?: string
 }
 
 export interface OptionChoice {

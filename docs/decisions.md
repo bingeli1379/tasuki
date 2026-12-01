@@ -1161,7 +1161,7 @@
   - claude：`allowlist` 是 `dontAsk`，`auto` 是 `--permission-mode auto --permission-prompts none`，`bypass` 是 `bypassPermissions`；`settings` 用 `--settings` 傳 JSON 字串。codex：`allowlist` 是 `--sandbox workspace-write` 加 `approval_policy="never"`，`auto` 是 `--approve-for-me`，`bypass` 用 `--dangerously-bypass-approvals-and-sandbox`（`--yolo` 是藏起來的別名，用寫在 help 上的那個）。codex 原本的 `sandbox` 拿掉。
   - 兩個 runner 都只把選中的認證方式的變數交給 CLI，沒選的那個丟掉：頁面上存過的 secret 只能換不能清，原本 claude 遇到兩個都有就拒絕載入，會讓人卡在頁面上出不去。
   - codex 的基礎層 `appendSystemPrompt` 接在 engine 的 prompt 後面，因為 codex 沒有 `--append-system-prompt`（D77 的重新檢視條件）。
-  - CLI 沒裝或跑不起來不再擋啟動，只印出來：預設的 codex 在沒裝的機器上會讓整個 engine 起不來。用到它的 Run 照樣會失敗，Agents 頁標出來並附 D108 的安裝指令。`doctor` 只查有規則指著的 agent。
+  - CLI 沒裝或跑不起來不再擋啟動，只印出來：預設的 codex 在沒裝的機器上會讓整個 engine 起不來。用到它的規則不開工（D119，原本是 Run 開了再失敗），Agents 頁標出來並附 D108 的安裝指令。`doctor` 只查有規則指著的 agent。
   - REST：`GET`、`PUT /api/agents`，`GET /api/agents/form?plugin=`，`GET /api/agents/check` 跑每個 agent 的 doctor，頁面另外要，因為 `requires` 會起一次 CLI。跟流程設定一樣不進使用者 MCP。
   - `init` 不再問 agent，只剩登入與 port。E2E 的 setup 用 API 存 fake agent，因為頁面不列它（D110）。
   - 範圍外：給 agent 的其他環境變數（例如 `GITLAB_TOKEN`）沒有欄位，store 裡的值也不展開 `${VAR}`，等有人要再加一種可以放 secret 的 key-value 欄位；`inheritSettings` 沒有勾選框，表單還沒有布林型別。
@@ -1281,3 +1281,52 @@
 - 實測：2026-11-30 在 KAN（team-managed）試過 rank API，排前、排後都回 204，`ORDER BY Rank` 讀得出來，新建的 issue 自動在最後。
 - 代價：每次 item 換站多一次 list（Jira 是一次搜尋）與一次 rank。Jira 的搜尋索引會慢幾秒，剛移進來的卡可能還沒被列出，排序只看列得到的。
 - 重新檢視：要讓 task 也能排序時；要讓 agent 也能調順序時。
+
+## D116 agent 自己給的 MCP server 都要連上、plugin 都要載到，不另外列
+
+- 背景：2026-12-01 作者自測時提出。claude agent 的 options 有 `mcpServers`（給 agent 裝 MCP）與 `requires.mcpServers`（doctor 檢查哪些要連上）兩格，作者認為裝了就是要用，不用再寫一次。
+- 決定：`mcpServers` 給的每一個，`doctor` 都要看到 `connected`，否則啟動失敗。`requires.mcpServers` 拿掉，`requires` 只剩 `skills`。
+- 決定（同日追加）：`plugins` 給的每個資料夾也一樣，要出現在 init 的 `plugins` 裡，沒有就啟動失敗，CLI 在 `plugin_errors` 說了原因就照抄。實測 claude 2.1.330：manifest 壞掉的會進 `plugin_errors`，沒有 `.claude-plugin/plugin.json` 的資料夾兩邊都不出現，CLI 一聲不吭。`requires.skills` 留著：plugin 載到了，規則的 prompt 指名要用的 skill 可能在新版本被改名或拿掉，只有點名才擋得住。（同日被 D118 推翻，`requires` 整個拿掉。）
+- 理由：MCP 連不上時 CLI 不報錯，agent 少了那些 tool 照樣跑。寫進 agent 的 server 沒有可有可無的，兩格寫同一個名字只是多一個會漏的地方。
+- 代價：`inheritSettings: true` 時，這台機器自己的 MCP server 不再能要求連上。機器上的 server 多半跟 agent 的工作無關，不該擋啟動。
+- 重新檢視：有人需要靠機器自己的 MCP server 跑，又要擋住它沒連上的情況時。
+
+## D117 agent 的 secret 由人取名，MCP 的 token 從這裡給
+
+- 背景：2026-12-01 作者自測時提出。要 token 的 MCP server（例如 GitHub）在看板上只能把 token 明文寫進 `mcpServers`，那格不加密，API 也會原樣回傳；作者要求不靠這台機器的登入、在乾淨的環境也要能跑。
+- 決定：
+  - 表單多一種欄位型別 `secrets`：`key` 底下的名字由人取，每個值照 D106 加密、不回傳，名字拿掉就刪掉。存過的一列名字與值都鎖住，只能刪掉；要換值或改名就刪掉再加一列，比「留空沿用」一眼看得懂。
+  - claude agent 的 `env` 是一格 `secrets`（Environment），API key 與 OAuth token 那兩格照舊，同一個 `env` 底下各管各的名字。MCP server 的 `headers` 或 `env` 寫 `${NAME}`，claude 啟動 MCP 時從環境變數展開（2026-12-01 用 claude 2.1.330 實測，`--mcp-config` 的 `env` 裡的 `${FOO}` 會換成值）。
+  - 只吃 OAuth 的 MCP server 沒辦法在 Run 裡登入：在跑 tasuki 的機器上先 `claude mcp add` 再 `claude mcp login` 一次，名字與網址要跟 agent 的設定一樣（實測同名同網址在隔離模式下也是 `connected`，換名字就是 `needs-auth`；`claude mcp login` 只認 `mcp add` 過的 server，`--mcp-config` 給的不算）。`doctor` 遇到 `needs-auth` 時把兩條路寫在訊息裡，並給一行可複製的 add 加 login 指令。
+  - agent 的 Environment 有 `CLAUDE_CONFIG_DIR` 時，CLI 的登入、設定、MCP 的登入都只看那個資料夾，等於一台乾淨的機器；上面那行指令會帶上它。2026-12-01 實測：空資料夾加 `oauth-token` 的 agent 跑得起來，GitHub 與本機的 plugin、context7、github MCP 都正常，atlassian 是 `needs-auth`，session 記錄只寫進那個資料夾；照 doctor 給的 add 加 login 指令登入後，下一次檢查就是 `connected`。
+- 理由：Claude Code 官方文件對無人值守的 MCP 也是建議 token 放 `headers`，或事先在同一台機器登入；Agent SDK 也不跑 OAuth。
+- 代價：表單多一種型別，server 判斷哪些 key 是 secret 時要看 options 裡實際有的名字。
+- 重新檢視：要讓 tasuki 在看板上代跑 MCP 的 OAuth 時；codex agent 要接 MCP server 時。
+
+## D118 agent 的 plugin 可以從 git 來，單個 skill 也行，`requires` 拿掉
+
+- 背景：2026-12-01 作者自測時提出。plugin 只能填這台機器上的資料夾，用 GitHub 上別人的 marketplace 或單個 skill 要自己先 clone；作者也認為要確保的只有「給了的都載到」，`requires.skills` 不需要。
+- 決定：
+  - `plugins` 一行一個來源：本機資料夾（`~` 開頭是家目錄），GitHub 的 `/tree/<ref>/<資料夾>`、GitLab 的 `/-/tree/<ref>/<資料夾>` 網址，或任何 git 網址加 `#ref:資料夾`。沒寫 ref 是預設分支。
+  - 來源可以是 plugin，也可以是單個 skill（有 `SKILL.md`、沒有 `.claude-plugin/plugin.json`）。單個 skill 一律用 symlink 包進一個叫 `skills` 的 plugin，名字是 `skills:<資料夾名>`；兩個同名就拒絕。
+  - git 的由 runner 抓：shallow fetch 進 `dataDir/plugins/<來源的 hash>/repo.git`，把那個 commit 的資料夾解到 `<commit>/`。存檔與 engine 啟動時建 runner 就抓一次；之後 Run 開工時發現離上次看超過一小時，就在背景再抓，這個 Run 用手上的，後面的 Run 用新的。ref 是 40 碼的 commit 就只抓一次。Agents 頁 Plugins 下面列出每個來源在哪個 commit、什麼時候看的，旁邊的 Update plugins 立刻再抓（`POST /api/agents/:name/plugins/update`）。跟其他設定一樣不進使用者 MCP。
+  - 每個版本自己一個資料夾，新版不覆蓋舊版，跑到一半的 Run 不會被換掉；不是現在用的、抓下來超過七天的才刪。
+  - 抓不到：有舊版就照舊版跑，doctor 給警告；從來沒抓到過就不建 runner，存檔被拒絕、engine 起不來。
+  - `requires` 整個拿掉：給了的 plugin 與單個 skill 都要在 init 裡出現，`doctor` 才放行。
+- 理由：讓 tasuki 自己抓，跟這台機器的 Claude 設定分開，乾淨的環境也一樣。Claude Code 的 `extraKnownMarketplaces` 在 `-p` 模式不會自動安裝（2026-12-01 用 claude 2.1.330 實測），`claude plugin install` 會裝進這台機器的 `~/.claude`。實測 GitHub 上的單個 skill 用 symlink 包進 plugin，`claude -p` 認得（`skills:pdf`）。
+- 代價：要有 git 與 tar；私有 repo 靠這台機器 git 自己的認證，GIT_TERMINAL_PROMPT 關掉，讀不到就是抓失敗。`requires` 擋得住的「plugin 改版拿掉了某個 skill」現在擋不住，規則的 prompt 指名的 skill 不見時，agent 要自己發現。
+- 重新檢視：要支援 marketplace 的名字（`plugin@marketplace`）而不是資料夾網址時；私有 repo 要用 Environment 裡的 token 抓時；一小時要能調時。
+
+## D119 檢查出錯的 agent，它的規則不開工
+
+- 背景：2026-12-01 作者自測時發現，Agents 頁已經標出 MCP 連不上、plugin 沒載到，engine 照樣派 Run 給那個 agent；engine 啟動時的檢查也只印出來（D95）。表單寫著「Each has to connect at start」，讀起來像會擋。
+- 決定：
+  - 最後一次檢查有 error 的 agent，規則全部不開新 Run；恢復、結算、已經在跑的 Run 照常。其他 agent 的規則不受影響。
+  - 檢查在三個時候跑：engine 啟動、打開 Agents 頁、每次改 Agents 之後。Agents 頁的 Save 等檢查跑完才回應（多幾秒，按鈕寫著 Saving and checking…）：有 error 照樣存進去，視窗不關，跳到出錯的 agent 列出原因，Save 旁邊寫明它的規則先不開工。不拒絕存檔，因為有些錯要在外面修，例如在這台機器 `claude mcp login`。Always allow 寫回與 Update plugins 在背景檢查。存檔後到檢查跑完之間，沿用上一次的結果。
+  - Agents 頁一列一個：Plugins 每列寫著在這台機器上、或停在哪個 commit 與檢查時間，各自一顆更新鈕，另有 Update all；MCP servers 每列是名字加那個 server 自己的 JSON，下面寫上次檢查的狀態（Connected、要登入時附可複製的 add 加 login 指令、其他照 CLI 的字）。存過的 secret 欄位跟 Environment 一樣顯示已存，按 Replace 才出現輸入框。
+  - 單個 skill 的 `SKILL.md` 沒寫 `description`，claude 不載也不報錯（claude 2.1.330 實測），訊息直接指出要補 name 與 description。
+  - 看板頂上一條紅色橫幅，寫出哪些 agent 有錯、規則不開工，admin 有「Open Agents」。
+  - 存檔時就能看出的錯直接拒絕存檔：`mcpServers` 引用的 `${NAME}` 在 Environment 沒有（`${NAME:-預設}` 放行）。拒絕的訊息留在 Agents 視窗的 Save 旁邊，下次按 Save 或重開才清掉；plugin 不收的 options 只顯示 plugin 自己的那句，不加載入的前綴。
+- 理由：一個 MCP 連不上的 agent 照樣開工，結果是做錯事或做半套，比等人修好更糟；卡片停在原地、看板說明原因，人一眼知道輪到誰。
+- 代價：每次存 Agents 都會起一次各 agent 的 CLI（讀到 init 就砍，D95）。檢查本身失敗（例如網路一時不通）也會擋住那個 agent，直到下一次檢查。
+- 重新檢視：檢查太慢或太常誤擋時；要讓 agent 在檢查失敗時自動重試時。

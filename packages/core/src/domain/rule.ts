@@ -73,6 +73,9 @@ export interface RunExit {
   // Set when the runner ended the agent itself, saying why: it kept being refused with nobody
   // to ask (D107). The item goes to needs_input with this as the question.
   stoppedFor?: string
+  // What the runner worked around that a person should fix, e.g. a model name the CLI did not
+  // know. Each is a line of the Run's comment.
+  notes?: string[]
 }
 
 // The agent's verdict is taken as it is: no rule's outcome is checked (D109).

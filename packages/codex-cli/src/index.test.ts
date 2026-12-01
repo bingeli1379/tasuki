@@ -172,7 +172,6 @@ describe('codex-cli runner', () => {
     expect(make({ auth: 'api-key' })).toThrow('needs options.env.CODEX_API_KEY')
     expect(make({ auth: 'api-key', env: { CODEX_API_KEY: 'k' } })).not.toThrow()
     expect(make({ allowedTools: ['Read'] })).toThrow('set options.permissions')
-    expect(make({ requires: { skills: ['x'] } })).toThrow('options.requires')
     expect(make({ permissions: 'open' })).toThrow('options.permissions must be')
     expect(make({ env: { A: 1 } })).toThrow('options.env must map names to strings')
   })

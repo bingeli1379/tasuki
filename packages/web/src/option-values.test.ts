@@ -38,6 +38,52 @@ describe('a plugin form as the page edits it (D111)', () => {
     })
   })
 
+  it('lists the names a secrets field has saved, and writes its rows beside the fixed secrets', () => {
+    const withEnv: OptionField[] = [
+      ...fields,
+      { key: 'env', label: 'Environment', type: 'secrets' },
+    ]
+    // The server sends no secret back, only which keys are set.
+    const values = toValues(withEnv, {}, ['env.KEY', 'env.GITHUB_TOKEN'])
+    expect(values['env']).toBe(JSON.stringify([{ name: 'GITHUB_TOKEN', value: '', saved: true }]))
+    values['env.KEY'] = 'k'
+    values['env'] = JSON.stringify([
+      { name: 'GITHUB_TOKEN', value: '' },
+      { name: ' SLACK_TOKEN ', value: 's' },
+      { name: '', value: 'stray' },
+    ])
+    // A blank value is sent blank, which keeps the one saved; a name left out is taken off.
+    expect(toOptions(withEnv, values)).toEqual({
+      env: { KEY: 'k', GITHUB_TOKEN: '', SLACK_TOKEN: 's' },
+    })
+  })
+
+  it('shows a json field with add a row to an entry, and puts them back, naming the one that is wrong', () => {
+    const servers: OptionField[] = [{ key: 'mcp', label: 'MCP servers', type: 'json', add: 'Add' }]
+    const values = toValues(servers, { mcp: { a: { url: 'x' } } })
+    expect(values['mcp']).toBe(JSON.stringify([{ name: 'a', text: '{\n  "url": "x"\n}' }]))
+    values['mcp'] = JSON.stringify([
+      { name: 'a', text: '{"url":"x"}' },
+      { name: ' b ', text: '' },
+      { name: '', text: '' },
+    ])
+    expect(toOptions(servers, values)).toEqual({ mcp: { a: { url: 'x' }, b: {} } })
+    values['mcp'] = JSON.stringify([{ name: 'a', text: '{ nope' }])
+    expect(() => toOptions(servers, values)).toThrow('MCP servers: a is not valid JSON')
+    values['mcp'] = JSON.stringify([
+      { name: 'a', text: '{}' },
+      { name: 'a', text: '{}' },
+    ])
+    expect(() => toOptions(servers, values)).toThrow('two are named a')
+  })
+
+  it('keeps a list with add a row to an entry, an empty row included, and drops the empty ones on save', () => {
+    const plugins: OptionField[] = [{ key: 'plugins', label: 'Plugins', type: 'list', add: 'Add' }]
+    expect(toValues(plugins, { plugins: ['a', 'b'] })['plugins']).toBe('["a","b"]')
+    expect(toOptions(plugins, { plugins: '[" a ",""]' })).toEqual({ plugins: ['a'] })
+    expect(toOptions(plugins, { plugins: '[""]' })).toEqual({})
+  })
+
   it('names the field whose JSON does not parse', () => {
     expect(() => toOptions(fields, { settings: '{ nope' })).toThrow('Settings is not valid JSON')
   })

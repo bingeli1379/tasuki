@@ -1,0 +1,268 @@
+import type { Clock, FetchedPlugin } from '@tasuki/core'
+import { spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  statSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs'
+import { homedir } from 'node:os'
+import { basename, join, resolve } from 'node:path'
+
+// Where the agent's plugins come from (D118): a folder on this machine, or a folder of a git
+// repository that tasuki fetches into its data folder. Either may be a plugin, or a single
+// skill (a folder with SKILL.md), which goes into one plugin named skills.
+
+export interface GitSource {
+  url: string
+  // A branch or tag, fetched again on each check; a full commit, fetched once. None: HEAD.
+  ref?: string
+  // The folder in the repository; '' for the whole of it.
+  path: string
+}
+
+const tidy = (path: string | undefined): string => (path ?? '').replace(/^\/+|\/+$/g, '')
+
+// A GitHub or GitLab page of a repository or one of its folders, or any git URL with an
+// optional #ref:folder. Undefined: a folder on this machine.
+export function gitSource(line: string): GitSource | undefined {
+  const at = (url: string, ref: string | undefined, path: string | undefined): GitSource => ({
+    url,
+    ...(ref === undefined || ref === '' ? {} : { ref }),
+    path: tidy(path),
+  })
+  const github =
+    /^https:\/\/github\.com\/([^/]+)\/([^/#]+?)(?:\.git)?(?:\/tree\/([^/]+)(\/.*)?)?\/?$/.exec(line)
+  if (github !== null)
+    return at(`https://github.com/${github[1]}/${github[2]}.git`, github[3], github[4])
+  const gitlab = /^(https:\/\/[^/]+\/.+?)\/-\/tree\/([^/]+)(\/.*)?$/.exec(line)
+  if (gitlab !== null) return at(`${gitlab[1]}.git`, gitlab[2], gitlab[3])
+  if (!/^(https?|ssh|git|file):\/\//.test(line) && !/^[\w.-]+@[\w.-]+:/.test(line)) return undefined
+  const [url = '', fragment = ''] = line.split('#', 2)
+  const [ref, path] = fragment.split(':', 2)
+  return at(url, ref, path)
+}
+
+const pinned = (source: GitSource): boolean => /^[0-9a-f]{40}$/.test(source.ref ?? '')
+
+// A fetched version stays this long after a newer one, for a Run that started on it.
+const KEEP_MS = 7 * 24 * 60 * 60 * 1000
+// A branch is looked at again at most this often, when a Run starts.
+const STALE_MS = 60 * 60 * 1000
+
+const git = (args: string[]): Promise<string> =>
+  new Promise((resolveGit, reject) => {
+    const proc = spawn('git', args, {
+      // Never a prompt for a password: a source the machine cannot read fails instead.
+      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    })
+    let out = ''
+    let err = ''
+    proc.stdout.on('data', (d: Buffer) => (out += d.toString()))
+    proc.stderr.on('data', (d: Buffer) => (err += d.toString()))
+    const timer = setTimeout(() => proc.kill('SIGKILL'), 120_000)
+    proc.on('error', (e) => {
+      clearTimeout(timer)
+      reject(e)
+    })
+    proc.on('close', (code) => {
+      clearTimeout(timer)
+      if (code === 0) resolveGit(out.trim())
+      else reject(new Error(err.trim().split('\n').at(-1) || `git ${args[2] ?? ''} failed`))
+    })
+  })
+
+const isSkill = (dir: string): boolean =>
+  existsSync(join(dir, 'SKILL.md')) && !existsSync(join(dir, '.claude-plugin', 'plugin.json'))
+
+const hash = (text: string): string => createHash('sha256').update(text).digest('hex').slice(0, 16)
+
+// Two agents on one source share its folder; a fetch waits for the one already going.
+const busy = new Map<string, Promise<unknown>>()
+
+interface Entry {
+  source: string
+  // The skill's name, when it is one: the folder's own name, not the commit's.
+  name: string
+  git?: GitSource
+  home?: string
+  dir?: string
+  commit?: string
+  checkedAt?: Date
+  error?: string
+}
+
+export interface PluginSet {
+  readonly git: boolean
+  // The folders to hand the CLI, each a plugin, single skills wrapped in one.
+  dirs(): string[]
+  // What each folder handed over came from, for a message about it.
+  sourceOf(dir: string): string
+  // The skills the wrapping plugin has to show, as skills:<name>.
+  skills(): string[]
+  fetched(): FetchedPlugin[]
+  // The one source given, or all of them.
+  update(source?: string): Promise<FetchedPlugin[]>
+  // A Run starting: a branch not looked at for an hour is fetched again behind it, for the
+  // Runs after; this one runs on what is there.
+  refreshIfStale(): void
+}
+
+export function createPluginSet(
+  lines: string[],
+  ctx: { configDir: string; dataDir: string; clock: Clock },
+): PluginSet {
+  const root = join(ctx.dataDir, 'plugins')
+  const entries: Entry[] = lines.map((source) => {
+    const fromGit = gitSource(source)
+    if (fromGit === undefined) {
+      const dir = resolve(
+        ctx.configDir,
+        source === '~' || source.startsWith('~/') ? homedir() + source.slice(1) : source,
+      )
+      if (!existsSync(dir)) throw new Error(`options.plugins: ${dir} does not exist`)
+      return { source, name: basename(dir), dir }
+    }
+    const home = join(root, hash(`${fromGit.url}#${fromGit.ref ?? ''}:${fromGit.path}`))
+    const name = basename(fromGit.path || fromGit.url.replace(/\.git$/, ''))
+    // What an earlier fetch left, in use until the next one.
+    const current = join(home, 'current')
+    const commit = existsSync(current) ? readFileSync(current, 'utf8').trim() : undefined
+    return commit !== undefined && existsSync(join(home, commit))
+      ? { source, name, git: fromGit, home, commit, dir: join(home, commit) }
+      : { source, name, git: fromGit, home }
+  })
+
+  async function fetchOne(entry: Entry & { git: GitSource; home: string }): Promise<void> {
+    const { git: source, home } = entry
+    if (pinned(source) && entry.commit === source.ref) return
+    const repo = join(home, 'repo.git')
+    if (!existsSync(repo)) {
+      mkdirSync(home, { recursive: true })
+      await git(['init', '--bare', '-q', repo])
+    }
+    await git(['--git-dir', repo, 'fetch', '-q', '--depth', '1', source.url, source.ref ?? 'HEAD'])
+    const commit = await git(['--git-dir', repo, 'rev-parse', 'FETCH_HEAD'])
+    const dir = join(home, commit)
+    if (!existsSync(dir)) {
+      const tmp = `${dir}.tmp`
+      rmSync(tmp, { recursive: true, force: true })
+      mkdirSync(tmp, { recursive: true })
+      const tar = join(tmp, 'tree.tar')
+      await git([
+        '--git-dir',
+        repo,
+        'archive',
+        '--format=tar',
+        '-o',
+        tar,
+        commit,
+        ...(source.path === '' ? [] : ['--', source.path]),
+      ]).catch((e: unknown) => {
+        throw source.path !== '' && /did not match any files/.test(String(e))
+          ? new Error(`the repository has no folder ${source.path}`)
+          : e
+      })
+      await new Promise<void>((done, fail) =>
+        spawn('tar', ['-xf', tar, '-C', tmp], { stdio: 'ignore' }).on('close', (code) =>
+          code === 0 ? done() : fail(new Error('could not unpack the fetched tree')),
+        ),
+      )
+      rmSync(tar)
+      const from = source.path === '' ? tmp : join(tmp, source.path)
+      if (!existsSync(from)) throw new Error(`${source.path} is not in the repository`)
+      renameSync(from, dir)
+      rmSync(tmp, { recursive: true, force: true })
+    }
+    writeFileSync(join(home, 'current'), commit)
+    entry.commit = commit
+    entry.dir = dir
+    for (const old of readdirSync(home))
+      if (
+        /^[0-9a-f]{40}$/.test(old) &&
+        old !== commit &&
+        ctx.clock.now().getTime() - statSync(join(home, old)).mtimeMs > KEEP_MS
+      )
+        rmSync(join(home, old), { recursive: true, force: true })
+  }
+
+  async function check(entry: Entry & { git: GitSource; home: string }): Promise<void> {
+    const before = busy.get(entry.home)
+    const run = (before ?? Promise.resolve())
+      .catch(() => {})
+      .then(() => fetchOne(entry))
+      .then(
+        () => delete entry.error,
+        (e: unknown) => (entry.error = e instanceof Error ? e.message : String(e)),
+      )
+      .finally(() => (entry.checkedAt = ctx.clock.now()))
+    busy.set(entry.home, run)
+    await run
+  }
+
+  const fetchedOnes = (): (Entry & { git: GitSource; home: string })[] =>
+    entries.filter((e): e is Entry & { git: GitSource; home: string } => e.git !== undefined)
+
+  const set: PluginSet = {
+    git: fetchedOnes().length > 0,
+    dirs() {
+      const ready = entries.filter((e) => e.dir !== undefined)
+      const skills = ready.filter((e) => isSkill(e.dir as string))
+      const plugins = ready.filter((e) => !skills.includes(e)).map((e) => e.dir as string)
+      if (skills.length === 0) return plugins
+      const wrapper = join(root, 'skills', hash(skills.map((e) => `${e.name}=${e.dir}`).join('\n')))
+      if (!existsSync(wrapper)) {
+        mkdirSync(join(wrapper, '.claude-plugin'), { recursive: true })
+        writeFileSync(
+          join(wrapper, '.claude-plugin', 'plugin.json'),
+          JSON.stringify({ name: 'skills' }),
+        )
+        mkdirSync(join(wrapper, 'skills'))
+        for (const e of skills) symlinkSync(e.dir as string, join(wrapper, 'skills', e.name))
+      }
+      return [...plugins, wrapper]
+    },
+    sourceOf(dir) {
+      return entries.find((e) => e.dir === dir)?.source ?? 'the single skills'
+    },
+    skills() {
+      return entries
+        .filter((e) => e.dir !== undefined && isSkill(e.dir))
+        .map((e) => `skills:${e.name}`)
+    },
+    fetched() {
+      return fetchedOnes().map((e) => ({
+        source: e.source,
+        ...(e.commit === undefined ? {} : { commit: e.commit }),
+        ...(e.checkedAt === undefined ? {} : { checkedAt: e.checkedAt.toISOString() }),
+        ...(e.error === undefined ? {} : { error: e.error }),
+      }))
+    },
+    async update(source) {
+      await Promise.all(
+        fetchedOnes()
+          .filter((e) => source === undefined || e.source === source)
+          .map(check),
+      )
+      return set.fetched()
+    },
+    refreshIfStale() {
+      const now = ctx.clock.now().getTime()
+      for (const e of fetchedOnes())
+        if (!pinned(e.git) && now - (e.checkedAt?.getTime() ?? 0) > STALE_MS) void check(e)
+    },
+  }
+  const names = entries.map((e) => e.name)
+  const twice = entries.find(
+    (e, i) => e.dir !== undefined && isSkill(e.dir) && names.indexOf(e.name) !== i,
+  )
+  if (twice !== undefined) throw new Error(`options.plugins: two skills are named ${twice.name}`)
+  return set
+}

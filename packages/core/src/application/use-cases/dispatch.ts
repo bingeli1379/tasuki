@@ -169,6 +169,7 @@ export async function finishTaskRun(
     const lines = [
       `Rule \`${rule.id}\`, attempt ${run.attempt}: \`cancelled\`, ${WHY[run.cancelRequestedBy ?? 'stop']}. The engine moved nothing.`,
     ]
+    for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
     if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
     await engineSays(tracker, run.target, lines.join('\n'))
     return 'cancelled'
@@ -184,6 +185,7 @@ export async function finishTaskRun(
     `Rule \`${rule.id}\`, attempt ${run.attempt}: \`${outcome}\`. ${taskStatusName('in-progress')} → ${taskStatusName(to)}.`,
   ]
   if (reason !== undefined) lines.push(`Why: ${reason}.`)
+  for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
   if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
   if ((exit.code !== 0 || run.verdict === undefined) && logTail.trim() !== '')
     lines.push('', 'The end of the log:', '', '```', logTail.trimEnd(), '```')

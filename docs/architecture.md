@@ -134,6 +134,10 @@ interface StorePort {
 
 interface RunnerPort {
   start(spec: RunSpec): RunHandle    // spawn headless CLI, returns handle
+  doctor?(): Promise<DoctorFinding[]>   // the agent preflight
+  plugins?(): FetchedPlugin[]        // plugins fetched from a git repository and the commit each is on (D118)
+  updatePlugins?(source?: string): Promise<FetchedPlugin[]>   // fetch one, or all, again now
+  connections?(): Record<string, Connection>   // each MCP server as the last doctor found it (D119)
 }
 interface RunSpec {
   runId: string

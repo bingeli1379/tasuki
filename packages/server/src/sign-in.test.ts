@@ -27,7 +27,7 @@ import type { LiveTracker } from './tracker-settings'
 
 // The Tracker page is tested on its own; these pin the tracker they are handed.
 const PINNED = {} as LiveTracker
-const AGENTS = {} as LiveAgents
+const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 const APPROVALS = createApprovals({ now: () => new Date() }, async () => {})
 import { createApp } from './app'
 import { createLiveFlow } from './flow'

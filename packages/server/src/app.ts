@@ -460,12 +460,24 @@ export function createApp({
   // Each agent's CLI probed, which may take a while, so the page asks for it on its own.
   app.get('/api/agents/check', async (c) => {
     assertEditsInstance(c.var.actor)
-    return c.json(await agentSettings.check())
+    const findings = await agentSettings.check()
+    return c.json({ findings, connections: agentSettings.connections() })
+  })
+  // Fetches an agent's plugins again now instead of at the next hourly look (D118).
+  app.post('/api/agents/:name/plugins/update', async (c) => {
+    const body = await c.req.json<{ source?: unknown }>().catch(() => ({}) as { source?: unknown })
+    const source = typeof body.source === 'string' ? body.source : undefined
+    return c.json({
+      fetched: await agentSettings.updatePlugins(c.var.actor, c.req.param('name'), source),
+    })
   })
   app.put('/api/agents', async (c) => {
     const body = await c.req.json<{ version?: unknown; agents?: unknown }>()
     const version = typeof body.version === 'number' ? body.version : undefined
-    return c.json({ version: await agentSettings.save(c.var.actor, version, body.agents) })
+    const saved = await agentSettings.save(c.var.actor, version, body.agents)
+    // Checked before answering, so the page shows what is wrong with what was just saved.
+    const findings = await agentSettings.check()
+    return c.json({ version: saved, findings, connections: agentSettings.connections() })
   })
   app.get('/api/board', async (c) => {
     const { workflow, rules, holdLabel } = flow.current()
@@ -477,7 +489,12 @@ export function createApp({
       rules,
       holdLabel,
     )
-    return c.json({ ...board, unmatched: flow.unmatched, approvals: approvals.pending() })
+    return c.json({
+      ...board,
+      unmatched: flow.unmatched,
+      approvals: approvals.pending(),
+      blockedAgents: [...agentSettings.blocked()],
+    })
   })
   // A call an agent waits on (D107): anyone who moves items answers it; allowing it for good
   // changes the agent, which is an admin's.

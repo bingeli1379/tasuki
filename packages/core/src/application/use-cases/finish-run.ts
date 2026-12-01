@@ -40,6 +40,7 @@ export async function finishRun(
     const lines = [
       `Rule \`${rule.id}\`, attempt ${run.attempt}: \`cancelled\`, ${WHY[run.cancelRequestedBy ?? 'stop']}. The engine moved nothing.`,
     ]
+    for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
     if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
     await tracker.addComment({
       target: run.target,
@@ -74,6 +75,7 @@ export async function finishRun(
     `Rule \`${rule.id}\`, attempt ${run.attempt}: \`${outcome}\`. ${named(runningStatus(rule))} → ${named(to)}.`,
   ]
   if (reason !== undefined) lines.push(`Why: ${reason}.`)
+  for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
   if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
   // What its CLI would not let it do, so a person sees what to allow (D107).
   if (exit.denials !== undefined && exit.denials.length > 0)

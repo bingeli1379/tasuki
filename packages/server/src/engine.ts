@@ -42,6 +42,8 @@ export interface EngineDeps {
   // One per agent name, read at each Run's start: a save on the Agents page applies from the
   // next Run (D107).
   runners: () => Readonly<Record<string, RunnerPort>>
+  // Agents whose last check found an error: their rules start nothing (D119).
+  blockedAgents?: () => ReadonlySet<string>
   tokens: RunTokens
   // What its agents wait on a person for; denied once their Run is over (D107).
   approvals: Approvals
@@ -180,7 +182,9 @@ export function createEngine(deps: EngineDeps): Engine {
         })
         // Paused, the round still recovers and resumes: none of that starts a Run.
         if (await store.isPaused()) return
-        const claimed = await claimItems({ tracker, store, named }, rules, {
+        const blocked = deps.blockedAgents?.() ?? new Set<string>()
+        const ready = rules.filter((r) => !blocked.has(r.agent))
+        const claimed = await claimItems({ tracker, store, named }, ready, {
           maxConcurrentRuns: limits().maxConcurrentRuns,
           leaseSeconds: limits().leaseSeconds,
           workspaceRoot: deps.workspaceRoot,

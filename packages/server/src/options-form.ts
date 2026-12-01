@@ -29,8 +29,19 @@ export function setPath(options: Raw, key: string, value: unknown): Raw {
   return copy
 }
 
-export const secretKeys = (form: OptionsForm | undefined): string[] =>
-  (form?.fields ?? []).filter((f) => f.type === 'secret').map((f) => f.key)
+// The fixed secret fields, and under a secrets field each name the options given have there.
+export function secretKeys(form: OptionsForm | undefined, ...options: Raw[]): string[] {
+  const keys = new Set<string>()
+  for (const field of form?.fields ?? []) {
+    if (field.type === 'secret') keys.add(field.key)
+    if (field.type !== 'secrets') continue
+    for (const o of options) {
+      const named = getPath(o, field.key)
+      if (isObject(named)) for (const name of Object.keys(named)) keys.add(`${field.key}.${name}`)
+    }
+  }
+  return [...keys]
+}
 
 export function mapSecrets(options: Raw, keys: string[], map: (v: string) => string): Raw {
   let out = options

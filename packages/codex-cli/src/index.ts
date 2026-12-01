@@ -69,8 +69,6 @@ function parseOptions(raw: unknown): CodexOptions {
     )
   if (o['allowedTools'] !== undefined)
     throw new Error('options.allowedTools: codex has no per-tool list; set options.permissions')
-  if (o['requires'] !== undefined)
-    throw new Error('options.requires: doctor cannot check a codex agent for it yet')
   const permissions = o['permissions'] ?? 'allowlist'
   if (!PERMISSIONS.includes(permissions as Permissions))
     throw new Error(`options.permissions must be ${PERMISSIONS.join(', ')}`)
@@ -159,12 +157,14 @@ const FORM: OptionsForm = {
       label: 'API key',
       type: 'secret',
       showWhen: { key: 'auth', value: 'api-key' },
+      placeholder: 'sk-proj-…',
     },
     { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },
     {
       key: 'appendSystemPrompt',
       label: 'Base prompt',
       type: 'textarea',
+      placeholder: 'Reply in Traditional Chinese.\nRun pnpm check before you finish.',
       description: "This agent's standing instructions, after every rule's prompt.",
     },
   ],

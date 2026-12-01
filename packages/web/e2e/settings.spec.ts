@@ -1,4 +1,8 @@
 import { expect, test } from '@playwright/test'
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 
 // W4a (D91): a status added on the settings page is a column on the board once saved. Added
 // after the others, so no other test's columns move.
@@ -141,9 +145,9 @@ test('the Tracker page shows the tracker in use and never its token', async ({ p
   const dialog = page.getByRole('dialog', { name: 'Tracker' })
   if (test.info().project.name === 'jira') {
     await expect(dialog.getByText('Jira', { exact: true })).toBeVisible()
-    const token = dialog.getByLabel('API token')
-    await expect(token).toHaveValue('')
-    await expect(token).toHaveAttribute('placeholder', 'Set; leave blank to keep it')
+    await expect(dialog.getByRole('group', { name: 'API token' })).toContainText(
+      "Saved. The value can't be shown again.",
+    )
     await expect(dialog.getByLabel('Project key')).toHaveValue(/\S/)
   } else {
     await expect(dialog.getByText('Local', { exact: true })).toBeVisible()
@@ -182,27 +186,143 @@ test('the Agents page adds a claude agent in auto and never shows its token', as
   await page.getByRole('option', { name: 'A token from claude setup-token' }).click()
   await expect(dialog.getByLabel('API key')).toHaveCount(0)
   await dialog.getByLabel('OAuth token').fill('sk-ant-oat-e2e')
+  // JSON is checked on leaving the field, and laid out once it parses.
+  const settings = dialog.getByLabel('Settings', { exact: true })
+  await settings.fill('{"permissions":{"deny":["Bash(rm:*)"],}}')
+  await settings.blur()
+  await expect(dialog.getByText(/in JSON at position/)).toBeVisible()
+  await settings.fill('{"permissions":{"deny":["Bash(rm:*)"]}}')
+  await settings.blur()
+  await expect(dialog.getByText(/in JSON at position/)).toHaveCount(0)
+  await expect(settings).toHaveValue(
+    '{\n  "permissions": {\n    "deny": [\n      "Bash(rm:*)"\n    ]\n  }\n}',
+  )
+  // A secret of the agent's own, for an MCP server's ${GITHUB_TOKEN}.
+  await dialog.getByRole('button', { name: 'Add variable' }).click()
+  await dialog.getByRole('group', { name: 'New variable' }).getByLabel('Name').fill('GITHUB_TOKEN')
+  await dialog.getByRole('group', { name: 'GITHUB_TOKEN' }).getByLabel('Value').fill('ghp-e2e')
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Saved: the next Run uses it', { exact: true })).toBeVisible()
+  // Saved, it closes like the other settings pages.
+  await expect(dialog).toBeHidden()
 
   await page.reload()
   await page.getByRole('button', { name: 'Settings' }).click()
   await page.getByRole('menuitem', { name: 'Agents' }).click()
   await dialog.getByRole('button', { name: 'claude-auto' }).click()
   await expect(dialog.getByLabel('Permissions')).toContainText('Auto')
+  // Saved, it shows as saved; Replace brings back an empty box, blank keeping the saved one.
+  await expect(dialog.getByRole('group', { name: 'OAuth token' })).toContainText(
+    "Saved. The value can't be shown again.",
+  )
+  await dialog.getByRole('button', { name: 'Replace OAuth token' }).click()
   const token = dialog.getByLabel('OAuth token')
   await expect(token).toHaveValue('')
-  await expect(token).toHaveAttribute('placeholder', 'Set; leave blank to keep it')
+  await expect(token).toHaveAttribute('placeholder', /left blank, the saved one stays/)
+  const saved = dialog.getByRole('group', { name: 'GITHUB_TOKEN' })
+  await expect(saved).toContainText("Saved. The value can't be shown again.")
+  await expect(saved.getByRole('textbox')).toHaveCount(0)
+  expect(await (await request.get('/api/agents')).text()).not.toContain('ghp-e2e')
   // Taken off again, so the board tests keep running on the fake one alone.
   await dialog.getByRole('button', { name: 'Remove claude-auto' }).click()
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(page.getByText('Saved: the next Run uses it', { exact: true }).last()).toBeVisible()
-  await expect(dialog.getByRole('button', { name: 'claude-auto' })).toHaveCount(0)
   // The fake agent has no form; saving the page kept the options it was given.
   const { agents } = (await (await request.get('/api/agents')).json()) as {
     agents: { name: string; options: Record<string, unknown> }[]
   }
+  expect(agents.map((a) => a.name)).not.toContain('claude-auto')
   expect(agents.find((a) => a.name === 'fake')?.options).toEqual({ seconds: 10 })
+})
+
+// D118: a plugin from a git repository is fetched on save, shows the commit it is on, and is
+// fetched again on asking. A repository on this machine stands in for GitHub.
+test('an agent plugin from a git repository is fetched, and updated on asking', async ({
+  page,
+  request,
+}) => {
+  const repo = mkdtempSync(join(tmpdir(), 'tasuki-e2e-skills-'))
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' }).trim()
+  const skill = (text: string) => {
+    mkdirSync(join(repo, 'skills', 'hello'), { recursive: true })
+    writeFileSync(
+      join(repo, 'skills', 'hello', 'SKILL.md'),
+      `---\nname: hello\ndescription: Say hello.\n---\n${text}\n`,
+    )
+    git('add', '.')
+    git('-c', 'user.email=e2e@tasuki', '-c', 'user.name=e2e', 'commit', '-q', '-m', text)
+    return git('rev-parse', 'HEAD').slice(0, 7)
+  }
+  git('init', '-q', '-b', 'main')
+  const first = skill('v1')
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Agents' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Agents' })
+  await dialog.getByRole('button', { name: 'Add agent' }).click()
+  await dialog.getByLabel('Name', { exact: true }).fill('claude-plugins')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  const source = `file://${repo}#main:skills/hello`
+  await dialog.getByRole('button', { name: 'Add plugin' }).click()
+  await dialog.getByRole('textbox', { name: 'Plugins, row 1' }).fill(source)
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Saved: the next Run uses it', { exact: true })).toBeVisible()
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Agents' }).click()
+  await dialog.getByRole('button', { name: 'claude-plugins', exact: true }).click()
+  // Each source on a row of its own, with the commit it is on and a button to fetch it again.
+  await expect(dialog.getByText(new RegExp(`On ${first}, checked`))).toBeVisible()
+  const next = skill('v2')
+  await dialog.getByRole('button', { name: `Update ${source}` }).click()
+  await expect(dialog.getByText(new RegExp(`On ${next}, checked`))).toBeVisible()
+
+  await dialog.getByRole('button', { name: 'Remove claude-plugins' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Saved: the next Run uses it', { exact: true }).last()).toBeVisible()
+  expect(await (await request.get('/api/agents')).text()).not.toContain('claude-plugins')
+})
+
+// D119: what the check finds wrong with an agent just saved is shown at once, the save kept
+// and the page left open on it.
+test('a save shows what is wrong with the agent it saved, and keeps it', async ({
+  page,
+  request,
+}) => {
+  const empty = mkdtempSync(join(tmpdir(), 'tasuki-e2e-not-a-plugin-'))
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Agents' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Agents' })
+  await dialog.getByRole('button', { name: 'Add agent' }).click()
+  await dialog.getByLabel('Name', { exact: true }).fill('claude-broken')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Add plugin' }).click()
+  await dialog.getByRole('textbox', { name: 'Plugins, row 1' }).fill(empty)
+  // An MCP server nothing answers at: its row says how it stood.
+  await dialog.getByRole('button', { name: 'Add MCP server' }).click()
+  const server = dialog.getByRole('group', { name: 'New MCP servers' })
+  await server.getByLabel('Name').fill('nowhere')
+  await dialog
+    .getByRole('group', { name: 'nowhere' })
+    .getByLabel('Settings')
+    .fill('{"type":"http","url":"http://127.0.0.1:9/mcp"}')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog.getByText(/Saved, but claude-broken has the errors shown above/)).toBeVisible(
+    { timeout: 60_000 },
+  )
+  await expect(dialog.getByText(/did not load: no Claude Code plugin there/)).toBeVisible()
+  await expect(dialog.getByRole('group', { name: 'nowhere' })).toContainText(/failed|pending/)
+  const { agents } = (await (await request.get('/api/agents')).json()) as {
+    agents: { name: string }[]
+  }
+  expect(agents.map((a) => a.name)).toContain('claude-broken')
+
+  await dialog.getByRole('button', { name: 'Remove claude-broken' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toBeHidden({ timeout: 60_000 })
 })
 
 // W9 (D109): a rule has no mode. One added from the Split template is saved as an ordinary

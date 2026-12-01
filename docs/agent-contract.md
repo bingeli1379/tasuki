@@ -69,6 +69,8 @@ engine 照 verdict 搬，不驗（D109）。以前會驗的（split 回 `succeed
 
 runner 自己把 agent 停掉時（沒有人可以問、被擋到第 3 次，D107），outcome 是 `needs_input`，`Why:` 寫被擋的是哪幾個 tool，不看 agent 回報什麼。Run 結束時 CLI 列出的被擋紀錄（claude 的 `permission_denials`）存在 Run 上，system comment 也列出來。
 
+runner 自己繞過去、但人該去修的事，放在 `RunExit.notes`，system comment 每則一行 `Note:`。例如 claude 不認得 agent 設定的 model 名稱（像打錯字的 `hiku`），runner 拿掉 `--model` 用 CLI 的預設模型重跑一次，留言寫出是哪個名稱沒被接受、去 Agents 頁改；模型名稱由 CLI 自己維護，tasuki 不收一份清單。
+
 沒呼叫 `report_result` 就結束，一律 `failed`，原因記為「沒有 verdict」。非零 exit code 也是 `failed`。逾時被 hard stop 也是 `failed`。這些情況 engine 都會寫一則 `system` comment，附上 exit code 與 log 尾端。
 
 ## 取消時

@@ -34,7 +34,7 @@ import type { LiveTracker } from './tracker-settings'
 
 // The Tracker page is tested on its own; these pin the tracker they are handed.
 const PINNED = {} as LiveTracker
-const AGENTS = {} as LiveAgents
+const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 import { createApp } from './app'
 import { createEngine } from './engine'
 import { createLiveFlow, type Flow } from './flow'
@@ -252,6 +252,8 @@ function setup(
   }
   const logs: string[] = []
   const beats: Heartbeat[] = []
+  // Agents whose check found an error (D119).
+  const blocked = new Set<string>()
   // Saved on the General page while the engine runs.
   const lease = { seconds: 120 }
   const engine = (rules: Rule[] | ReturnType<typeof liveFlow> = [split], maxConcurrentRuns = 2) =>
@@ -275,6 +277,7 @@ function setup(
       workspaceRoot: mkdtempSync(join(tmpdir(), 'tasuki-ws-')),
       logDir,
       runners: () => ({ fake: runner }),
+      blockedAgents: () => blocked,
       approvals,
       tokens,
       mcpUrl: 'http://localhost/agent-mcp',
@@ -310,6 +313,7 @@ function setup(
     return made
   }
   return {
+    blocked,
     tracker,
     store,
     app,
@@ -1541,6 +1545,20 @@ describe('global pause (stop-and-recovery.md)', () => {
     expect((await again.tracker.get(item.ref)).status).toBe('split-review')
   })
 
+  it('starts nothing for an agent whose check found an error, and starts once it passes (D119)', async () => {
+    const t = setup()
+    const item = await t.readyItem()
+    t.blocked.add('fake')
+    const engine = t.engine()
+    await engine.tick()
+    expect(t.started).toHaveLength(0)
+    expect((await t.tracker.get(item.ref)).status).toBe('ready-to-split')
+    t.blocked.delete('fake')
+    await engine.tick()
+    await engine.settled()
+    expect((await t.tracker.get(item.ref)).status).toBe('split-review')
+  })
+
   it('lets a Run already working finish', async () => {
     const t = setup()
     let go: () => void = () => {}
@@ -1691,6 +1709,21 @@ describe('asking a person before a call (D107)', () => {
     const comment = (await t.tracker.comments(item.ref)).find((c) => c.author === 'engine')
     expect(comment?.body).toContain('Why: its CLI refused it 3 times')
     expect(comment?.body).toContain('- Bash: `git push --force`')
+  })
+
+  it("puts a runner's notes in the Run's comment, so a person can fix what it worked around", async () => {
+    const t = setup()
+    t.scripts.push(async () => ({
+      code: 1,
+      signal: null,
+      notes: ['the model "hiku" is not one the CLI knows, so this ran on its default model.'],
+    }))
+    const item = await t.readyItem()
+    const engine = t.engine()
+    await engine.tick()
+    await engine.settled()
+    const comment = (await t.tracker.comments(item.ref)).find((c) => c.author === 'engine')
+    expect(comment?.body).toContain('Note: the model "hiku" is not one the CLI knows')
   })
 
   it('a call the CLI stopped waiting on leaves the board', async () => {
