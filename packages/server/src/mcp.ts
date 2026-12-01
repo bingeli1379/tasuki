@@ -10,6 +10,7 @@ import {
   holdItem,
   listBoard,
   moveItem,
+  rankItem,
   moveTask,
   pauseEngine,
   releaseItem,
@@ -95,6 +96,24 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
       },
     },
     async (input) => json(await moveItem(tracker, workflow, input)),
+  )
+  server.registerTool(
+    'rank_item',
+    {
+      description:
+        'Put an item just before or just after another one, to order the cards in a column; ' +
+        'give exactly one of `before` and `after`. An item moved to another status goes to the ' +
+        'bottom of it on its own. Returns ok.',
+      inputSchema: {
+        ref: z.string().describe('The item ref to place'),
+        before: z.string().optional().describe('The item ref it goes just before'),
+        after: z.string().optional().describe('The item ref it goes just after'),
+      },
+    },
+    async (input) => {
+      await rankItem(tracker, input)
+      return json({ ok: true })
+    },
   )
   server.registerTool(
     'request_rework',

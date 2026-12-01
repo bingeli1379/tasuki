@@ -88,6 +88,13 @@ body {
 .card-frame.agent-failed:hover {
   background: var(--ui-error);
 }
+/* Where a dragged card would land: a line in the gap above or below this one (D115). */
+.card-frame.drop-before {
+  box-shadow: 0 -5px 0 -2px var(--ui-primary);
+}
+.card-frame.drop-after {
+  box-shadow: 0 5px 0 -2px var(--ui-primary);
+}
 .card-frame.agent-ring-stopping {
   filter: grayscale(1);
   opacity: 0.7;

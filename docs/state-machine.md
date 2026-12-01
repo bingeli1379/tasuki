@@ -44,7 +44,7 @@ stateDiagram-v2
 
 預設規則都不設 claim status：agent 跑的時候 item 留在 watch status，卡片掛 Running，lease 防重複（D74）。`splitting` 是選用的 claim status，規則設了 `claim: splitting` 才用得到，那時 item 會先被移進 `splitting`，結束時從那裡走出口，lease 過期就送回該規則的 watch status。
 
-人可以把 item 從任何狀態移到任何狀態。特別注意 `blocked` 的出口不限於 `in-progress`，補完資料後可以直接拉去 `ready-to-rework`。
+人可以把 item 從任何狀態移到任何狀態。不管是誰移的，換站的 item 都排到那一欄最下面；同一欄裡的順序由人拖拉決定（D115）。特別注意 `blocked` 的出口不限於 `in-progress`，補完資料後可以直接拉去 `ready-to-rework`。
 
 ### 誰處理
 

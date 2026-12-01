@@ -4,6 +4,7 @@ import {
   InvalidInput,
   saveInstance,
   unmatchedStatuses,
+  withRanking,
   withSharedStatuses,
   type Account,
   type OptionChoice,
@@ -101,13 +102,15 @@ export async function createLiveTracker(
 ): Promise<LiveTracker> {
   const { store, flow, instance, secrets, ctx } = deps
   const build = async (settings: TrackerSettings): Promise<TrackerPort> =>
-    withSharedStatuses(
-      await loadTracker(settings.plugin, settings.options, ctx.configDir, {
-        ...ctx,
-        statuses: flow.statuses,
-      }),
-      store,
-      flow.statuses,
+    withRanking(
+      withSharedStatuses(
+        await loadTracker(settings.plugin, settings.options, ctx.configDir, {
+          ...ctx,
+          statuses: flow.statuses,
+        }),
+        store,
+        flow.statuses,
+      ),
     )
   let settings = initial.settings
   let version = initial.version

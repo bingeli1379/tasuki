@@ -1268,3 +1268,16 @@
 - 代價：既有的 instance 升級後先變成暫停，要按一次 Resume（還沒上線，不顧兼容）。第三方 store plugin 要讓新 store 從暫停開始。
 - 推翻：D91 的「沒存過時沒有規則」、D73 隱含的「預設在跑」。
 - 重新檢視：有人要的預設流程不是 split／execute 這套時（例如只要 review）。
+
+## D115 卡片順序由人排，換欄的排到最下面
+
+- 背景：2026-11-30 作者自測時提出。兩個 tracker 都照建立時間排，晚進一欄的卡可能排在上面；作者也要能手動調整同一欄的順序。
+- 決定：
+  - TrackerPort 多一個 `rank(ref, { before } | { after })`，`list` 的 item 照 rank 排，新的排最後。Jira 用自己的 Rank（`PUT /rest/agile/1.0/issue/rank`，JQL `ORDER BY Rank`），Jira 看板與 tasuki 的順序是同一份；sqlite 多一欄 `rank`，放在兩張中間就取中間值。
+  - core 在 tracker 外面包一層：item 換站成功後，排到新站最後一張的後面。人移的、規則的出口、復原都會經過它。排序失敗不讓移動失敗，卡只是留在舊的位置。
+  - 看板拖到卡片的上半部就插在它前面，下半部就在後面，畫一條線標出位置。拖到別欄的某張旁邊：先移過去，再排到那個位置。使用者 MCP 是 `rank_item`，跟看板呼叫同一個 use case（D57）。
+  - 排序不留言：順序常改，不是有人會追的歷史。
+- 理由：順序是人決定的事，猜一個欄位（換站時間、`updated`）來排都不準，Jira 的 `updated` 連留言都會動它。用 Jira 原生的 Rank，兩邊不會各排各的。
+- 實測：2026-11-30 在 KAN（team-managed）試過 rank API，排前、排後都回 204，`ORDER BY Rank` 讀得出來，新建的 issue 自動在最後。
+- 代價：每次 item 換站多一次 list（Jira 是一次搜尋）與一次 rank。Jira 的搜尋索引會慢幾秒，剛移進來的卡可能還沒被列出，排序只看列得到的。
+- 重新檢視：要讓 task 也能排序時；要讓 agent 也能調順序時。

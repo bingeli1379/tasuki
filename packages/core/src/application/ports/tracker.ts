@@ -39,6 +39,8 @@ export interface NewAttachment {
   data: Uint8Array
 }
 
+export type RankPlace = { before: Ref } | { after: Ref }
+
 // A status the tracker itself holds, that a station or task status can be keyed to.
 export interface TrackerStatus {
   key: string
@@ -56,7 +58,8 @@ export interface Heartbeat {
 export interface TrackerPort {
   // May lag behind writes by a few seconds: Jira serves it from a search index.
   // Callers that just wrote must use what the write returned, not re-list.
-  // Every unit in any of the statuses, oldest first, in one query: Jira rate-limits per call.
+  // Every unit in any of the statuses, in one query: Jira rate-limits per call. Items come in
+  // rank order, a new one last (D115).
   list(kind: Kind, statuses: readonly string[]): Promise<WorkUnit[]>
   // Throws NotFound when the tracker has no such unit.
   get(ref: Ref): Promise<WorkUnit>
@@ -72,6 +75,9 @@ export interface TrackerPort {
   // Compare-and-set: throws StatusConflict when the unit is not in expectedFrom, NotFound
   // when it does not exist. Returns the unit after the move.
   transition(ref: Ref, expectedFrom: string, to: string): Promise<WorkUnit>
+  // Puts the item just before or just after another one in the rank list (D115). Leaves the
+  // version alone. Throws NotFound when either is not an item.
+  rank(ref: Ref, place: RankPlace): Promise<void>
   // Throws EditConflict when the unit is no longer at expectedVersion. Fields left out
   // of the patch are not written at all.
   updateItem(ref: Ref, expectedVersion: string, patch: ItemPatch): Promise<WorkUnit>

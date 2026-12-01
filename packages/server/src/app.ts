@@ -34,6 +34,7 @@ import {
   listBoard,
   MAX_ATTACHMENT_BYTES,
   moveItem,
+  rankItem,
   moveTask,
   NotFound,
   pauseEngine,
@@ -505,6 +506,16 @@ export function createApp({
         to: body.to,
       }),
     )
+  })
+  app.post('/api/items/:ref/rank', async (c) => {
+    const body = await c.req.json<{ before?: unknown; after?: unknown }>()
+    const ref = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+    await rankItem(tracker, {
+      ref: c.req.param('ref'),
+      before: ref(body.before),
+      after: ref(body.after),
+    })
+    return c.json({ ok: true })
   })
   app.post('/api/items/:ref/rework', async (c) => {
     const body = await c.req.json<{ from?: unknown; feedback?: unknown }>()

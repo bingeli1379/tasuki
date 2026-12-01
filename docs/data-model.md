@@ -146,6 +146,8 @@ CREATE TABLE dependency (
 );
 
 -- S3 added: version INTEGER NOT NULL DEFAULT 1 on work_unit
+-- D115 added: rank REAL on work_unit, items only: list orders by it, a new item takes MAX + 1,
+--   placing one next to another takes the midpoint with its neighbour. Jira uses its own Rank.
 
 CREATE TABLE comment (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,

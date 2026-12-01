@@ -98,6 +98,13 @@ const dragging = ref<Item>()
 // the person caused themselves, so the card is locked until the first one answers.
 const pending = ref<string[]>([])
 const over = ref<string>()
+// The card a drop would go next to, and on which side of it: the pointer's half (D115).
+const slot = ref<{ ref: string; side: 'before' | 'after' }>()
+function slotAt(e: DragEvent, item: Item): void {
+  if (!dragging.value || dragging.value.ref === item.ref) return void (slot.value = undefined)
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  slot.value = { ref: item.ref, side: e.clientY < box.top + box.height / 2 ? 'before' : 'after' }
+}
 // The column a drop would actually move the card to; its own column is not one.
 const target = computed(() =>
   dragging.value && over.value !== dragging.value.status ? over.value : undefined,
@@ -354,9 +361,44 @@ async function move(item: Item, to: string, feedback?: string): Promise<void> {
 }
 
 function drop(to: string): void {
-  if (dragging.value) void move(dragging.value, to)
+  const item = dragging.value
+  const at = slot.value
+  const place = at && { [at.side]: at.ref }
+  if (item && item.status === to && place) void rank(item, place)
+  else if (item && item.status !== to)
+    // Started before dragging is cleared: move places the card before its first await, and a
+    // card still in hand does not fly.
+    void (async () => {
+      await move(item, to)
+      // Moved, it went to the bottom of the column; then where it was dropped.
+      if (place && columnOf(columns.value).get(item.ref) === to) await rank(item, place)
+    })()
   dragging.value = undefined
   over.value = undefined
+  slot.value = undefined
+}
+
+// The card goes there on the board at once, then the tracker is told (D115).
+async function rank(item: Item, place: { before?: string; after?: string }): Promise<void> {
+  const anchor = place.before ?? place.after
+  const column = columns.value.find((c) => c.items.some((i) => i.ref === item.ref))
+  if (!column || anchor === undefined || anchor === item.ref) return
+  const card = column.items.find((i) => i.ref === item.ref)
+  const rest = column.items.filter((i) => i.ref !== item.ref)
+  const at = rest.findIndex((i) => i.ref === anchor)
+  if (!card || at < 0) return
+  rest.splice(place.before !== undefined ? at : at + 1, 0, card)
+  column.items = rest
+  pending.value.push(item.ref)
+  try {
+    await call(`/api/items/${item.ref}/rank`, sendJson('POST', place))
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+    void load()
+  } finally {
+    pending.value = pending.value.filter((r) => r !== item.ref)
+    wrote()
+  }
 }
 
 // Near either edge while dragging, the board scrolls, so a column out of view can be reached.
@@ -391,8 +433,10 @@ function deleted(ref: string): void {
 // dragleave also fires when the pointer moves onto a card inside the column.
 function leave(e: DragEvent, status: string): void {
   const column = e.currentTarget as Node
-  if (over.value === status && !column.contains(e.relatedTarget as Node | null))
+  if (over.value === status && !column.contains(e.relatedTarget as Node | null)) {
     over.value = undefined
+    slot.value = undefined
+  }
 }
 
 // Same storage key and values as Nuxt UI's color-mode plugin (VueUse useDark), which reads
@@ -647,12 +691,15 @@ onMounted(start)
                   class="card-frame rounded-[calc(var(--radius-xl)+1.5px)] p-[1.5px] transition-colors duration-150"
                   :class="{
                     'opacity-60': pending.includes(item.ref),
+                    'drop-before': slot?.ref === item.ref && slot.side === 'before',
+                    'drop-after': slot?.ref === item.ref && slot.side === 'after',
                     'agent-ring': running.includes(item.ref),
                     'agent-ring-stopping': stopping.includes(item.ref),
                     'agent-failed': failed[item.ref] && !running.includes(item.ref),
                   }"
                   @dragstart="dragging = item"
-                  @dragend="((dragging = undefined), (over = undefined))"
+                  @dragover="slotAt($event, item)"
+                  @dragend="((dragging = undefined), (over = undefined), (slot = undefined))"
                 >
                   <div
                     class="relative rounded-xl bg-default p-3 shadow-[0_1px_2px_rgb(22_26_46/0.06)]"

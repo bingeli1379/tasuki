@@ -426,6 +426,7 @@ describe("MCP for the user's AI client", () => {
       'list_board',
       'create_item',
       'move_item',
+      'rank_item',
       'request_rework',
       'hold_item',
       'release_item',
@@ -514,6 +515,48 @@ describe("MCP for the user's AI client", () => {
     })
     expect(stale.isError).toBe(true)
     expect(text(stale)).toContain(`${item.ref} is in ready-to-split, not refining`)
+  })
+
+  it('orders the cards in a column, the same through the tool and the board (D115)', async () => {
+    // One app for both, so the board's call and the tool's reach the same tracker.
+    const app = appWith()
+    const client = new Client({ name: 'test', version: '0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), {
+        fetch: (url, init) => Promise.resolve(app.request(String(url), init)),
+      }),
+    )
+    const create = async (title: string) =>
+      (
+        JSON.parse(
+          text(await client.callTool({ name: 'create_item', arguments: { title } })),
+        ) as WorkUnit
+      ).ref
+    const [a, b, c] = [await create('a'), await create('b'), await create('c')]
+    const order = async (): Promise<string[]> =>
+      (
+        JSON.parse(text(await client.callTool({ name: 'list_board', arguments: {} }))) as {
+          columns: { items: { ref: string }[] }[]
+        }
+      ).columns
+        .flatMap((col) => col.items.map((i) => i.ref))
+        .filter((r) => [a, b, c].includes(r))
+    expect(await order()).toEqual([a, b, c])
+    await client.callTool({ name: 'rank_item', arguments: { ref: c, before: a } })
+    expect(await order()).toEqual([c, a, b])
+    const res = await app.request(`/api/items/${a}/rank`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ after: b }),
+    })
+    expect(res.status).toBe(200)
+    expect(await order()).toEqual([c, b, a])
+    const both = await client.callTool({
+      name: 'rank_item',
+      arguments: { ref: a, before: b, after: c },
+    })
+    expect(both.isError).toBe(true)
+    expect(text(both)).toContain('give exactly one of before and after')
   })
 
   it('reads, edits and comments on an item, and hands an image back as an image', async () => {

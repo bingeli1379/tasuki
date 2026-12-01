@@ -119,6 +119,55 @@ export function describeTrackerContract(name: string, setup: () => Promise<Track
       expect(await fixture.tracker.list('item', [])).toEqual([])
     })
 
+    describe('rank (D115)', () => {
+      const order = async (refs: string[]): Promise<string[]> =>
+        (await fixture.tracker.list('item', ['refining']))
+          .map((u) => u.ref)
+          .filter((r) => refs.includes(r))
+
+      it('lists a new item after the ones already there', async () => {
+        const make = (title: string) =>
+          fixture.tracker.createItem({ title, body: '', status: 'refining' })
+        const first = await make('contract: rank first')
+        const second = await make('contract: rank second')
+        await expect
+          .poll(() => order([first.ref, second.ref]), { timeout: 10_000, interval: 500 })
+          .toEqual([first.ref, second.ref])
+      })
+
+      it('puts an item just before or just after another, the version left alone', async () => {
+        const make = (title: string) =>
+          fixture.tracker.createItem({ title, body: '', status: 'refining' })
+        const a = await make('contract: rank a')
+        const b = await make('contract: rank b')
+        const c = await make('contract: rank c')
+        const refs = [a.ref, b.ref, c.ref]
+        await fixture.tracker.rank(c.ref, { before: a.ref })
+        await expect
+          .poll(() => order(refs), { timeout: 10_000, interval: 500 })
+          .toEqual([c.ref, a.ref, b.ref])
+        await fixture.tracker.rank(c.ref, { after: a.ref })
+        await expect
+          .poll(() => order(refs), { timeout: 10_000, interval: 500 })
+          .toEqual([a.ref, c.ref, b.ref])
+        expect((await fixture.tracker.get(c.ref)).version).toBe(c.version)
+      })
+
+      it('an unknown ref is NotFound', async () => {
+        const item = await fixture.tracker.createItem({
+          title: 'contract: rank unknown',
+          body: '',
+          status: 'refining',
+        })
+        await expect(fixture.tracker.rank('NOPE-999999', { before: item.ref })).rejects.toThrow(
+          NotFound,
+        )
+        await expect(fixture.tracker.rank(item.ref, { after: 'NOPE-999999' })).rejects.toThrow(
+          NotFound,
+        )
+      })
+    })
+
     it('get returns the unit as it is now', async () => {
       const item = await fixture.tracker.createItem({
         title: 'contract: get',

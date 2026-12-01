@@ -95,6 +95,47 @@ test('dragging an item to another column moves it, and it stays there', async ({
   await reloadUntilVisible(page, refining.getByRole('article', { name: title }))
 })
 
+test('a card moved to a column goes to its bottom, and a drag inside one reorders it (D115)', async ({
+  page,
+  request,
+}) => {
+  const stamp = Date.now()
+  const x = `e2e rank x ${stamp}`
+  const y = `e2e rank y ${stamp}`
+  const z = `e2e rank z ${stamp}`
+  const refs: Record<string, string> = {}
+  for (const title of [x, y, z]) refs[title] = await createThroughApi(request, title)
+  // Created x, y, z: moved y, then x, then z, they line up in the order they arrived.
+  for (const title of [y, x, z]) {
+    const res = await request.post(`/api/items/${refs[title]}/transition`, {
+      data: { from: 'to-do', to: 'refining' },
+    })
+    expect(res.ok()).toBe(true)
+  }
+  await page.goto('/')
+  const refining = page.getByRole('region', { name: /^Refining/ })
+  const order = async (): Promise<string[]> =>
+    (
+      await refining
+        .getByRole('article')
+        .evaluateAll((cards) => cards.map((c) => c.getAttribute('aria-label') ?? ''))
+    ).filter((t) => [x, y, z].includes(t))
+  await expect(async () => {
+    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    expect(await order()).toEqual([y, x, z])
+  }).toPass({ timeout: 20_000 })
+
+  // z dropped on the top half of y goes just before it.
+  await refining
+    .getByRole('article', { name: z })
+    .dragTo(refining.getByRole('article', { name: y }), { targetPosition: { x: 40, y: 8 } })
+  await expect.poll(order).toEqual([z, y, x])
+  await expect(async () => {
+    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    expect(await order()).toEqual([z, y, x])
+  }).toPass({ timeout: 20_000 })
+})
+
 test('two stations on one tracker status keep the item apart, and the tracker still wins', async ({
   page,
   request,
