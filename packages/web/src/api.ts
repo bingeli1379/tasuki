@@ -60,6 +60,19 @@ export const callText = (input: unknown): string => {
   return typeof command === 'string' ? command : JSON.stringify(input)
 }
 
+// A tool of an MCP server as a person reads it: mcp__atlassian__getPeopleInfo is
+// getPeopleInfo on atlassian.
+export const toolOf = (tool: string): { name: string; server?: string } => {
+  const mcp = /^mcp__(.+?)__(.+)$/.exec(tool)
+  return mcp === null ? { name: tool } : { name: mcp[2] ?? tool, server: mcp[1] ?? '' }
+}
+
+// A call made with nothing to tell, e.g. an MCP tool that takes no arguments.
+export const hasInput = (input: unknown): boolean =>
+  input !== null &&
+  input !== undefined &&
+  !(typeof input === 'object' && Object.keys(input).length === 0)
+
 export interface Task {
   ref: string
   title: string

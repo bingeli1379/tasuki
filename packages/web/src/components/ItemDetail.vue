@@ -6,6 +6,8 @@ import {
   attachmentUrl,
   call,
   callText,
+  hasInput,
+  toolOf,
   messageOf,
   sendJson,
   type Approval,
@@ -871,13 +873,22 @@ const authorOf = (c: Comment): string =>
                   :aria-label="`${a.agent} asks to use ${a.tool}`"
                   class="flex flex-col gap-2 text-sm"
                 >
-                  <p>
+                  <p class="min-w-0 break-words">
                     <code class="font-mono">{{ a.agent }}</code> asks to use
-                    <code class="font-mono">{{ a.tool }}</code>
+                    <code class="font-mono break-words" :title="a.tool">{{
+                      toolOf(a.tool).name
+                    }}</code>
+                    <template v-if="toolOf(a.tool).server !== undefined">
+                      from the MCP server
+                      <code class="font-mono break-words">{{ toolOf(a.tool).server }}</code>
+                    </template>
                   </p>
-                  <pre
-                    class="max-h-32 overflow-auto rounded bg-default p-2 font-mono text-xs whitespace-pre-wrap"
-                    >{{ callText(a.input) }}</pre>
+                  <template v-if="hasInput(a.input)">
+                    <span class="text-xs text-muted">Input</span>
+                    <pre
+                      class="max-h-32 overflow-auto rounded bg-default p-2 font-mono text-xs break-all whitespace-pre-wrap"
+                      >{{ callText(a.input) }}</pre>
+                  </template>
                   <span class="flex flex-wrap gap-2">
                     <UButton
                       label="Approve"

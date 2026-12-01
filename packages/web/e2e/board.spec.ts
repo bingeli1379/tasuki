@@ -136,6 +136,25 @@ test('a card moved to a column goes to its bottom, and a drag inside one reorder
   }).toPass({ timeout: 20_000 })
 })
 
+test('a code block in a body copies with one click', async ({ page, request, context }) => {
+  await context.grantPermissions(['clipboard-read', 'clipboard-write'])
+  const title = `e2e copy ${Date.now()}`
+  const res = await request.post('/api/items', {
+    data: { title, body: 'Run this:\n\n```sh\npnpm dev --filter web\n```' },
+  })
+  const { ref } = (await res.json()) as { ref: string }
+  created.push(ref)
+  await page.goto('/')
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
+  await toDo.getByRole('button', { name: title, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.locator('.code-block').hover()
+  await dialog.getByRole('button', { name: 'Copy', exact: true }).click()
+  await expect(dialog.getByRole('button', { name: 'Copied', exact: true })).toBeVisible()
+  expect(await page.evaluate(() => navigator.clipboard.readText())).toBe('pnpm dev --filter web\n')
+})
+
 test('two stations on one tracker status keep the item apart, and the tracker still wins', async ({
   page,
   request,
@@ -252,6 +271,39 @@ test('a status added in the config is a column, marked by who handles it, with i
     item: { status: string }
   }
   expect(['ready-to-split', 'splitting', 'split-review']).toContain(stored.item.status)
+})
+
+test('a card moved behind an open dialog does not fly over it', async ({ page, request }) => {
+  const open = `e2e under dialog ${Date.now()}`
+  const behind = `${open} behind`
+  await createThroughApi(request, open)
+  const ref = await createThroughApi(request, behind)
+  await page.addInitScript(() => {
+    const flights: string[] = []
+    Object.assign(window, { flights })
+    const start = document.startViewTransition?.bind(document)
+    if (start === undefined) return
+    document.startViewTransition = (update) => {
+      flights.push('started')
+      return start(update)
+    }
+  })
+  await page.goto('/')
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: behind }))
+  await toDo.getByRole('button', { name: open, exact: true }).click()
+  await expect(page.getByRole('dialog')).toBeVisible()
+
+  const moved = await request.post(`/api/items/${ref}/transition`, {
+    data: { from: 'to-do', to: 'triage' },
+  })
+  expect(moved.ok()).toBe(true)
+  // The board behind the dialog takes the move on its next read, without a flight.
+  await expect(
+    page.locator('section[aria-labelledby="column-triage"]').getByLabel(behind, { exact: true }),
+  ).toBeAttached({ timeout: 20_000 })
+  const flights = await page.evaluate(() => (window as unknown as { flights: string[] }).flights)
+  expect(flights).toEqual([])
 })
 
 test('an AI review station sends the item where the outcome the agent picked goes', async ({
@@ -816,15 +868,23 @@ test('an item a failed Run moved is marked until a person moves it on', async ({
   await expect(card.getByText('Failed', { exact: true })).toBeVisible()
   await expect(card).toHaveClass(/agent-failed/)
 
-  const back = await request.post(`/api/items/${ref}/transition`, {
-    data: { from: 'blocked', to: 'refining' },
-  })
-  expect(back.ok()).toBe(true)
+  // Moved on from the board, the mark goes with the move, not a refresh later.
+  await page
+    .getByRole('region', { name: /^Blocked/ })
+    .getByRole('button', { name: title, exact: true })
+    .click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Move to' }).click()
+  await page.getByRole('menuitem', { name: 'Refining', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Close' }).click()
   const again = page
     .getByRole('region', { name: /^Refining/ })
     .getByRole('article', { name: title })
+  await expect(again).toBeVisible()
+  await expect(again.getByText('Failed', { exact: true })).toHaveCount(0, { timeout: 1_000 })
+  await expect(again).not.toHaveClass(/agent-failed/, { timeout: 1_000 })
   await reloadUntilVisible(page, again)
-  await expect(again.getByText('Failed', { exact: true })).toHaveCount(0)
   await expect(again).not.toHaveClass(/agent-failed/)
 })
 

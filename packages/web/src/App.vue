@@ -20,7 +20,7 @@ import ItemDetail from './components/ItemDetail.vue'
 import Settings from './components/Settings.vue'
 import SignIn from './components/SignIn.vue'
 import { EDITOR_PROPS, EDITOR_TOOLBAR, MARKDOWN_OPTIONS, toStoredMarkdown } from './editor'
-import { previewText } from './markdown'
+import { copyCode, previewText } from './markdown'
 
 interface Column {
   status: string
@@ -53,6 +53,8 @@ const waitingOn = (ref: string): Approval[] => approvals.value.filter((a) => a.i
 const loaded = ref(false)
 const holdLabel = ref('hold')
 const paused = ref(false)
+// Agents whose last check found an error: their rules start nothing (D119).
+const blockedAgents = ref<string[]>([])
 // Statuses keyed to something the tracker lacks: the engine starts nothing until they are
 // mapped on the settings page (D91).
 const unmatched = ref<string[]>([])
@@ -155,9 +157,11 @@ const canAnimate = (): boolean =>
   !matchMedia('(prefers-reduced-motion: reduce)').matches
 
 // A card that changed column flies there (View Transitions). Not one a person is dragging:
-// it is already where they dropped it.
+// it is already where they dropped it. Not under an open dialog either: the flight is drawn
+// above every layer of the page, so no z-index keeps it behind the dialog.
 function columnsChange(moved: boolean, update: () => void): void {
-  if (!moved || dragging.value || !canAnimate()) return update()
+  if (!moved || dragging.value || !canAnimate() || document.querySelector('[role="dialog"]'))
+    return update()
   document.startViewTransition(async () => {
     update()
     await nextTick()
@@ -186,6 +190,9 @@ function put(item: Item): void {
   }
   for (const column of columns.value) column.items = column.items.filter((i) => i.ref !== item.ref)
   target?.items.push(item)
+  // The mark only holds while it stays where the failed Run sent it (D93), so it goes with the
+  // move instead of waiting for the next read of the board.
+  delete failed.value[item.ref]
 }
 
 async function load(): Promise<void> {
@@ -201,6 +208,7 @@ async function load(): Promise<void> {
       unmatched: string[]
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
       approvals: Approval[]
+      blockedAgents: string[]
     }>('/api/board')
     const before = columnOf(columns.value)
     const after = columnOf(board.columns)
@@ -225,6 +233,7 @@ async function load(): Promise<void> {
     approvals.value = board.approvals
     holdLabel.value = board.holdLabel
     paused.value = board.paused
+    blockedAgents.value = board.blockedAgents
     unmatched.value = board.unmatched
     failed.value = board.failed
     roles.value = board.roles
@@ -253,9 +262,11 @@ function reload(): void {
 }
 const refresh = setInterval(reload, REFRESH_MS)
 document.addEventListener('visibilitychange', reload)
+document.addEventListener('click', copyCode)
 onUnmounted(() => {
   clearInterval(refresh)
   document.removeEventListener('visibilitychange', reload)
+  document.removeEventListener('click', copyCode)
 })
 
 // The global pause (stop-and-recovery.md); kill also stops every agent working now.
@@ -622,6 +633,14 @@ onMounted(start)
             color="warning"
             variant="subtle"
             title="The engine is paused: no agent starts on any item until you resume it."
+            class="mb-4"
+          />
+          <UAlert
+            v-if="blockedAgents.length > 0"
+            color="error"
+            variant="subtle"
+            :title="`${blockedAgents.length === 1 ? 'Agent' : 'Agents'} ${blockedAgents.join(', ')} ${blockedAgents.length === 1 ? 'has' : 'have'} a setup error, so ${blockedAgents.length === 1 ? 'its' : 'their'} rules start nothing until it is fixed.`"
+            :actions="isAdmin ? [{ label: 'Open Agents', onClick: () => (agentsOpen = true) }] : []"
             class="mb-4"
           />
           <UAlert
