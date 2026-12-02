@@ -1359,3 +1359,15 @@
 - 代價：靠文字，agent 可能跳過。repo 的 `.claude/settings.json`（hook、權限）與 `.mcp.json` 用讀的不會生效，要用就寫在 Agents 頁。skill 不會出現在 Skill tool 的清單裡，用 `${CLAUDE_SKILL_DIR}` 的 skill 要 agent 自己換成路徑。
 - 重新檢視：CLI 能在 session 中途加資料夾並載入它的設定時，或常常看到 agent 沒照 repo 的說明做時。
 
+## D122 少一點來回：照推薦答案往下做、回覆並繼續、通知、Activity
+
+- 背景：2026-12-02 作者用 tasuki 配 sdd 跑了一輪，覺得比在終端機累：要一直等、一直回卡片看狀態、回答完還要自己拖回去，留言區又跟右邊的 Runs 重複。終端機順，是因為問跟答都在同一個視窗、即時；看板每來回一次多了等、看、拖三件事。
+- 決定：
+  - 少一關：預設 split 只為真的要人決定的事停下來，推薦答案安全的就照它往下做；回報 succeeded 前留一則「現在 → 改成」，沒人確認過的答案標出來。預設流程照舊經過 Split Review，想更快的人把 split 的 succeeded 改到 In Progress（作者自己的流程就是這樣，之後的文件推薦給大膽的人）。
+  - engine 契約多一條：留言是人在看板上、做別的事之間看的，要短，第一行說是什麼、再幾個 bullet、要人看或決定的加粗，不重述 item。
+  - 回覆並繼續：use case `answerItem`。item 最近一個 Run 把它送到現在這站時，人留言後把它送回那個 Run 開始的那站（Run 的 `from`），規則再撿起來；留言先寫，因為規則可能一移過去就認領。不是 Run 送來的就拒絕，請人自己留言再移。看板在留言框旁多一顆「Answer and send to …」，使用者 MCP 是 `answer_item`。
+  - 通知：看板右上的鈴鐺，每個人自己開，開的時候向瀏覽器要權限。分頁在背景時，item 進到 `handledBy: "person"` 的站、或 agent 要求跑某個呼叫（D107），就發桌面通知，點了打開那張卡。開了通知的分頁在背景每 30 秒讀一次看板（平常背景不讀）。
+  - Activity：卡片詳情的留言只放人跟 agent 講的話；`system` 紀錄（移動、刪附件、engine 接回）跟 Run 合成右邊的一條時間軸，新的在上。engine 在 Run 結束時寫的那則跟 Run 那行講同一件事，不再列；Run 那行多顯示 agent 的 summary。兩邊認那則的方式都取自 core 的 `runReport`。task 詳情沒有 Runs，照舊。
+- 理由：前台省的是每張卡好幾次的等、看、拖，後台只多一個 use case、一顆按鈕與一段前端；通知只用瀏覽器內建的，不加 Slack 這類要設定的東西。照推薦往下做、跳過 Split Review 都是 prompt 與 outcome 的設定，不加程式。
+- 代價：照推薦往下做，錯的推薦要到 In Review 才看得到，重做比先問貴；所以預設流程留著 Split Review。通知只在分頁開著時有，瀏覽器整個關掉就沒有。
+- 重新檢視：團隊要在不開看板時也收到（Slack、email）時；常常 In Review 才發現推薦答錯時。

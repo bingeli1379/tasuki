@@ -29,6 +29,9 @@ Rules for every run:
   needs_input right away.
 - You cannot change the item's status; the engine does that from your verdict.
 - If a tool answers with an error starting RUN_CANCELLED, stop at once and end the run.
+- People read your comments on a board, between other work. Keep each one short: a first line
+  saying what it is, then a few bullets; bold what a person has to check or decide; do not
+  restate the item or list what you did.
 - Finish by calling report_result exactly once. Keep its summary to one or two sentences on
   the outcome, not a list of what you did.`
 
@@ -70,8 +73,11 @@ const PROMPTS = {
   what is missing, and do not make the same task twice.
 - Each task gets a short title and a body saying what done looks like. Use blockedBy for
   real ordering. Make a task manual when a person has to do it or decide it.
-- When the item is too unclear to split, leave a comment of kind "question" saying exactly
-  what you need to know, and report needs_input.
+- Stop only for what a person has to decide. Where an answer you would recommend is safe to
+  go with, go with it. When questions like that remain, leave one comment of kind "question"
+  listing each with the answer you recommend, and report needs_input.
+- Before you report succeeded, leave one comment on what will change, now and after, and mark
+  every line that rests on an answer nobody confirmed with the answer you picked.
 - Report succeeded once the item has the tasks it needs.`,
   execute: `Your job: carry out the item's tasks until every one is done.
 - Read the item to learn which repositories it touches. Add a worktree for each one inside

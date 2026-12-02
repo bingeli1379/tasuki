@@ -58,6 +58,7 @@
 | runner | RunnerPort 的實作，spawn 某個 agent CLI。 |
 | fake runner | `@tasuki/fake-runner`，不叫 LLM 的假 agent，照 item 標題裡的 `[fake:<verdict>]` 回報結果（規則有這個結果時），沒有標記時先建兩張 task 再回報 `succeeded`，review 時留一則 note 再回報規則的第一個結果，拿來試 engine 與跑 E2E（D63、D65）。 |
 | MCP facade | engine 提供給 agent 的 MCP 入口，背後呼叫 use case。 |
+| Activity | 卡片詳情右邊的時間軸：Run 與 `system` 紀錄（移動、刪附件、engine 接回）合在一起，新的在上；留言區只放人跟 agent 講的話（D122）。 |
 | 使用者 MCP | engine 在 `/mcp` 提供給使用者自己的 AI client（Claude Code、Codex）的 MCP 入口，身分是使用者，能做的事跟看板一樣（D57）。 |
 | access | 帳號的權限：`admin`（管帳號、改設定、用系統）、`maintainer`（改設定、用系統）、`member`（用系統）。存在 store，跟帳號由誰管無關（D89）。跟 workflow 的 role 是兩回事。 |
 | setup token | store 裡沒有 `admin` 時 engine 印在啟動 log 的一次性 token，用來建立或升級第一個 `admin`（D89）。 |

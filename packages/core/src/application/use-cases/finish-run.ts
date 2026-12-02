@@ -1,5 +1,5 @@
 import { exitFor, outcomeOf, runningStatus, type Rule, type RunExit } from '../../domain/rule'
-import type { CancelReason, Outcome } from '../../domain/run'
+import { runReport, type CancelReason, type Outcome } from '../../domain/run'
 import type { StatusNames } from '../../domain/workflow'
 import type { StorePort } from '../ports/store'
 import type { TrackerPort } from '../ports/tracker'
@@ -38,7 +38,7 @@ export async function finishRun(
   if (run.cancelRequestedAt !== undefined) {
     await store.finishRun(run.id, 'cancelled')
     const lines = [
-      `Rule \`${rule.id}\`, attempt ${run.attempt}: \`cancelled\`, ${WHY[run.cancelRequestedBy ?? 'stop']}. The engine moved nothing.`,
+      `${runReport(rule.id, run.attempt)} \`cancelled\`, ${WHY[run.cancelRequestedBy ?? 'stop']}. The engine moved nothing.`,
     ]
     for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
     if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
@@ -72,7 +72,7 @@ export async function finishRun(
   }
   await store.finishRun(run.id, outcome, to)
   const lines = [
-    `Rule \`${rule.id}\`, attempt ${run.attempt}: \`${outcome}\`. ${named(runningStatus(rule))} → ${named(to)}.`,
+    `${runReport(rule.id, run.attempt)} \`${outcome}\`. ${named(runningStatus(rule))} → ${named(to)}.`,
   ]
   if (reason !== undefined) lines.push(`Why: ${reason}.`)
   for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)

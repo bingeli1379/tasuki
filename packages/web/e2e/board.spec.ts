@@ -340,8 +340,8 @@ test('an AI review station sends the item where the outcome the agent picked goe
   await expect(dialog.getByRole('article', { name: 'Comment by Agent' })).toContainText(
     'The fake runner reviewed this and says succeeded.',
   )
-  await expect(dialog.getByRole('article', { name: 'Comment by Engine' })).toContainText(
-    'Rule ai-review, attempt 1: succeeded. AI Review → In Review.',
+  await expect(dialog.getByRole('listitem', { name: 'Run ai-review attempt 1' })).toContainText(
+    /succeeded[\s\S]*AI Review\s*→\s*to\s*In Review/,
   )
 
   // The other one went the other way. Rule rework picks it up from there and, with no
@@ -467,9 +467,11 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   await dialog.getByRole('button', { name: 'Delete notes.txt', exact: true }).click()
   await dialog.getByRole('button', { name: 'Delete notes.txt for good' }).click()
   await expect(dialog.getByRole('link', { name: 'notes.txt' })).toHaveCount(0, { timeout: 20_000 })
-  await expect(dialog.getByRole('article', { name: /^Comment by / }).first()).toContainText(
-    'Deleted attachment notes.txt.',
-  )
+  await expect(
+    dialog
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: 'Deleted attachment notes.txt.' }),
+  ).toBeVisible()
 })
 
 test('an item dragged to Ready to Split is split, approved, executed, and accepted', async ({
@@ -522,9 +524,8 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   await expect(run).toContainText('succeeded')
   // Where it was claimed from and where the engine moved it.
   await expect(run).toContainText(/Ready to Split\s*→\s*to\s*Split Review/)
-  await expect(dialog.getByRole('article', { name: 'Comment by Engine' })).toContainText(
-    'Rule split, attempt 1: succeeded. Splitting → Split Review.',
-  )
+  // The engine's comment on it says the same, so it is not shown again among the comments.
+  await expect(dialog.getByRole('article', { name: 'Comment by Engine' })).toHaveCount(0)
 
   // The fake runner made two tasks, the second waiting for the first.
   await expect(dialog.getByRole('listitem', { name: /^Task / })).toHaveCount(2)
@@ -673,7 +674,7 @@ test('a blocked item carries on once its manual task is done, and finished work 
 
   // Nothing manual is left, so the engine picks it up again and finishes.
   await open(/^In Review/)
-  await expect(dialog.getByRole('article', { name: 'Comment by Engine' })).toContainText([
+  await expect(dialog.getByRole('listitem', { name: 'Activity by Engine' })).toContainText([
     'No task is manual any more. Moved Blocked → In Progress for rule execute to carry on.',
   ])
   await dialog.getByRole('button', { name: '→ Ready to Rework' }).click()
@@ -800,9 +801,6 @@ test('Stop ends a running agent and holds the item; released, it starts over', a
   await expect(dialog.getByRole('listitem', { name: 'Run split attempt 1' })).toContainText(
     'cancelled',
   )
-  await expect(dialog.getByRole('article', { name: 'Comment by Engine' }).first()).toContainText(
-    'Rule split, attempt 1: cancelled, a person pressed Stop. The engine moved nothing.',
-  )
 
   await dialog.getByRole('button', { name: 'Release' }).click()
   await expect(dialog.getByRole('button', { name: 'Hold' })).toBeVisible()
@@ -886,6 +884,41 @@ test('an item a failed Run moved is marked until a person moves it on', async ({
   await expect(again).not.toHaveClass(/agent-failed/, { timeout: 1_000 })
   await reloadUntilVisible(page, again)
   await expect(again).not.toHaveClass(/agent-failed/)
+})
+
+test('an agent that asked carries on once a person answers on the item (D122)', async ({
+  page,
+  request,
+}) => {
+  test.setTimeout(180_000)
+  const title = `e2e asks [fake:needs_input] ${Date.now()}`
+  const ref = await createThroughApi(request, title)
+  const moved = await request.post(`/api/items/${ref}/transition`, {
+    data: { from: 'to-do', to: 'ready-to-split' },
+  })
+  expect(moved.ok()).toBe(true)
+  await page.goto('/')
+  const asking = page.getByRole('region', { name: /^Needs Answers/ })
+  await expect(asking.getByRole('article', { name: title })).toBeVisible({ timeout: 90_000 })
+
+  await asking.getByRole('button', { name: title, exact: true }).click()
+  const dialog = page.getByRole('dialog')
+  await dialog.getByLabel('Answer the agent').fill('Use the blue one.')
+  await dialog.getByRole('button', { name: 'Answer and send to Ready to Split' }).click()
+  await expect(dialog).toBeHidden()
+
+  // The fake asks again every time, so it comes back with a second Run behind it.
+  await expect(asking.getByRole('article', { name: title })).toBeVisible({ timeout: 90_000 })
+  await asking.getByRole('button', { name: title, exact: true }).click()
+  await expect(dialog.getByRole('listitem', { name: /^Run split attempt/ })).toHaveCount(2)
+  await expect(dialog.getByRole('article', { name: 'Comment by You' })).toContainText(
+    'Use the blue one.',
+  )
+  await expect(
+    dialog
+      .getByRole('listitem', { name: 'Activity by You' })
+      .filter({ hasText: 'Moved Needs Answers → Ready to Split.' }),
+  ).toBeVisible()
 })
 
 // W8 (D107): a call outside what the agent may do waits on the board. Approved, the agent

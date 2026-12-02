@@ -198,6 +198,67 @@ function put(item: Item): void {
   delete failed.value[item.ref]
 }
 
+// Desktop notifications for this viewer when something waits on a person: an item landing in a
+// station a person handles, or a call an agent asks to make. Only while the tab is hidden; on
+// screen the board shows it. Off unless the viewer turned it on, which also asks the browser.
+const NOTIFY_KEY = 'tasuki-notify'
+const canNotify = typeof Notification !== 'undefined'
+const notifying = ref(
+  canNotify &&
+    Notification.permission === 'granted' &&
+    (() => {
+      try {
+        return localStorage.getItem(NOTIFY_KEY) === 'true'
+      } catch {
+        return false
+      }
+    })(),
+)
+async function toggleNotify(): Promise<void> {
+  const on =
+    !notifying.value &&
+    (Notification.permission === 'granted' ||
+      (await Notification.requestPermission()) === 'granted')
+  if (!notifying.value && !on)
+    toast.add({
+      title: 'The browser does not allow notifications here',
+      description: "Allow them in the site's settings, then turn them on again.",
+      color: 'warning',
+    })
+  notifying.value = on
+  try {
+    localStorage.setItem(NOTIFY_KEY, String(on))
+  } catch {
+    // Blocked storage: it lasts until the page reloads.
+  }
+}
+function notify(title: string, body: string, item: Item | undefined): void {
+  if (!notifying.value || !document.hidden) return
+  const n = new Notification(title, { body, tag: title })
+  n.onclick = () => {
+    window.focus()
+    if (item) openDetail(item)
+    n.close()
+  }
+}
+function notifyChanges(before: Map<string, string>, board: Column[], asked: Approval[]): void {
+  // The first read has nothing to compare with.
+  if (!loaded.value) return
+  for (const column of board)
+    if (column.handledBy === 'person')
+      for (const item of column.items) {
+        const was = before.get(item.ref)
+        if (was !== column.status)
+          notify(`${item.ref} waits for you`, `${item.title}: ${column.displayName}`, item)
+      }
+  const known = new Set(approvals.value.map((a) => a.id))
+  for (const a of asked)
+    if (!known.has(a.id)) {
+      const item = board.flatMap((c) => c.items).find((i) => i.ref === a.item)
+      notify(`${a.item}: an agent asks to run ${a.tool}`, item?.title ?? '', item)
+    }
+}
+
 async function load(): Promise<void> {
   try {
     const board = await call<{
@@ -214,6 +275,7 @@ async function load(): Promise<void> {
       blockedAgents: string[]
     }>('/api/board')
     const before = columnOf(columns.value)
+    notifyChanges(before, board.columns, board.approvals)
     const after = columnOf(board.columns)
     const moved = [...after].some(([ref, status]) => (before.get(ref) ?? status) !== status)
     columnsChange(moved, () => {
@@ -251,16 +313,20 @@ async function load(): Promise<void> {
 // Not while a card is in someone's hand, and not right after a write of ours: the board can
 // lag behind writes (D54) and would put the card back where it was for a moment.
 // Not while the tab is hidden either, since each read is a search against the tracker;
-// coming back reads at once.
+// coming back reads at once. With notifications on it keeps reading, less often.
 const REFRESH_MS = 5000
+const HIDDEN_REFRESH_MS = 30_000
+let lastRead = 0
 let lastWrite = 0
 const wrote = (): void => {
   lastWrite = Date.now()
 }
 function reload(): void {
   if (!signedIn.value) return
-  if (document.hidden || dragging.value || pending.value.length > 0) return
+  if (document.hidden && (!notifying.value || Date.now() - lastRead < HIDDEN_REFRESH_MS)) return
+  if (dragging.value || pending.value.length > 0) return
   if (Date.now() - lastWrite < REFRESH_MS) return
+  lastRead = Date.now()
   void load()
 }
 const refresh = setInterval(reload, REFRESH_MS)
@@ -595,6 +661,24 @@ onMounted(start)
                 </div>
               </template>
             </UModal>
+            <UTooltip
+              v-if="canNotify"
+              :text="
+                notifying
+                  ? 'Notifying you when something waits on you: turn off'
+                  : 'Notify me when something waits on me'
+              "
+              :delay-duration="100"
+            >
+              <UButton
+                :icon="notifying ? 'i-lucide-bell-ring' : 'i-lucide-bell-off'"
+                :aria-label="notifying ? 'Turn notifications off' : 'Turn notifications on'"
+                :aria-pressed="notifying"
+                color="neutral"
+                variant="ghost"
+                @click="toggleNotify"
+              />
+            </UTooltip>
             <UTooltip
               :text="dark ? 'Switch to light mode' : 'Switch to dark mode'"
               :delay-duration="100"

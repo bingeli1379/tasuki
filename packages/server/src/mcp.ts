@@ -14,6 +14,7 @@ import {
   moveTask,
   pauseEngine,
   releaseItem,
+  answerItem,
   requestRework,
   resumeEngine,
   stopRun,
@@ -130,6 +131,22 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
       },
     },
     async (input) => json(await requestRework(tracker, workflow, input)),
+  )
+  server.registerTool(
+    'answer_item',
+    {
+      description:
+        'Answer the questions an agent stopped on, and let it carry on: leaves your answer as a ' +
+        'comment, then moves the item back to the status the Run that asked started from, ' +
+        'where its rule picks it up again. Fails when no Run sent the item where it is; then ' +
+        'add a comment and move it yourself. `from` is as in move_item. Returns the moved item.',
+      inputSchema: {
+        ref: z.string().describe('The item ref'),
+        from: z.string().describe('Logical status the item is in now'),
+        answer: z.string().describe('Markdown; must not be blank'),
+      },
+    },
+    async (input) => json(await answerItem(tracker, store, workflow, input)),
   )
   server.registerTool(
     'hold_item',

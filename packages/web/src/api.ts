@@ -37,6 +37,8 @@ export interface Run {
   outcome?: string
   // Set once a person asked it to stop; hard ends the agent within seconds.
   cancelMode?: 'soft' | 'hard'
+  // What the agent said in report_result.
+  summary?: string
   startedAt: string
   finishedAt?: string
   // What its CLI refused it, once it is over (D107).
