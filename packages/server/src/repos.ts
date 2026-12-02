@@ -17,18 +17,25 @@ import type { Secrets } from './secrets'
 
 export interface RepoSettings {
   url: string
-  // A deploy key, in the clear here and sealed in the store. Without one, git signs in the
-  // way this machine does: its ssh-agent, ~/.ssh, its credential helper.
+  // The name of the SSH key it signs in with. Without one, git signs in the way this machine
+  // does: its ssh-agent, ~/.ssh, its credential helper.
   key?: string
 }
 
-export type ReposSettings = Record<string, RepoSettings>
+// SSH keys are kept apart from the repositories: an account's key serves many of them, a
+// deploy key one. A repository names the one it uses, since ssh offering every key in turn
+// gets a deploy key of another repository accepted, and then refused the repository.
+export interface ReposSettings {
+  // Private keys by name, in the clear here and sealed in the store.
+  keys: Record<string, string>
+  repos: Record<string, RepoSettings>
+}
 
-// What the Repositories page shows of one: never the key, only whether there is one.
+// What the Repositories page shows of one; of a key, never more than its name.
 export interface RepoView {
   name: string
   url: string
-  auth: 'machine' | 'key'
+  key?: string
   path: string
   defaultBranch?: string
   fetchedAt?: string
@@ -46,7 +53,7 @@ export interface RepoEntry {
 export interface LiveRepos {
   // Where the clones are, which agents may write in for their worktrees.
   readonly dir: string
-  view(): { version?: number; repos: RepoView[] }
+  view(): { version?: number; keys: string[]; repos: RepoView[] }
   list(): RepoEntry[]
   // Saves, then fetches every repository before answering, so the page shows at once
   // whether each one is reachable.
@@ -105,51 +112,63 @@ export async function readRepoSettings(
   secrets: Secrets,
 ): Promise<{ settings: ReposSettings; version?: number }> {
   const latest = await store.latestSettings('repos')
-  if (latest === undefined) return { settings: {} }
-  const settings: ReposSettings = {}
-  for (const [name, repo] of Object.entries(latest.value as ReposSettings))
-    settings[name] = {
-      url: repo.url,
-      ...(repo.key === undefined ? {} : { key: secrets.open(repo.key) }),
-    }
-  return { settings, version: latest.version }
+  if (latest === undefined) return { settings: { keys: {}, repos: {} } }
+  const saved = latest.value as ReposSettings
+  return {
+    settings: {
+      keys: Object.fromEntries(
+        Object.entries(saved.keys).map(([name, key]) => [name, secrets.open(key)]),
+      ),
+      repos: saved.repos,
+    },
+    version: latest.version,
+  }
 }
 
-// What the page sends: each name with its url and auth, a key only when a new one is pasted.
-// Left out under auth key, the one saved stays.
+const named = (what: string, name: string): void => {
+  if (!NAME.test(name))
+    throw new InvalidInput(
+      `${what} name ${name}: lowercase letters, digits, dots, dashes and _, starting with a letter or digit`,
+    )
+}
+
+// What the page sends: each key's name with the key only when one is pasted (left out, the
+// one saved stays), and each repository with its url and the name of its key, if any.
 function parse(raw: unknown, before: ReposSettings): ReposSettings {
-  if (!isObject(raw)) throw new InvalidInput('repositories must map names to repositories')
-  const next: ReposSettings = {}
-  for (const [name, repo] of Object.entries(raw)) {
-    if (!NAME.test(name))
-      throw new InvalidInput(
-        `repository name ${name}: lowercase letters, digits, dots, dashes and _, starting with a letter or digit`,
-      )
+  if (!isObject(raw) || !isObject(raw['keys'] ?? {}) || !isObject(raw['repos'] ?? {}))
+    throw new InvalidInput('repositories must be { keys, repos }, each mapping names')
+  const keys: Record<string, string> = {}
+  for (const [name, entry] of Object.entries((raw['keys'] ?? {}) as Record<string, unknown>)) {
+    named('key', name)
+    const pasted = isObject(entry) && typeof entry['key'] === 'string' ? entry['key'].trim() : ''
+    const key = pasted === '' ? before.keys[name] : pasted
+    if (key === undefined) throw new InvalidInput(`key ${name}: paste the private key`)
+    if (!/PRIVATE KEY-----/.test(key))
+      throw new InvalidInput(`key ${name}: paste the private key, not the .pub one`)
+    keys[name] = key
+  }
+  const repos: Record<string, RepoSettings> = {}
+  for (const [name, repo] of Object.entries((raw['repos'] ?? {}) as Record<string, unknown>)) {
+    named('repository', name)
     if (!isObject(repo)) throw new InvalidInput(`repository ${name} must be an object`)
     const url = typeof repo['url'] === 'string' ? repo['url'].trim() : ''
     if (url === '' || /\s/.test(url))
       throw new InvalidInput(`repository ${name}: url must be the address git clones it from`)
-    const auth = repo['auth'] ?? 'machine'
-    if (auth !== 'machine' && auth !== 'key')
-      throw new InvalidInput(`repository ${name}: auth must be machine or key`)
-    if (auth === 'machine') {
-      next[name] = { url }
+    const key = repo['key'] ?? undefined
+    if (key === undefined || key === null || key === '') {
+      repos[name] = { url }
       continue
     }
-    const pasted = typeof repo['key'] === 'string' ? repo['key'].trim() : ''
-    const key = pasted === '' ? before[name]?.key : pasted
-    if (key === undefined)
-      throw new InvalidInput(`repository ${name}: paste the deploy key, or use this machine's`)
-    if (!/PRIVATE KEY-----/.test(key))
-      throw new InvalidInput(`repository ${name}: the deploy key must be a private key`)
+    if (typeof key !== 'string' || keys[key] === undefined)
+      throw new InvalidInput(`repository ${name}: there is no key ${String(key)}`)
     // A key is for ssh: over https git would never use it, and the push would fail later.
     if (/^https?:\/\//.test(url))
       throw new InvalidInput(
-        `repository ${name}: a deploy key needs an ssh url, e.g. git@github.com:owner/repo.git`,
+        `repository ${name}: an SSH key needs an ssh url, e.g. git@github.com:owner/repo.git`,
       )
-    next[name] = { url, key }
+    repos[name] = { url, key }
   }
-  return next
+  return { keys, repos }
 }
 
 export function createLiveRepos(
@@ -165,10 +184,21 @@ export function createLiveRepos(
   const busy = new Map<string, Promise<void>>()
 
   const pathOf = (name: string): string => join(dir, `${name}.git`)
+  const keysDir = join(dir, 'keys')
+
+  // ssh reads a key from a file: each one saved is written out, readable by this user alone,
+  // and one taken off is deleted.
+  function writeKeys(): void {
+    mkdirSync(keysDir, { recursive: true, mode: 0o700 })
+    for (const [name, key] of Object.entries(settings.keys))
+      writeFileSync(join(keysDir, name), `${key}\n`, { mode: 0o600 })
+    for (const file of readdirSync(keysDir))
+      if (settings.keys[file] === undefined) rmSync(join(keysDir, file), { force: true })
+  }
+  writeKeys()
 
   async function fetchOne(name: string, repo: RepoSettings): Promise<void> {
     const path = pathOf(name)
-    const keyFile = join(dir, `${name}.key`)
     mkdirSync(dir, { recursive: true })
     if (!existsSync(path)) {
       await git(['init', '--bare', '-q', path])
@@ -182,11 +212,10 @@ export function createLiveRepos(
         '+refs/heads/*:refs/remotes/origin/*',
       ])
     } else await git(['-C', path, 'remote', 'set-url', 'origin', repo.url])
-    if (repo.key === undefined) {
-      rmSync(keyFile, { force: true })
+    if (repo.key === undefined)
       await git(['-C', path, 'config', '--unset-all', 'core.sshCommand']).catch(() => {})
-    } else {
-      writeFileSync(keyFile, `${repo.key}\n`, { mode: 0o600 })
+    else {
+      const keyFile = join(keysDir, repo.key)
       // In the clone's own config, so every worktree of it pushes with this key and nothing
       // else; a host seen the first time is trusted from then on.
       await git([
@@ -228,12 +257,13 @@ export function createLiveRepos(
     view() {
       return {
         ...(version === undefined ? {} : { version }),
-        repos: Object.entries(settings).map(([name, repo]) => {
+        keys: Object.keys(settings.keys),
+        repos: Object.entries(settings.repos).map(([name, repo]) => {
           const s = state.get(name)
           return {
             name,
             url: repo.url,
-            auth: repo.key === undefined ? 'machine' : 'key',
+            ...(repo.key === undefined ? {} : { key: repo.key }),
             path: pathOf(name),
             ...(s?.defaultBranch === undefined ? {} : { defaultBranch: s.defaultBranch }),
             ...(s?.fetchedAt === undefined ? {} : { fetchedAt: s.fetchedAt.toISOString() }),
@@ -243,7 +273,7 @@ export function createLiveRepos(
       }
     },
     list() {
-      return Object.entries(settings).map(([name, repo]) => {
+      return Object.entries(settings.repos).map(([name, repo]) => {
         const branch = state.get(name)?.defaultBranch
         return {
           name,
@@ -256,23 +286,19 @@ export function createLiveRepos(
     async save(actor, expected, raw) {
       assertEditsInstance(actor)
       const next = parse(raw, settings)
-      const sealed = Object.fromEntries(
-        Object.entries(next).map(([name, repo]) => [
-          name,
-          { url: repo.url, ...(repo.key === undefined ? {} : { key: secrets.seal(repo.key) }) },
-        ]),
-      )
+      const sealed: ReposSettings = {
+        keys: Object.fromEntries(
+          Object.entries(next.keys).map(([name, key]) => [name, secrets.seal(key)]),
+        ),
+        repos: next.repos,
+      }
       const saved = await saveInstance(store, 'repos', actor, expected, sealed)
-      // A repository taken off loses its key now and its clone once no worktree is on it.
-      for (const name of Object.keys(settings))
-        if (next[name] === undefined) {
-          rmSync(join(dir, `${name}.key`), { force: true })
-          state.delete(name)
-        }
       settings = next
       version = saved.version
-      // A changed url or key is a different fetch: what failed before may work now.
-      for (const name of Object.keys(next)) state.delete(name)
+      writeKeys()
+      // A changed url or key is a different fetch: what failed before may work now. A
+      // repository taken off loses its clone once no worktree is on it (release).
+      state.clear()
       await live.release([])
       await live.sync(0)
       return saved.version
@@ -303,7 +329,7 @@ export function createLiveRepos(
         }
         await git(['-C', path, 'worktree', 'prune']).catch(() => {})
         if (
-          settings[clone.slice(0, -'.git'.length)] === undefined &&
+          settings.repos[clone.slice(0, -'.git'.length)] === undefined &&
           (await worktrees()).length === 0
         )
           rmSync(path, { recursive: true, force: true })
@@ -312,7 +338,7 @@ export function createLiveRepos(
     async sync(maxAgeMs = 0) {
       const now = clock.now().getTime()
       await Promise.all(
-        Object.entries(settings)
+        Object.entries(settings.repos)
           .filter(([name]) => {
             const at = state.get(name)?.fetchedAt
             return maxAgeMs === 0 || at === undefined || now - at.getTime() >= maxAgeMs

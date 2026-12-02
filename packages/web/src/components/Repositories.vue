@@ -1,60 +1,78 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { ApiError, call, messageOf, sendJson } from '../api'
 
 // The repositories agents work in, for an admin (D120). tasuki keeps a clone of each and
-// fetches it before Runs; a deploy key is never sent back, only whether there is one.
+// fetches it before Runs. SSH keys are kept apart, each repository naming the one it uses; a
+// key is never sent back, only its name.
 const open = defineModel<boolean>('open', { required: true })
 
 interface RepoView {
   name: string
   url: string
-  auth: 'machine' | 'key'
+  key?: string
   path: string
   defaultBranch?: string
   fetchedAt?: string
   error?: string
 }
 
-interface Row {
-  name: string
-  url: string
-  auth: 'machine' | 'key'
-  // A key pasted here; blank keeps the saved one.
-  key: string
-  saved?: RepoView
-  replacing: boolean
+interface Listing {
+  version?: number
+  keys: string[]
+  repos: RepoView[]
 }
 
-const AUTHS: { value: Row['auth']; label: string }[] = [
-  { value: 'machine', label: "This machine's git sign-in (ssh-agent, ~/.ssh)" },
-  { value: 'key', label: 'A deploy key for this repository' },
-]
+interface KeyRow {
+  name: string
+  // A key pasted here; blank keeps the saved one.
+  key: string
+  saved: boolean
+}
+
+interface RepoRow {
+  name: string
+  url: string
+  // The name of its key, or MACHINE.
+  key: string
+  saved?: RepoView
+}
+
+const MACHINE = '_machine'
 
 const version = ref<number>()
-const rows = ref<Row[]>([])
+const keys = ref<KeyRow[]>([])
+const repos = ref<RepoRow[]>([])
 const loaded = ref(false)
 const error = ref('')
 const saving = ref(false)
 const fetching = ref(false)
 const toast = useToast()
 
-function show(res: { version?: number; repos: RepoView[] }): void {
+const keyItems = computed(() => [
+  { value: MACHINE, label: "This machine's git sign-in (ssh-agent, ~/.ssh)" },
+  ...keys.value
+    .filter((k) => k.name.trim() !== '')
+    .map((k) => ({ value: k.name.trim(), label: `SSH key ${k.name.trim()}` })),
+])
+const usedBy = (key: string): string[] =>
+  repos.value.filter((r) => r.key === key).map((r) => r.name || 'a new repository')
+
+function show(res: Listing): void {
   version.value = res.version
-  rows.value = res.repos.map((r) => ({
+  keys.value = res.keys.map((name) => ({ name, key: '', saved: true }))
+  repos.value = res.repos.map((r) => ({
     name: r.name,
     url: r.url,
-    auth: r.auth,
-    key: '',
+    key: r.key ?? MACHINE,
     saved: r,
-    replacing: false,
   }))
   loaded.value = true
 }
 
 async function load(): Promise<void> {
   try {
-    show(await call<{ version?: number; repos: RepoView[] }>('/api/repos'))
+    show(await call<Listing>('/api/repos'))
     error.value = ''
   } catch (e) {
     error.value = messageOf(e)
@@ -68,27 +86,29 @@ watch(open, (isOpen) => {
   void load()
 })
 
-const unreachable = (repos: RepoView[]): string[] =>
-  repos.filter((r) => r.error !== undefined).map((r) => r.name)
-
 async function save(): Promise<void> {
   saving.value = true
   try {
-    const repos = Object.fromEntries(
-      rows.value.map((r) => [
-        r.name.trim(),
-        { url: r.url.trim(), auth: r.auth, ...(r.key.trim() === '' ? {} : { key: r.key }) },
-      ]),
-    )
-    const res = await call<{ version?: number; repos: RepoView[] }>(
+    const body = {
+      keys: Object.fromEntries(
+        keys.value.map((k) => [k.name.trim(), k.key.trim() === '' ? {} : { key: k.key }]),
+      ),
+      repos: Object.fromEntries(
+        repos.value.map((r) => [
+          r.name.trim(),
+          { url: r.url.trim(), ...(r.key === MACHINE ? {} : { key: r.key }) },
+        ]),
+      ),
+    }
+    const res = await call<Listing>(
       '/api/repos',
       sendJson('PUT', {
         ...(version.value === undefined ? {} : { version: version.value }),
-        repos,
+        ...body,
       }),
     )
     show(res)
-    const broken = unreachable(res.repos)
+    const broken = res.repos.filter((r) => r.error !== undefined).map((r) => r.name)
     // Saved either way; one git cannot reach stays on the page with what git said.
     if (broken.length === 0) {
       toast.add({ title: 'Saved and fetched: the next Run works on these', color: 'success' })
@@ -117,11 +137,8 @@ async function save(): Promise<void> {
 async function fetchNow(): Promise<void> {
   fetching.value = true
   try {
-    const res = await call<{ version?: number; repos: RepoView[] }>(
-      '/api/repos/fetch',
-      sendJson('POST', {}),
-    )
-    for (const r of rows.value) {
+    const res = await call<Listing>('/api/repos/fetch', sendJson('POST', {}))
+    for (const r of repos.value) {
       const fresh = res.repos.find((f) => f.name === r.saved?.name)
       if (fresh !== undefined) r.saved = fresh
     }
@@ -132,8 +149,17 @@ async function fetchNow(): Promise<void> {
   }
 }
 
-function add(): void {
-  rows.value.push({ name: '', url: '', auth: 'machine', key: '', replacing: false })
+// With a single key, a new repository most likely uses it.
+function addRepo(): void {
+  const only = keys.value.length === 1 ? keys.value[0]?.name.trim() : undefined
+  repos.value.push({ name: '', url: '', key: only || MACHINE })
+}
+
+// A key taken off leaves the repositories on it on this machine's sign-in.
+function removeKey(i: number): void {
+  const name = keys.value[i]?.name.trim()
+  keys.value.splice(i, 1)
+  for (const r of repos.value) if (r.key === name) r.key = MACHINE
 }
 </script>
 
@@ -150,99 +176,133 @@ function add(): void {
         <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
         Loading the repositories…
       </p>
-      <form v-else class="flex flex-col gap-4" @submit.prevent="save">
-        <p v-if="rows.length === 0" class="text-sm text-muted">
-          None yet: agents clone what an item names on their own, every time.
-        </p>
-        <div
-          v-for="(r, i) in rows"
-          :key="i"
-          role="group"
-          :aria-label="r.name || 'New repository'"
-          class="flex flex-col gap-3 rounded-md border border-default p-3"
-        >
-          <div class="flex gap-2">
-            <UFormField label="Name" class="w-40 shrink-0">
-              <UInput
-                v-model="r.name"
-                placeholder="web"
-                :disabled="r.saved !== undefined"
-                autocomplete="off"
-                class="w-full font-mono"
-              />
-            </UFormField>
-            <UFormField label="URL" class="min-w-0 flex-1">
-              <UInput
-                v-model="r.url"
-                placeholder="git@github.com:acme/web.git"
-                autocomplete="off"
-                class="w-full font-mono"
-              />
-            </UFormField>
-            <UButton
-              icon="i-lucide-trash-2"
-              color="neutral"
-              variant="ghost"
-              class="self-end"
-              :aria-label="`Remove ${r.name || 'this repository'}`"
-              @click="rows.splice(i, 1)"
-            />
+      <form v-else class="flex flex-col gap-6" @submit.prevent="save">
+        <section aria-label="SSH keys" class="flex flex-col gap-3">
+          <div>
+            <h3 class="font-semibold text-highlighted">SSH keys</h3>
+            <p class="text-sm text-muted">
+              Private keys for git over ssh, each pasted once. One on your account, or a machine
+              user's, serves every repository it can reach; a deploy key serves its own. Not needed
+              when this machine signs in already.
+            </p>
           </div>
-          <UFormField label="Sign-in">
-            <USelect v-model="r.auth" :items="AUTHS" class="w-full" />
-          </UFormField>
-          <template v-if="r.auth === 'key'">
-            <div
-              v-if="r.saved?.auth === 'key' && !r.replacing"
-              role="group"
-              aria-label="Deploy key"
-              class="flex items-center gap-2"
-            >
-              <span
-                class="flex min-w-0 flex-1 items-center rounded-md border border-dashed border-default px-3 py-1.5 text-sm text-muted"
-              >
-                Saved. The key can't be shown again.
-              </span>
+          <div
+            v-for="(k, i) in keys"
+            :key="i"
+            role="group"
+            :aria-label="k.name || 'New key'"
+            class="flex flex-col gap-2 rounded-md border border-default p-3"
+          >
+            <div class="flex gap-2">
+              <UFormField label="Name" class="min-w-0 flex-1">
+                <UInput
+                  v-model="k.name"
+                  placeholder="github-me"
+                  :disabled="k.saved"
+                  autocomplete="off"
+                  class="w-full font-mono"
+                />
+              </UFormField>
               <UButton
-                label="Replace"
+                icon="i-lucide-trash-2"
                 color="neutral"
-                variant="outline"
-                size="sm"
-                @click="r.replacing = true"
+                variant="ghost"
+                class="self-end"
+                :aria-label="`Remove ${k.name || 'this key'}`"
+                @click="removeKey(i)"
               />
             </div>
-            <UFormField
-              v-else
-              label="Deploy key"
-              description="The private key, with write access when agents push. It works for this repository alone."
+            <span
+              v-if="k.saved"
+              class="flex items-center rounded-md border border-dashed border-default px-3 py-1.5 text-sm text-muted"
             >
+              Saved. The key can't be shown again; to change it, remove it and add it again.
+            </span>
+            <UFormField v-else label="Private key">
               <UTextarea
-                v-model="r.key"
+                v-model="k.key"
                 placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
                 :rows="3"
                 autocomplete="off"
                 class="w-full font-mono"
               />
             </UFormField>
-          </template>
-          <p v-if="r.saved?.error" class="text-xs break-words text-error">
-            Could not fetch: {{ r.saved.error }}
+            <p v-if="usedBy(k.name.trim()).length > 0" class="text-xs text-dimmed">
+              Used by {{ usedBy(k.name.trim()).join(', ') }}
+            </p>
+          </div>
+          <UButton
+            icon="i-lucide-plus"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            class="self-start"
+            label="Add SSH key"
+            @click="keys.push({ name: '', key: '', saved: false })"
+          />
+        </section>
+
+        <section aria-label="Repositories" class="flex flex-col gap-3">
+          <h3 class="font-semibold text-highlighted">Repositories</h3>
+          <p v-if="repos.length === 0" class="text-sm text-muted">
+            None yet: agents clone what an item names on their own, every time.
           </p>
-          <p v-else-if="r.saved?.fetchedAt" class="text-xs text-dimmed">
-            Fetched {{ new Date(r.saved.fetchedAt).toLocaleString()
-            }}{{ r.saved.defaultBranch ? `, default branch ${r.saved.defaultBranch}` : '' }}
-          </p>
-          <p v-else class="text-xs text-dimmed">Fetched when saved</p>
-        </div>
-        <UButton
-          icon="i-lucide-plus"
-          color="neutral"
-          variant="ghost"
-          size="sm"
-          class="self-start"
-          label="Add repository"
-          @click="add"
-        />
+          <div
+            v-for="(r, i) in repos"
+            :key="i"
+            role="group"
+            :aria-label="r.name || 'New repository'"
+            class="flex flex-col gap-3 rounded-md border border-default p-3"
+          >
+            <div class="flex gap-2">
+              <UFormField label="Name" class="w-40 shrink-0">
+                <UInput
+                  v-model="r.name"
+                  placeholder="web"
+                  :disabled="r.saved !== undefined"
+                  autocomplete="off"
+                  class="w-full font-mono"
+                />
+              </UFormField>
+              <UFormField label="URL" class="min-w-0 flex-1">
+                <UInput
+                  v-model="r.url"
+                  placeholder="git@github.com:acme/web.git"
+                  autocomplete="off"
+                  class="w-full font-mono"
+                />
+              </UFormField>
+              <UButton
+                icon="i-lucide-trash-2"
+                color="neutral"
+                variant="ghost"
+                class="self-end"
+                :aria-label="`Remove ${r.name || 'this repository'}`"
+                @click="repos.splice(i, 1)"
+              />
+            </div>
+            <UFormField label="Sign-in">
+              <USelect v-model="r.key" :items="keyItems" class="w-full" />
+            </UFormField>
+            <p v-if="r.saved?.error" class="text-xs break-words text-error">
+              Could not fetch: {{ r.saved.error }}
+            </p>
+            <p v-else-if="r.saved?.fetchedAt" class="text-xs text-dimmed">
+              Fetched {{ new Date(r.saved.fetchedAt).toLocaleString()
+              }}{{ r.saved.defaultBranch ? `, default branch ${r.saved.defaultBranch}` : '' }}
+            </p>
+            <p v-else class="text-xs text-dimmed">Fetched when saved</p>
+          </div>
+          <UButton
+            icon="i-lucide-plus"
+            color="neutral"
+            variant="ghost"
+            size="sm"
+            class="self-start"
+            label="Add repository"
+            @click="addRepo"
+          />
+        </section>
       </form>
     </template>
     <template #footer>
@@ -252,7 +312,7 @@ function add(): void {
         color="neutral"
         variant="ghost"
         :loading="fetching"
-        :disabled="!loaded || rows.every((r) => r.saved === undefined)"
+        :disabled="!loaded || repos.every((r) => r.saved === undefined)"
         @click="fetchNow"
       />
       <span class="ms-auto flex gap-2">

@@ -23,9 +23,9 @@ git 策略算實作，會因人而異，所以 engine 不管 git 策略：branch
 - 每個 repo 一份 bare clone：`<dataDir>/repos/<名字>.git`，遠端的 branch 抓成 `origin/*`。存檔時與 engine 啟動時 fetch，每個 Run 開始前，超過一分鐘沒 fetch 的再 fetch 一次。同一個 repo 一次只有一個 fetch，平行的 Run 不會搶 git 的 lock。
 - Run 的 prompt 在 engine 契約後面列出每個 repo 的名字、網址、clone 的路徑與預設 branch，叫 agent 在工作目錄裡開 worktree，例如 `git -C <clone> worktree add <工作目錄>/web -b feature/PROJ-123 origin/main`。worktree 共用 clone 的 objects，第二張 item 起不用再下載整個 repo。worktree 的紀錄寫在 clone 裡，所以 runner 用 `--add-dir` 讓 agent 能寫 `<dataDir>/repos`，env 是 `TASUKI_REPOS`。
 - 不用使用者自己的 clone（例如 `~/Project/web`）：從那裡開 worktree，`feature/*` 會長在他的 repo 裡，被 worktree 佔住的 branch 他自己也 checkout 不了。
-- 登入兩種，每個 repo 各選：
+- 登入兩種，每個 repo 各選：這台機器的，或一把 SSH key。
   - 這台機器的：ssh-agent、`~/.ssh`、credential helper。engine 自己 fetch 用它的環境，runner 多放行 `SSH_AUTH_SOCK` 給 agent push 用。
-  - deploy key：給 repo 的私鑰，engine 寫成 `<dataDir>/repos/<名字>.key`，設在 clone 自己的 `core.sshCommand`（`ssh -i <key> -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`）。worktree 共用 clone 的 config，agent push 也用這把，乾淨的機器上也一樣。
+  - SSH key：Repositories 頁上方的清單，每把有名字、存一次，repo 選要用哪一把。帳號的 key 一把給很多 repo，deploy key 一個 repo 一把；不讓 ssh 一把一把試，是因為別的 repo 的 deploy key 先被 GitHub 接受，就會被拒絕存取這個 repo。engine 寫成 `<dataDir>/repos/keys/<名字>`，設在 clone 自己的 `core.sshCommand`（`ssh -i <key> -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`）。worktree 共用 clone 的 config，agent push 也用這把，乾淨的機器上也一樣。
 - 抓不到的 repo 照樣存，Repositories 頁寫著 git 說了什麼，Run 照上次 fetch 到的跑。不擋規則：engine 不知道哪張 item 要用哪個 repo。
 
 ## 清掉工作目錄（D120）

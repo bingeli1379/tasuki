@@ -471,20 +471,20 @@ export function createApp({
   // whether there is one. Like the agents, not in the user MCP.
   app.get('/api/repos', (c) => {
     assertEditsInstance(c.var.actor)
-    return c.json(repos?.view() ?? { repos: [] })
+    return c.json(repos?.view() ?? { keys: [], repos: [] })
   })
   app.put('/api/repos', async (c) => {
     if (repos === undefined) throw new InvalidInput('this engine keeps no repositories')
-    const body = await c.req.json<{ version?: unknown; repos?: unknown }>()
+    const body = await c.req.json<{ version?: unknown; keys?: unknown; repos?: unknown }>()
     const version = typeof body.version === 'number' ? body.version : undefined
     // Answered once every repository is fetched, so the page shows which one is not reachable.
-    await repos.save(c.var.actor, version, body.repos)
+    await repos.save(c.var.actor, version, { keys: body.keys, repos: body.repos })
     return c.json(repos.view())
   })
   app.post('/api/repos/fetch', async (c) => {
     assertEditsInstance(c.var.actor)
     await repos?.sync(0)
-    return c.json(repos?.view() ?? { repos: [] })
+    return c.json(repos?.view() ?? { keys: [], repos: [] })
   })
   // A row the page asks to open, e.g. a marketplace under Plugins: null when it is an ordinary
   // one (D118).
