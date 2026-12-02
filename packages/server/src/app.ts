@@ -463,6 +463,19 @@ export function createApp({
     const findings = await agentSettings.check()
     return c.json({ findings, connections: agentSettings.connections() })
   })
+  // A row the page asks to open, e.g. a marketplace under Plugins: null when it is an ordinary
+  // one (D118).
+  app.post('/api/agents/expand', async (c) => {
+    const body = await c.req.json<{ plugin?: unknown; key?: unknown; value?: unknown }>()
+    const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+    const rows = await agentSettings.expand(
+      c.var.actor,
+      text(body.plugin),
+      text(body.key),
+      text(body.value).trim(),
+    )
+    return c.json({ rows: rows ?? null })
+  })
   // Fetches an agent's plugins again now instead of at the next hourly look (D118).
   app.post('/api/agents/:name/plugins/update', async (c) => {
     const body = await c.req.json<{ source?: unknown }>().catch(() => ({}) as { source?: unknown })

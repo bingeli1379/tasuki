@@ -285,6 +285,45 @@ test('an agent plugin from a git repository is fetched, and updated on asking', 
   expect(await (await request.get('/api/agents')).text()).not.toContain('claude-plugins')
 })
 
+// D118: a marketplace pasted under Plugins opens into its plugins, and the ones ticked take
+// its row; a source tasuki cannot fetch is shown and cannot be ticked.
+test('a marketplace under Plugins opens into the plugins it lists, to pick from', async ({
+  page,
+}) => {
+  const market = mkdtempSync(join(tmpdir(), 'tasuki-e2e-market-'))
+  mkdirSync(join(market, '.claude-plugin'))
+  writeFileSync(
+    join(market, '.claude-plugin', 'marketplace.json'),
+    JSON.stringify({
+      name: 'e2e',
+      plugins: [
+        { name: 'alpha', source: './plugins/alpha', description: 'The first one.' },
+        { name: 'beta', source: './plugins/beta' },
+        { name: 'gamma', source: { source: 'npm', package: 'gamma' } },
+      ],
+    }),
+  )
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Agents' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Agents' })
+  await dialog.getByRole('button', { name: 'Add agent' }).click()
+  await dialog.getByLabel('Name', { exact: true }).fill('claude-market')
+  await dialog.getByRole('button', { name: 'Add', exact: true }).click()
+  await dialog.getByRole('button', { name: 'Add plugin' }).click()
+  await dialog.getByRole('textbox', { name: 'Plugins, row 1' }).fill(market)
+  const picker = dialog.getByRole('group', { name: `Plugins of ${market}` })
+  await expect(picker.getByText('The first one.')).toBeVisible()
+  await expect(picker.getByRole('checkbox', { name: 'gamma' })).toBeDisabled()
+  await picker.getByRole('checkbox', { name: 'alpha' }).check()
+  await picker.getByRole('button', { name: 'Add 1 plugin' }).click()
+  await expect(dialog.getByRole('textbox', { name: 'Plugins, row 1' })).toHaveValue(
+    join(market, 'plugins', 'alpha'),
+  )
+  await expect(dialog.getByRole('textbox', { name: 'Plugins, row 2' })).toBeHidden()
+  await dialog.getByRole('button', { name: 'Remove claude-market' }).click()
+})
+
 // D119: what the check finds wrong with an agent just saved is shown at once, the save kept
 // and the page left open on it.
 test('a save shows what is wrong with the agent it saved, and keeps it', async ({

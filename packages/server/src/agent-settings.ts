@@ -9,6 +9,7 @@ import {
   type OptionField,
   type OptionsForm,
   type PluginContext,
+  type RowChoice,
   type RunnerPort,
   type StorePort,
 } from '@tasuki/core'
@@ -76,6 +77,13 @@ export interface LiveAgents {
   save(actor: Account, expected: number | undefined, raw: unknown): Promise<number>
   // Adds a call a person allowed for good to the agent's own list (D107).
   allow(actor: Account, name: string, call: { tool: string; input: unknown }): Promise<void>
+  // What a row of a runner's list opens into, e.g. a claude marketplace's plugins (D118).
+  expand(
+    actor: Account,
+    plugin: string,
+    key: string,
+    value: string,
+  ): Promise<RowChoice[] | undefined>
   // Fetches the agent's plugins again now, for the next Run (D118).
   updatePlugins(actor: Account, name: string, source?: string): Promise<FetchedPlugin[]>
 }
@@ -241,6 +249,16 @@ export async function createLiveAgents(
       version = saved.version
       flow.rebase({ ...flow.context, agents: names })
       return saved.version
+    },
+    async expand(actor, plugin, key, value) {
+      assertEditsInstance(actor)
+      const form = await formOf(plugin, ctx.configDir)
+      if (form?.expand === undefined) return undefined
+      try {
+        return await form.expand(key, value, ctx)
+      } catch (e) {
+        throw new InvalidInput(e instanceof Error ? e.message : String(e))
+      }
     },
     async updatePlugins(actor, name, source) {
       assertEditsInstance(actor)

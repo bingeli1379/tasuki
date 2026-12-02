@@ -1313,6 +1313,7 @@
   - 每個版本自己一個資料夾，新版不覆蓋舊版，跑到一半的 Run 不會被換掉；不是現在用的、抓下來超過七天的才刪。
   - 抓不到：有舊版就照舊版跑，doctor 給警告；從來沒抓到過就不建 runner，存檔被拒絕、engine 起不來。
   - `requires` 整個拿掉：給了的 plugin 與單個 skill 都要在 init 裡出現，`doctor` 才放行。
+  - 貼上的是 marketplace（有 `.claude-plugin/marketplace.json`、沒有 `plugin.json`）：Agents 頁那一列下面列出它的 plugin 與 description，勾的換掉那一列，一個 plugin 一行，存下來的照舊是一般的來源（作者 2026-12-02）。marketplace 裡寫相對路徑的換成同一個 repo 同一條 branch 的資料夾，沒寫 ref 的用 repo 的預設 branch；`github`、`url`、`git-subdir` 換成那個 repo 的網址；`npm` 這類 tasuki 抓不了的列出來但不能勾。plugin 表單因此多一個選填的 `expand(key, value, ctx)`，`POST /api/agents/expand` 叫它。marketplace 本身直接存，本機的存檔被拒絕，git 的抓下來報錯，都寫著去勾裡面的 plugin。不存「marketplace 加勾了哪些」：之後 marketplace 新增的 plugin 不會自己裝上，要多一種 entry 與更新方式，換到的只有自動裝新的，那反而是風險。
 - 理由：讓 tasuki 自己抓，跟這台機器的 Claude 設定分開，乾淨的環境也一樣。Claude Code 的 `extraKnownMarketplaces` 在 `-p` 模式不會自動安裝（2026-12-01 用 claude 2.1.330 實測），`claude plugin install` 會裝進這台機器的 `~/.claude`。實測 GitHub 上的單個 skill 用 symlink 包進 plugin，`claude -p` 認得（`skills:pdf`）。
 - 代價：要有 git 與 tar；私有 repo 靠這台機器 git 自己的認證，GIT_TERMINAL_PROMPT 關掉，讀不到就是抓失敗。`requires` 擋得住的「plugin 改版拿掉了某個 skill」現在擋不住，規則的 prompt 指名的 skill 不見時，agent 要自己發現。
 - 重新檢視：要支援 marketplace 的名字（`plugin@marketplace`）而不是資料夾網址時；私有 repo 要用 Environment 裡的 token 抓時；一小時要能調時。
@@ -1325,8 +1326,8 @@
   - 檢查在三個時候跑：engine 啟動、打開 Agents 頁、每次改 Agents 之後。Agents 頁的 Save 等檢查跑完才回應（多幾秒，按鈕寫著 Saving and checking…）：有 error 照樣存進去，視窗不關，跳到出錯的 agent 列出原因，Save 旁邊寫明它的規則先不開工。不拒絕存檔，因為有些錯要在外面修，例如在這台機器 `claude mcp login`。Always allow 寫回與 Update plugins 在背景檢查。存檔後到檢查跑完之間，沿用上一次的結果。
   - Agents 頁一列一個：Plugins 每列寫著在這台機器上、或停在哪個 commit 與檢查時間，各自一顆更新鈕，另有 Update all；MCP servers 每列是名字加那個 server 自己的 JSON，下面寫上次檢查的狀態（Connected、要登入時附可複製的 add 加 login 指令、其他照 CLI 的字）。存過的 secret 欄位跟 Environment 一樣顯示已存，按 Replace 才出現輸入框。
   - 單個 skill 的 `SKILL.md` 沒寫 `description`，claude 不載也不報錯（claude 2.1.330 實測），訊息直接指出要補 name 與 description。
-  - 看板頂上一條紅色橫幅，寫出哪些 agent 有錯、規則不開工，admin 有「Open Agents」。
   - 表單多一種欄位型別 `boolean`，一個勾選框，勾了是 `true`，沒勾就不放進 options。claude 與 codex 的 `inheritSettings` 因此放上 Agents 頁，在 Sign-in 下面，只有選這台機器的登入時出現，runner 也只在那時認它：機器的設定跟機器的登入是一組的，藏起來的勾照留卻還生效會讓人看不懂；兩個的 `defaults` 因此寫明 `auth: inherit-login`。說明寫著 Run 會隨機器不同、機器自己的 MCP server 不檢查。Agents 頁的欄位照填的順序排：登入、model、基礎層、Environment、Plugins、MCP servers。
+  - 看板頂上一條紅色橫幅，寫出哪些 agent 有錯、規則不開工，admin 有「Open Agents」。
   - 存檔時就能看出的錯直接拒絕存檔：`mcpServers` 引用的 `${NAME}` 在 Environment 沒有（`${NAME:-預設}` 放行）。拒絕的訊息留在 Agents 視窗的 Save 旁邊，下次按 Save 或重開才清掉；plugin 不收的 options 只顯示 plugin 自己的那句，不加載入的前綴。
 - 理由：一個 MCP 連不上的 agent 照樣開工，結果是做錯事或做半套，比等人修好更糟；卡片停在原地、看板說明原因，人一眼知道輪到誰。
 - 代價：每次存 Agents 都會起一次各 agent 的 CLI（讀到 init 就砍，D95）。檢查本身失敗（例如網路一時不通）也會擋住那個 agent，直到下一次檢查。

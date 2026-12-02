@@ -1,4 +1,4 @@
-import type { Clock, FetchedPlugin } from '@tasuki/core'
+import type { Clock, FetchedPlugin, RowChoice } from '@tasuki/core'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -13,7 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { homedir } from 'node:os'
-import { basename, join, resolve } from 'node:path'
+import { basename, join, posix, resolve } from 'node:path'
 
 // Where the agent's plugins come from (D118): a folder on this machine, or a folder of a git
 // repository that tasuki fetches into its data folder. Either may be a plugin, or a single
@@ -55,6 +55,10 @@ const pinned = (source: GitSource): boolean => /^[0-9a-f]{40}$/.test(source.ref 
 const KEEP_MS = 7 * 24 * 60 * 60 * 1000
 // A branch is looked at again at most this often, when a Run starts.
 const STALE_MS = 60 * 60 * 1000
+
+const MARKET = posix.join('.claude-plugin', 'marketplace.json')
+const MANIFEST = posix.join('.claude-plugin', 'plugin.json')
+const IS_MARKET = 'is a marketplace, not a plugin: pick its plugins under it on the Agents page'
 
 const git = (args: string[]): Promise<string> =>
   new Promise((resolveGit, reject) => {
@@ -128,6 +132,8 @@ export function createPluginSet(
         source === '~' || source.startsWith('~/') ? homedir() + source.slice(1) : source,
       )
       if (!existsSync(dir)) throw new Error(`options.plugins: ${dir} does not exist`)
+      if (existsSync(join(dir, MARKET)) && !existsSync(join(dir, MANIFEST)))
+        throw new Error(`options.plugins: ${source} ${IS_MARKET}`)
       return { source, name: basename(dir), dir }
     }
     const home = join(root, hash(`${fromGit.url}#${fromGit.ref ?? ''}:${fromGit.path}`))
@@ -178,6 +184,8 @@ export function createPluginSet(
       rmSync(tar)
       const from = source.path === '' ? tmp : join(tmp, source.path)
       if (!existsSync(from)) throw new Error(`${source.path} is not in the repository`)
+      if (existsSync(join(from, MARKET)) && !existsSync(join(from, MANIFEST)))
+        throw new Error(`it ${IS_MARKET}`)
       renameSync(from, dir)
       rmSync(tmp, { recursive: true, force: true })
     }
@@ -265,4 +273,98 @@ export function createPluginSet(
   )
   if (twice !== undefined) throw new Error(`options.plugins: two skills are named ${twice.name}`)
   return set
+}
+
+// A line for a folder of a git repository: a GitHub page where one can be written, any other
+// URL with #ref:folder. No ref: the default branch.
+function gitLine(url: string, ref: string | undefined, path: string): string {
+  const folder = tidy(posix.normalize(path === '' ? '.' : path).replace(/^\.$/, ''))
+  const github = /^https:\/\/github\.com\/([^/]+)\/([^/]+?)(?:\.git)?$/.exec(url)
+  if (github !== null && ref !== undefined && !ref.includes('/'))
+    return `https://github.com/${github[1]}/${github[2]}/tree/${ref}${folder === '' ? '' : `/${folder}`}`
+  return ref === undefined && folder === '' ? url : `${url}#${ref ?? ''}:${folder}`
+}
+
+interface Marketplace {
+  metadata?: { pluginRoot?: string }
+  plugins?: { name?: unknown; description?: unknown; source?: unknown }[]
+}
+
+// The plugins a marketplace lists (Claude Code's .claude-plugin/marketplace.json), each as a
+// line of options.plugins. at: the line for a folder of the marketplace's own.
+function listed(market: Marketplace, at: (folder: string) => string): RowChoice[] {
+  return (market.plugins ?? []).flatMap((p): RowChoice[] => {
+    if (typeof p.name !== 'string') return []
+    const named = {
+      label: p.name,
+      ...(typeof p.description === 'string' ? { description: p.description } : {}),
+    }
+    const source = p.source
+    if (typeof source === 'string') {
+      const folder = /^\.\.?\//.test(source)
+        ? source
+        : posix.join(market.metadata?.pluginRoot ?? '', source)
+      return [{ ...named, value: at(folder) }]
+    }
+    const s = (source ?? {}) as {
+      source?: unknown
+      repo?: unknown
+      url?: unknown
+      ref?: unknown
+      path?: unknown
+    }
+    const ref = typeof s.ref === 'string' && s.ref !== '' ? s.ref : undefined
+    const path = typeof s.path === 'string' ? s.path : ''
+    if (s.source === 'github' && typeof s.repo === 'string')
+      return [{ ...named, value: gitLine(`https://github.com/${s.repo}.git`, ref, path) }]
+    if ((s.source === 'url' || s.source === 'git-subdir') && typeof s.url === 'string')
+      return [{ ...named, value: gitLine(s.url, ref, path) }]
+    return [
+      {
+        ...named,
+        value: '',
+        unavailable: `comes from ${typeof s.source === 'string' ? s.source : 'a source'}, which tasuki cannot fetch`,
+      },
+    ]
+  })
+}
+
+// What a line of options.plugins opens into when it names a marketplace rather than a plugin
+// or a skill: its plugins, each a line of their own. Undefined: not a marketplace.
+export async function marketplaceOf(
+  line: string,
+  ctx: { configDir: string; dataDir: string },
+): Promise<RowChoice[] | undefined> {
+  const source = gitSource(line)
+  if (source === undefined) {
+    const dir = resolve(
+      ctx.configDir,
+      line === '~' || line.startsWith('~/') ? homedir() + line.slice(1) : line,
+    )
+    if (!existsSync(join(dir, MARKET)) || existsSync(join(dir, MANIFEST))) return undefined
+    return listed(JSON.parse(readFileSync(join(dir, MARKET), 'utf8')) as Marketplace, (folder) =>
+      posix.join(line, folder),
+    )
+  }
+  // A branch to name in each line, so each follows it as its own plugin would.
+  const ref =
+    source.ref ??
+    /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(
+      await git(['ls-remote', '--symref', source.url, 'HEAD']),
+    )?.[1]
+  const repo = join(ctx.dataDir, 'plugins', 'marketplaces', hash(source.url), 'repo.git')
+  if (!existsSync(repo)) {
+    mkdirSync(repo, { recursive: true })
+    await git(['init', '--bare', '-q', repo])
+  }
+  await git(['--git-dir', repo, 'fetch', '-q', '--depth', '1', source.url, ref ?? 'HEAD'])
+  const at = (file: string): string =>
+    `FETCH_HEAD:${source.path === '' ? file : posix.join(source.path, file)}`
+  const read = (file: string): Promise<string | undefined> =>
+    git(['--git-dir', repo, 'show', at(file)]).catch(() => undefined)
+  const market = await read(MARKET)
+  if (market === undefined || (await read(MANIFEST)) !== undefined) return undefined
+  return listed(JSON.parse(market) as Marketplace, (folder) =>
+    gitLine(source.url, ref, posix.join(source.path, folder)),
+  )
 }

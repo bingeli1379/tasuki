@@ -25,6 +25,14 @@ interface FetchedPlugin {
   error?: string
 }
 
+// One plugin a marketplace lists, as a line under Plugins (D118).
+interface RowChoice {
+  value: string
+  label: string
+  description?: string
+  unavailable?: string
+}
+
 // How an MCP server stood at the last check (D119).
 interface Connection {
   status: string
@@ -111,6 +119,51 @@ async function updatePlugins(a: Agent, source?: string): Promise<void> {
 
 const pluginOf = (a: Agent): string => (a.kind === OTHER ? a.otherPlugin.trim() : a.kind)
 const current = computed(() => agents.value.find((a) => a.name === picked.value))
+
+// The lines under Plugins that name a marketplace, each with what it lists and what is ticked;
+// null for a line looked at that is an ordinary one, or could not be read (its fetch says why
+// once saved).
+const markets = ref<Record<string, { rows: RowChoice[]; picked: string[] } | null>>({})
+const plugins = (a: Agent): string[] =>
+  a.values['plugins'] ? (JSON.parse(a.values['plugins']) as string[]) : []
+let lookingFor: ReturnType<typeof setTimeout> | undefined
+watch(
+  () => current.value?.values['plugins'],
+  () => {
+    clearTimeout(lookingFor)
+    lookingFor = setTimeout(() => void lookUp(), 600)
+  },
+)
+async function lookUp(): Promise<void> {
+  const a = current.value
+  if (a === undefined || !a.fields.some((f) => f.key === 'plugins')) return
+  for (const line of plugins(a).map((l) => l.trim())) {
+    if (line === '' || line in markets.value) continue
+    markets.value[line] = null
+    try {
+      const res = await call<{ rows: RowChoice[] | null }>(
+        '/api/agents/expand',
+        sendJson('POST', { plugin: pluginOf(a), key: 'plugins', value: line }),
+      )
+      if (res.rows !== null) markets.value[line] = { rows: res.rows, picked: [] }
+    } catch {
+      // An ordinary row as far as the page goes.
+    }
+  }
+}
+// The marketplace's line gives way to the plugins ticked, less those already there.
+function pickFrom(a: Agent, source: string): void {
+  const m = markets.value[source]
+  if (!m) return
+  const lines = plugins(a)
+  const fresh = m.picked.filter((v) => !lines.some((l) => l.trim() === v))
+  lines.splice(
+    lines.findIndex((l) => l.trim() === source),
+    1,
+    ...fresh,
+  )
+  a.values['plugins'] = lines.length === 0 ? '' : JSON.stringify(lines)
+}
 const isSet = (key: string): boolean => {
   const a = current.value
   return (
@@ -372,7 +425,44 @@ async function save(): Promise<void> {
           </UFormField>
           <OptionFields v-model="current.values" :fields="current.fields" :is-set="isSet">
             <template #row-plugins="{ value }">
-              <p class="flex min-w-0 items-center gap-2 ps-1 text-xs text-dimmed">
+              <div
+                v-if="markets[value]"
+                role="group"
+                :aria-label="`Plugins of ${value}`"
+                class="flex flex-col gap-3 rounded-md border border-default p-3"
+              >
+                <!-- One group, so the field's label stays on the field and each box has its own. -->
+                <UCheckboxGroup
+                  legend="A marketplace: tick the plugins to put in its place."
+                  :model-value="markets[value]?.picked"
+                  :items="
+                    (markets[value]?.rows ?? []).map((row) => ({
+                      label: row.label,
+                      ...((row.unavailable ?? row.description) === undefined
+                        ? {}
+                        : { description: row.unavailable ?? row.description }),
+                      value: row.value || `unavailable:${row.label}`,
+                      disabled: row.unavailable !== undefined,
+                    }))
+                  "
+                  :ui="{ legend: 'text-sm font-normal text-muted mb-2' }"
+                  @update:model-value="
+                    (v) => markets[value] && (markets[value].picked = v as string[])
+                  "
+                />
+                <UButton
+                  class="self-start"
+                  size="sm"
+                  :label="
+                    (markets[value]?.picked.length ?? 0) === 1
+                      ? 'Add 1 plugin'
+                      : `Add ${markets[value]?.picked.length ?? 0} plugins`
+                  "
+                  :disabled="(markets[value]?.picked.length ?? 0) === 0"
+                  @click="pickFrom(current, value)"
+                />
+              </div>
+              <p v-else class="flex min-w-0 items-center gap-2 ps-1 text-xs text-dimmed">
                 <template v-if="fetchedOf(value)">
                   <span class="min-w-0 truncate">
                     {{

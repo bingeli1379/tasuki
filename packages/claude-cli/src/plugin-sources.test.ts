@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readlinkSync, writeFileSync } from 
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { createPluginSet, gitSource } from './plugin-sources'
+import { createPluginSet, gitSource, marketplaceOf } from './plugin-sources'
 
 // A repository to fetch from: a plugin under plugins/foo and a single skill under skills/bar.
 function remote() {
@@ -137,5 +137,59 @@ describe('where an agent plugin comes from (D118)', () => {
       writeFileSync(join(ctx.configDir, at, 'SKILL.md'), 'x')
     }
     expect(() => createPluginSet(['a/bar', 'b/bar'], ctx)).toThrow('two skills are named bar')
+  })
+
+  it('opens a marketplace into the plugins it lists, each a line of its own', async () => {
+    const { ctx } = context()
+    const market = join(ctx.configDir, 'market')
+    mkdirSync(join(market, '.claude-plugin'), { recursive: true })
+    writeFileSync(
+      join(market, '.claude-plugin', 'marketplace.json'),
+      JSON.stringify({
+        metadata: { pluginRoot: './plugins' },
+        plugins: [
+          { name: 'foo', source: './plugins/foo', description: 'Foo.' },
+          { name: 'bare', source: 'bare' },
+          { name: 'gh', source: { source: 'github', repo: 'acme/gh', ref: 'v1' } },
+          {
+            name: 'sub',
+            source: { source: 'git-subdir', url: 'https://git.acme.io/x.git', path: 'p/sub' },
+          },
+          { name: 'pkg', source: { source: 'npm', package: 'pkg' } },
+        ],
+      }),
+    )
+    expect(await marketplaceOf('market', ctx)).toEqual([
+      { label: 'foo', description: 'Foo.', value: 'market/plugins/foo' },
+      { label: 'bare', value: 'market/plugins/bare' },
+      { label: 'gh', value: 'https://github.com/acme/gh/tree/v1' },
+      { label: 'sub', value: 'https://git.acme.io/x.git#:p/sub' },
+      { label: 'pkg', value: '', unavailable: 'comes from npm, which tasuki cannot fetch' },
+    ])
+    expect(() => createPluginSet(['market'], ctx)).toThrow('market is a marketplace, not a plugin')
+    // A plugin, even one with a marketplace beside it, is not opened.
+    writeFileSync(join(market, '.claude-plugin', 'plugin.json'), '{"name":"m"}')
+    expect(await marketplaceOf('market', ctx)).toBeUndefined()
+  })
+
+  it('reads a marketplace in a git repository, its plugins on the branch it names', async () => {
+    const repo = remote()
+    const dir = repo.url.slice('file://'.length)
+    mkdirSync(join(dir, '.claude-plugin'), { recursive: true })
+    writeFileSync(
+      join(dir, '.claude-plugin', 'marketplace.json'),
+      JSON.stringify({ plugins: [{ name: 'foo', source: './plugins/foo' }] }),
+    )
+    execFileSync('git', ['-C', dir, 'add', '.'])
+    execFileSync('git', ['-C', dir, 'commit', '-q', '-m', 'market'])
+    const { ctx } = context()
+    expect(await marketplaceOf(repo.url, ctx)).toEqual([
+      { label: 'foo', value: `${repo.url}#main:plugins/foo` },
+    ])
+    expect(await marketplaceOf(`${repo.url}#main:plugins/foo`, ctx)).toBeUndefined()
+    const [state] = await createPluginSet([`${repo.url}#main:`], ctx).update()
+    expect(state?.error).toBe(
+      'it is a marketplace, not a plugin: pick its plugins under it on the Agents page',
+    )
   })
 })

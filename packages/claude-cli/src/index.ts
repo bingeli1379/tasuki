@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
-import { createPluginSet } from './plugin-sources'
+import { createPluginSet, marketplaceOf } from './plugin-sources'
 
 // What the agent may do without asking (D107): only allowedTools, a person asked about the
 // rest; whatever Claude's own classifier lets through; or everything, which only belongs in a
@@ -349,6 +349,8 @@ const FORM: OptionsForm = {
       entry: tool === 'Bash' && typeof command === 'string' ? `Bash(${command})` : tool,
     }
   },
+  // A marketplace pasted under Plugins opens into its plugins, to pick from (D118).
+  expand: async (key, value, ctx) => (key === 'plugins' ? marketplaceOf(value, ctx) : undefined),
 }
 
 // What decides which skills and MCP servers the agent has, the same for a Run and for doctor.

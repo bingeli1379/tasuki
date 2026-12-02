@@ -62,6 +62,13 @@ export interface OptionChoice {
   label: string
 }
 
+// One of the rows a row opens into, e.g. a plugin of a claude marketplace.
+export interface RowChoice extends OptionChoice {
+  description?: string
+  // Why it cannot be picked; left out, it can.
+  unavailable?: string
+}
+
 export interface OptionsForm {
   fields: OptionField[]
   // The options a new one starts from on the page, and a built-in agent a store never saved
@@ -75,6 +82,10 @@ export interface OptionsForm {
   // the list field and the entry, e.g. claude's allowedTools and Bash(git push). Without it a
   // call can only be allowed once (D107).
   allow?: (call: { tool: string; input: unknown }) => { key: string; entry: string }
+  // A row of a list field (one with add) that holds many, e.g. a claude marketplace: the rows
+  // a person can pick to put in its place, or undefined for an ordinary row. Throws, with a
+  // message for the person, when what the row names cannot be read.
+  expand?: (key: string, value: string, ctx: PluginContext) => Promise<RowChoice[] | undefined>
 }
 
 export interface Plugin {
