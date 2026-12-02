@@ -14,6 +14,8 @@ const actor = (access: Account['access']): Account => ({
 describe('parseInstance', () => {
   it('fills what is left out from the defaults, the poll from the tracker', () => {
     expect(parseInstance({}, { pollSeconds: 30 })).toEqual({
+      // A finished item's workspace goes (D120).
+      cleanup: 'on-done',
       pollSeconds: 30,
       limits: {
         maxConcurrentRuns: 2,
@@ -34,6 +36,9 @@ describe('parseInstance', () => {
   it('refuses a field or a limit it does not hold, and a number that is not a whole one of at least 1', () => {
     const ctx = { pollSeconds: 5 }
     expect(() => parseInstance({ agents: {} }, ctx)).toThrow('agents: not an instance setting')
+    expect(() => parseInstance({ workspace: { cleanup: 'daily' } }, ctx)).toThrow(
+      'workspace.cleanup must be never or on-done',
+    )
     expect(() => parseInstance({ limits: { leases: 1 } }, ctx)).toThrow(
       'limits.leases: not a limit',
     )

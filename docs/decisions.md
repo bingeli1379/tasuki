@@ -1332,3 +1332,18 @@
 - 理由：一個 MCP 連不上的 agent 照樣開工，結果是做錯事或做半套，比等人修好更糟；卡片停在原地、看板說明原因，人一眼知道輪到誰。
 - 代價：每次存 Agents 都會起一次各 agent 的 CLI（讀到 init 就砍，D95）。檢查本身失敗（例如網路一時不通）也會擋住那個 agent，直到下一次檢查。
 - 重新檢視：檢查太慢或太常誤擋時；要讓 agent 在檢查失敗時自動重試時。
+
+## D120 agent 要改的 repo 在 Repositories 頁上，tasuki 留 clone、清工作目錄
+
+- 背景：2026-12-02 作者自測時問：agent 怎麼知道要改哪個 GitHub 專案、clone 到哪、每張 item 都 clone 一次不會太慢、做完的資料夾不會越積越肥、ssh 在本機與乾淨的環境都要能用。原本的設計是 engine 完全不碰 git（workspace-and-git.md），每張 item 的 agent 自己 clone，repo 寫在 item 裡；`workspace.cleanup` 寫在文件上但沒有程式讀。
+- 決定：
+  - 多一頁 Repositories（admin，跟 Agents 一樣不進使用者 MCP）：每個 repo 一個名字、網址、登入方式（這台機器的，或一把 deploy key）。存在 store 的 `repos`，key 照 D106 加密。
+  - engine 留一份 bare clone：`<dataDir>/repos/<名字>.git`，遠端 branch 在 `origin/*`。存檔時（等 fetch 完才回應）、engine 啟動時（背景）、每個 Run 開始前（超過一分鐘沒抓的）fetch，同一個 repo 一次一個。抓不到照存，頁面寫 git 的話，Run 照舊的跑，不擋規則。
+  - Run 的 prompt 在契約後面列出 repo、clone 路徑與預設 branch，叫 agent 在工作目錄開 worktree、不要再 clone；預設的 execute 與 dispatch 範本跟著改。`RunSpec.repos` 是 clone 的資料夾，claude 與 codex 都用 `--add-dir` 讓 agent 寫得進去，env 是 `TASUKI_REPOS`。
+  - 登入：deploy key 寫成 `<dataDir>/repos/<名字>.key`（600），設在 clone 自己的 `core.sshCommand`，`IdentitiesOnly=yes`、`StrictHostKeyChecking=accept-new`；worktree 共用這份 config，push 也用它。這台機器的：engine 用自己的環境，runner 多放行 `SSH_AUTH_SOCK`。
+  - 清理：流程的 `roles` 多一個選填的 `done`（預設流程是 `done` 那站，Workflow 頁上選），General 頁的 `workspace.cleanup` 預設 `on-done`。engine 每十分鐘找一次在 `done` 那站、沒有存活 Run 的 item，刪它的工作目錄，再 `git worktree prune`。Run 結束不刪，rework 要接著用。
+  - git 的錯誤訊息取 `fatal:`／`error:` 那行，不取最後一行：最後一行是「Please make sure you have the correct access rights and the repository exists.」這類建議，看不出是哪裡錯。plugin 的 git 來源（D118）是同一個寫法，一起改。
+- 理由：deploy key 是一個 repo 一把，放 agent 的 Environment 要每個 agent 貼一次；放在 repo 上只有一份，doctor 也看得到它抓不抓得到。worktree 共用 clone 的 objects，第二張 item 起只抓差異。clone 放 tasuki 自己的資料夾，不放使用者的，免得 `feature/*` 長在他的 repo、branch 被 worktree 佔住。engine 管「有哪些 repo、連不連得到」，branch、merge、MR 還是 agent 的，「engine 不管 git 策略」的原意不變。
+- 代價：engine 開始執行 git（fetch、worktree prune），機器上要有 git。deploy key 有一份明文在 `dataDir`，跟 `secret.key` 一樣靠檔案權限，agent 跑在同一個使用者底下讀得到，所以 key 只開那個 repo。存檔要等每個 repo fetch 完，大 repo 第一次會等比較久。`done` 角色選填：store 裡在這之前存的流程沒有它，不會清，要去 Workflow 頁選一次。worktree 的 branch 留在 clone 裡不刪。
+- 實測（2026-12-02，git 2.x，macOS）：用 build 好的 engine 起在 8799，`PUT /api/repos` 存 `git@github.com:bingeli1379/eli-marketplace.git`（這台機器的 ssh），clone 成 `repos/market.git`，預設 branch `main`，`origin/main` 在；照 prompt 的寫法 `worktree add ... -b feature/TSK-9 origin/main`，對它 `git push --dry-run` 通過 GitHub 的寫入檢查，什麼都沒推上去。只有 `PATH`、`HOME` 的環境下沒有 `SSH_AUTH_SOCK` 也連得上：作者的 `~/.ssh/config` 開了 `UseKeychain`，ssh 直接讀 key 檔。`SSH_AUTH_SOCK` 要的是 key 只在 agent 裡的情況（1Password、硬體金鑰、Linux 上有 passphrase 的 key），這台沒有這種情況，沒驗到。
+- 重新檢視：deploy key 實際 push 驗過之後；要 HTTPS 加 token 時；一個 repo 要多把 key 時；要讓 engine 判斷 item 用哪個 repo、抓不到就擋規則時；要刪 worktree 留下的 branch 時。

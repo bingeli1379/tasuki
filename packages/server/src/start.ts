@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { createApp, type AppAuth } from './app'
 import { isLoopback, loadConfig } from './config'
 import { createLiveAgents, readAgentSettings } from './agent-settings'
+import { createLiveRepos, readRepoSettings } from './repos'
 import { createApprovals } from './approvals'
 import { engineCheck, engineIdOf, printFindings, trackerChecks } from './doctor'
 import { createEngine } from './engine'
@@ -47,6 +48,12 @@ export async function startEngine(
   const saved = await readTrackerSettings(store, secrets, config.configDir)
   const instance = await loadInstance(store, pollDefaultFor(saved.settings.plugin))
   const savedAgents = await readAgentSettings(store, secrets, config.configDir)
+  const repos = createLiveRepos(
+    { store, secrets, clock, dataDir: config.dataDir },
+    await readRepoSettings(store, secrets),
+  )
+  // Fetched behind the start: a Run waits for the one it needs anyway (D120).
+  void repos.sync(0)
   const flow = await loadFlow(store, {
     agents: Object.keys(savedAgents.settings),
     defaultMaxAttempts: instance.current().limits.defaultMaxAttempts,
@@ -113,6 +120,7 @@ export async function startEngine(
       flow,
       instance,
       agentSettings: agents,
+      repos,
       approvals,
       tokens,
       ...(auth === undefined ? {} : { auth }),
@@ -130,6 +138,8 @@ export async function startEngine(
     flow,
     limits: () => instance.current().limits,
     workspaceRoot: join(config.dataDir, 'workspaces'),
+    repos,
+    cleanup: () => instance.current().cleanup,
     logDir: join(config.dataDir, 'logs'),
     runners: () => agents.runners(),
     blockedAgents: () => agents.blocked(),

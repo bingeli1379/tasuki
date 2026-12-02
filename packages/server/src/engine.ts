@@ -17,13 +17,20 @@ import {
   type StorePort,
   type TrackerPort,
 } from '@tasuki/core'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Limits } from './instance'
 import type { LiveFlow } from './flow'
-import { CONTRACT } from './prompts'
+import { CONTRACT, reposSection } from './prompts'
+import type { RepoEntry } from './repos'
 import type { Approvals } from './approvals'
 import type { RunTokens } from './run-tokens'
+
+// How often finished items' workspaces are looked for; the first round looks at once.
+const SWEEP_EVERY_MS = 10 * 60 * 1000
+
+// A clone fetched this recently is fresh enough for a Run starting now.
+const FETCH_MAX_AGE_MS = 60 * 1000
 
 const TAIL_LINES = 20
 const TAIL_CHARS = 2000
@@ -37,6 +44,16 @@ export interface EngineDeps {
   // Read again at each use: an admin's save on the General page applies at once (D105).
   limits: () => Limits
   workspaceRoot: string
+  // The repositories tasuki keeps a clone of (D120): fetched before a Run, listed in its prompt.
+  repos?: {
+    dir: string
+    list(): RepoEntry[]
+    sync(maxAgeMs: number): Promise<void>
+    // Forgets the worktrees whose folders are gone.
+    prune(): Promise<void>
+  }
+  // Read at each sweep: on-done removes the workspaces of finished items (D120).
+  cleanup?: () => 'never' | 'on-done'
   // Each Run's log is <logDir>/<run id>.log, on this machine whichever store holds the Run.
   logDir: string
   // One per agent name, read at each Run's start: a save on the Agents page applies from the
@@ -72,6 +89,24 @@ export function createEngine(deps: EngineDeps): Engine {
   const agents = new Map<string, { handle: RunHandle; termAt?: number; killed?: boolean }>()
   let ticking = false
   let enforcing = false
+  let swept: number | undefined
+
+  // Removes the workspace of each item in the done station with no Run going on it: a person
+  // took the work as finished, so what the agent left there is pushed or not wanted (D120).
+  async function sweep(done: string | undefined): Promise<void> {
+    const now = clock.now().getTime()
+    if (swept !== undefined && now - swept < SWEEP_EVERY_MS) return
+    swept = now
+    if (done === undefined || deps.cleanup?.() !== 'on-done') return
+    const folders = await readdir(deps.workspaceRoot).catch(() => [] as string[])
+    if (folders.length === 0) return
+    const finished = new Set((await tracker.list('item', [done])).map((i) => i.ref))
+    const busy = new Set((await store.liveRuns()).map((r) => r.item))
+    const gone = folders.filter((f) => finished.has(f) && !busy.has(f))
+    for (const ref of gone)
+      await rm(join(deps.workspaceRoot, ref), { recursive: true, force: true })
+    if (gone.length > 0) await deps.repos?.prune()
+  }
 
   // Returns once the agent is running. `done` is the rest of its life, settling when its Run
   // is finished; it sits in an object because an async function would flatten it.
@@ -113,19 +148,26 @@ export function createEngine(deps: EngineDeps): Engine {
               (r) => r.agent === rule.agent && r.sessionId !== undefined,
             )?.sessionId
           : undefined
+      // A fetch that fails leaves the clone as it was: the Run works on that.
+      await deps.repos?.sync(FETCH_MAX_AGE_MS)
+      const repos = deps.repos?.list() ?? []
       // At most one write a second, however much the agent prints.
       let touched = 0
       const handle = runner.start({
         runId: run.id,
         target: run.target,
         workspace: run.workspace,
+        ...(repos.length === 0 || deps.repos === undefined ? {} : { repos: deps.repos.dir }),
         mcp: { url: deps.mcpUrl, token },
-        prompt: expandPrompt(`${CONTRACT}\n\n${rule.prompt}`, {
-          ref: run.item,
-          ...(run.target === run.item ? {} : { task: run.target }),
-          runId: run.id,
-          workspace: run.workspace,
-        }),
+        prompt: expandPrompt(
+          [CONTRACT, reposSection(repos), rule.prompt].filter(Boolean).join('\n\n'),
+          {
+            ref: run.item,
+            ...(run.target === run.item ? {} : { task: run.target }),
+            runId: run.id,
+            workspace: run.workspace,
+          },
+        ),
         ...(resume === undefined ? {} : { resume }),
         logPath,
         onActivity() {
@@ -180,6 +222,9 @@ export function createEngine(deps: EngineDeps): Engine {
           workspaceRoot: deps.workspaceRoot,
           holdLabel,
         })
+        await sweep(workflow.roles.done).catch((e: unknown) =>
+          log(`cleaning workspaces: ${e instanceof Error ? e.message : String(e)}`),
+        )
         // Paused, the round still recovers and resumes: none of that starts a Run.
         if (await store.isPaused()) return
         const blocked = deps.blockedAgents?.() ?? new Set<string>()

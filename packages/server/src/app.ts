@@ -58,6 +58,7 @@ import { DEFAULT_FLOW, type LiveFlow } from './flow'
 import type { LiveInstance } from './instance'
 import type { LiveTracker } from './tracker-settings'
 import type { LiveAgents } from './agent-settings'
+import type { LiveRepos } from './repos'
 import type { Approvals, Decision } from './approvals'
 import { describeChanges } from './flow-changes'
 import { createMcpServer } from './mcp'
@@ -93,6 +94,8 @@ export interface AppDeps {
   trackerSettings: LiveTracker
   // The agents rules pick from, edited by an admin on the Agents page (D107).
   agentSettings: LiveAgents
+  // The repositories agents work in, edited by an admin on the Repositories page (D120).
+  repos?: LiveRepos
   // Calls agents wait on a person for (D107).
   approvals: Approvals
   tokens: RunTokens
@@ -153,6 +156,7 @@ export function createApp({
   instance,
   trackerSettings,
   agentSettings,
+  repos,
   approvals,
   tokens,
   auth,
@@ -409,10 +413,10 @@ export function createApp({
   app.get('/api/instance', async (c) => {
     assertEditsInstance(c.var.actor)
     const { version } = instance.saved()
-    const { pollSeconds, limits } = instance.current()
+    const { pollSeconds, limits, cleanup } = instance.current()
     return c.json({
       ...(version === undefined ? {} : { version }),
-      instance: { poll: { intervalSeconds: pollSeconds }, limits },
+      instance: { poll: { intervalSeconds: pollSeconds }, limits, workspace: { cleanup } },
     })
   })
   app.put('/api/instance', async (c) => {
@@ -462,6 +466,25 @@ export function createApp({
     assertEditsInstance(c.var.actor)
     const findings = await agentSettings.check()
     return c.json({ findings, connections: agentSettings.connections() })
+  })
+  // The Repositories page (D120), for an admin only. A deploy key is never sent back, only
+  // whether there is one. Like the agents, not in the user MCP.
+  app.get('/api/repos', (c) => {
+    assertEditsInstance(c.var.actor)
+    return c.json(repos?.view() ?? { repos: [] })
+  })
+  app.put('/api/repos', async (c) => {
+    if (repos === undefined) throw new InvalidInput('this engine keeps no repositories')
+    const body = await c.req.json<{ version?: unknown; repos?: unknown }>()
+    const version = typeof body.version === 'number' ? body.version : undefined
+    // Answered once every repository is fetched, so the page shows which one is not reachable.
+    await repos.save(c.var.actor, version, body.repos)
+    return c.json(repos.view())
+  })
+  app.post('/api/repos/fetch', async (c) => {
+    assertEditsInstance(c.var.actor)
+    await repos?.sync(0)
+    return c.json(repos?.view() ?? { repos: [] })
   })
   // A row the page asks to open, e.g. a marketplace under Plugins: null when it is an ordinary
   // one (D118).

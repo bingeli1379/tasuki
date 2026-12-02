@@ -31,7 +31,8 @@ interface CodexOptions {
 }
 
 // The engine's environment holds the tracker's secrets (.env is loaded into it), and the agent
-// must never see them (agent-contract.md). CODEX_HOME is where the CLI keeps its login.
+// must never see them (agent-contract.md). CODEX_HOME is where the CLI keeps its login;
+// SSH_AUTH_SOCK lets git over ssh sign in with this machine's ssh-agent (D120).
 const PASSED_ENV = [
   'PATH',
   'HOME',
@@ -42,6 +43,7 @@ const PASSED_ENV = [
   'LANG',
   'TERM',
   'CODEX_HOME',
+  'SSH_AUTH_SOCK',
 ]
 
 // The run token reaches the facade through this variable, so it is never on the command line.
@@ -108,6 +110,8 @@ function codexArgs(options: CodexOptions, spec: RunSpec, resume: string | undefi
     '--skip-git-repo-check',
     '--cd',
     spec.workspace,
+    // The clones tasuki keeps, where the agent's worktrees write (D120).
+    ...(spec.repos === undefined ? [] : ['--add-dir', spec.repos]),
     ...PERMISSION_ARGS[options.permissions],
     ...(options.model === undefined ? [] : ['--model', options.model]),
     ...(options.inheritSettings ? [] : ['--ignore-user-config', '--ignore-rules']),
@@ -220,6 +224,7 @@ const plugin: Plugin = definePlugin({
           TASUKI_RUN_ID: spec.runId,
           TASUKI_TARGET: spec.target,
           TASUKI_WORKSPACE: spec.workspace,
+          ...(spec.repos === undefined ? {} : { TASUKI_REPOS: spec.repos }),
           [TOKEN_ENV]: spec.mcp.token,
         })
         let child: ChildProcess | undefined

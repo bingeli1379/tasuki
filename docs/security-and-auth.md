@@ -146,6 +146,7 @@ Claude Code 與 Codex 不會填登入表單，也不適合放一個幾天就過�
 - `agents.<name>.env` 只傳給被 spawn 的那個 CLI，engine 自己不用。
 - 反過來，engine 自己的環境不傳給 agent。`.env` 會載入 engine 的 process，裡面有 tracker 的 token，所以 runner 只放行找得到 CLI、登入與 shell 需要的幾個變數，其他要給 agent 的寫進 `options.env`（D76）。
 - tracker 的 secret（Jira token）在 Tracker 頁輸入，agent 的 secret（Anthropic、OpenAI 的 API key、claude 的 OAuth token）在 Agents 頁輸入，一樣處理（W7）。兩邊都在存進 store 前用 AES-256-GCM 加密，API 只回傳有沒有設、不回傳值（D106）。金鑰是 `TASUKI_SECRET_KEY`，沒給時第一次存 secret 才在 `dataDir` 產生 `secret.key`（權限 600）。只拿到 store 解不開；拿到整個 `dataDir` 就解得開，正式環境用環境變數給金鑰。金鑰換了，存過的 secret 解不開，啟動時說明，重填就好。
+- repo 的 deploy key 在 Repositories 頁輸入，一樣加密存進 store、API 不回傳（D120）。git 要讀得到檔案，所以 engine 另外把它解開寫成 `<dataDir>/repos/<名字>.key`（權限 600），設在那個 repo 的 clone 自己的 `core.sshCommand`，加 `IdentitiesOnly=yes`，git 只用這把，不會拿 `~/.ssh` 裡的；第一次連的主機照 `StrictHostKeyChecking=accept-new` 信任。這份明文跟 `secret.key` 一樣，拿到整個 `dataDir` 就拿得到。repo 拿掉或改用這台機器的登入時，檔案跟著刪。agent 跑在同一個使用者底下，讀得到這個檔案，所以 deploy key 只開那個 repo、需要 push 才給寫入權。沒給 key 的 repo 用這台機器的 git 登入，runner 因此多放行 `SSH_AUTH_SOCK`。
 - engine 不把 secret 寫進 log、`system` comment 或 API 回應。
 - 流程設定（store 裡、設定頁上改的那份）沒有 secret 也沒有機器上的路徑，agent 的 `env`、`plugins`、`allowedTools` 都在檔案裡（D91）。流程設定不進使用者 MCP：使用者的 AI 會讀 item，被 item 帶偏時不能拿它改規則的 prompt（D57 的例外，跟帳號一樣）。
 

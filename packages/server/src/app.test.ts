@@ -641,7 +641,7 @@ describe('the flow settings (D91)', () => {
   const stations = DEFAULT_FLOW['workflow'] as { statuses: { id: string; name: string }[] }
   const withStations = (statuses: unknown[], entry = 'to-do') => ({
     ...DEFAULT_FLOW,
-    workflow: { ...stations, statuses, roles: { entry, failure: 'blocked' } },
+    workflow: { ...stations, statuses, roles: { entry, failure: 'blocked', done: 'done' } },
   })
 
   it('starts on the default, never saved, with what the form picks from', async () => {
@@ -798,6 +798,7 @@ describe('instance settings (D105)', () => {
           softGraceSeconds: 300,
           hardGraceSeconds: 10,
         },
+        workspace: { cleanup: 'on-done' },
       },
     })
   })

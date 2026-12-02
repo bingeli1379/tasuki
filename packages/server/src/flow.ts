@@ -56,6 +56,8 @@ const RULE_FIELDS = [
 ]
 const SESSIONS: readonly RuleSession[] = ['fresh', 'per-item']
 const ROLES: readonly (keyof Roles)[] = ['entry', 'failure']
+// A flow may have no station where items are finished (D120).
+const OPTIONAL_ROLES: readonly (keyof Roles)[] = ['done']
 // sqlite keys a status by its logical name, so renaming one moves no data (D91).
 const TASK_KEYS = Object.fromEntries(TASK_STATUSES.map((s) => [s, s]))
 
@@ -170,8 +172,8 @@ function parseWorkflow(value: unknown): { workflow: Workflow; statuses: StatusMa
   const rawRoles = value['roles']
   if (!isObject(rawRoles)) return fail('workflow.roles is required')
   for (const role of Object.keys(rawRoles))
-    if (!ROLES.includes(role as keyof Roles))
-      fail(`workflow.roles.${role}: not a role (${ROLES.join(', ')})`)
+    if (![...ROLES, ...OPTIONAL_ROLES].includes(role as keyof Roles))
+      fail(`workflow.roles.${role}: not a role (${[...ROLES, ...OPTIONAL_ROLES].join(', ')})`)
   for (const role of ROLES)
     if (rawRoles[role] === undefined) fail(`workflow.roles.${role} is required`)
   for (const [role, id] of Object.entries(rawRoles))

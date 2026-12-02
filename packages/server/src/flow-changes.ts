@@ -75,6 +75,7 @@ export function describeChanges(before: unknown, after: unknown): SettingChange[
   const newRoles = obj(now['roles'])
   field('New items start in', oldRoles['entry'], newRoles['entry'])
   field('When an agent fails, the item goes to', oldRoles['failure'], newRoles['failure'])
+  field('Finished items are in', oldRoles['done'], newRoles['done'], 'none')
 
   const oldTasks = obj(was['taskStatuses'])
   const newTasks = obj(now['taskStatuses'])

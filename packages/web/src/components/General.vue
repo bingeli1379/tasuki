@@ -10,8 +10,15 @@ interface InstanceResponse {
   instance: {
     poll: { intervalSeconds: number }
     limits: Record<LimitKey, number>
+    workspace: { cleanup: Cleanup }
   }
 }
+
+type Cleanup = 'never' | 'on-done'
+const CLEANUPS: { value: Cleanup; label: string }[] = [
+  { value: 'on-done', label: 'Once the item is finished' },
+  { value: 'never', label: 'Never: keep every one' },
+]
 
 type LimitKey =
   | 'maxConcurrentRuns'
@@ -61,6 +68,7 @@ const limits = ref<Record<LimitKey, number | null>>({
   softGraceSeconds: null,
   hardGraceSeconds: null,
 })
+const cleanup = ref<Cleanup>('on-done')
 const error = ref('')
 const saving = ref(false)
 const toast = useToast()
@@ -71,6 +79,7 @@ async function load(): Promise<void> {
     loaded.value = res
     poll.value = res.instance.poll.intervalSeconds
     limits.value = { ...res.instance.limits }
+    cleanup.value = res.instance.workspace.cleanup
     error.value = ''
   } catch (e) {
     error.value = messageOf(e)
@@ -91,6 +100,7 @@ async function save(): Promise<void> {
     const instance = {
       poll: { intervalSeconds: poll.value },
       limits: limits.value,
+      workspace: { cleanup: cleanup.value },
     }
     await call(
       '/api/instance',
@@ -142,6 +152,13 @@ async function save(): Promise<void> {
           :ui="FIELD_UI"
         >
           <UInputNumber v-model="limits[l.key]" :min="1" class="w-full" />
+        </UFormField>
+        <UFormField
+          label="Remove an item's workspace"
+          description="The folder its agents worked in, with their worktrees. Finished: in the station the Workflow page names for it."
+          :ui="FIELD_UI"
+        >
+          <USelect v-model="cleanup" :items="CLEANUPS" class="w-full" />
         </UFormField>
       </form>
     </template>

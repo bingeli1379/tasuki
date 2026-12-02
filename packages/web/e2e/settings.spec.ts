@@ -324,6 +324,49 @@ test('a marketplace under Plugins opens into the plugins it lists, to pick from'
   await dialog.getByRole('button', { name: 'Remove claude-market' }).click()
 })
 
+// D120: a repository added on the Repositories page is cloned on save, and shows the branch
+// it is on; one git cannot reach is saved too, with what git said under it. A repository on
+// this machine stands in for GitHub.
+test('a repository added on the Repositories page is fetched on save, or says why not', async ({
+  page,
+  request,
+}) => {
+  const repo = mkdtempSync(join(tmpdir(), 'tasuki-e2e-repo-'))
+  const git = (...args: string[]) =>
+    execFileSync('git', ['-C', repo, ...args], { encoding: 'utf8' })
+  git('init', '-q', '-b', 'trunk')
+  writeFileSync(join(repo, 'README.md'), 'hello\n')
+  git('add', '.')
+  git('-c', 'user.email=e2e@tasuki', '-c', 'user.name=e2e', 'commit', '-q', '-m', 'v1')
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Repositories' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Repositories' })
+  await dialog.getByRole('button', { name: 'Add repository' }).click()
+  const row = dialog.getByRole('group', { name: 'New repository' })
+  // The row is named after its name once one is typed, so that goes last.
+  await row.getByLabel('URL').fill(`file://${repo}`)
+  await row.getByLabel('Name').fill('web')
+  await dialog.getByRole('button', { name: 'Add repository' }).click()
+  const gone = dialog.getByRole('group', { name: 'New repository' })
+  await gone.getByLabel('URL').fill(`file://${repo}-missing`)
+  await gone.getByLabel('Name').fill('gone')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(page.getByText('Saved, but gone could not be fetched').first()).toBeVisible()
+  await expect(dialog.getByRole('group', { name: 'web' })).toContainText('default branch trunk')
+  await expect(dialog.getByRole('group', { name: 'gone' })).toContainText(
+    /Could not fetch: .*does not appear to be a git repository/,
+  )
+
+  await dialog.getByRole('button', { name: 'Remove gone' }).click()
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toBeHidden()
+  const saved = (await (await request.get('/api/repos')).json()) as { repos: { name: string }[] }
+  expect(saved.repos.map((r) => r.name)).toEqual(['web'])
+  await request.put('/api/repos', { data: { version: 2, repos: {} } })
+})
+
 // D119: what the check finds wrong with an agent just saved is shown at once, the save kept
 // and the page left open on it.
 test('a save shows what is wrong with the agent it saved, and keeps it', async ({

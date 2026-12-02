@@ -1,4 +1,5 @@
 import type { RuleSession } from '@tasuki/core'
+import type { RepoEntry } from './repos'
 
 // How to work with tasuki, put in front of every Run's prompt whatever the rule says (D77):
 // the code enforces these rules, but only text tells the agent they exist.
@@ -26,6 +27,21 @@ Rules for every run:
 - Finish by calling report_result exactly once. Keep its summary to one or two sentences on
   the outcome, not a list of what you did.`
 
+// The repositories tasuki keeps a clone of (D120), after the contract: where each is, so the
+// agent adds a worktree from it instead of cloning again. Nothing when there are none.
+export function reposSection(repos: readonly RepoEntry[]): string {
+  if (repos.length === 0) return ''
+  const lines = repos.map((r) => {
+    const base = r.defaultBranch === undefined ? 'origin/HEAD' : `origin/${r.defaultBranch}`
+    return `- ${r.name} (${r.url}): ${r.path}
+  e.g. git -C ${r.path} worktree add <dir in your working directory> -b <branch> ${base}`
+  })
+  return `Repositories tasuki keeps a clone of, fetched just before this run. Work on one in a
+worktree of it inside your working directory; its branches from the remote are origin/*, and a
+push from the worktree goes to the remote. Do not clone these again.
+${lines.join('\n')}`
+}
+
 // A rule to start from on the Workflow page (D109): picked, it fills the new rule in, and
 // from then on it is an ordinary rule, nothing kept of where it came from.
 export interface RuleTemplate {
@@ -50,8 +66,10 @@ const PROMPTS = {
   what you need to know, and report needs_input.
 - Report succeeded once the item has the tasks it needs.`,
   execute: `Your job: carry out the item's tasks until every one is done.
-- Read the item to learn which repositories it touches. Clone or add a worktree for each one
-  inside your working directory, on branch feature/{{item.ref}}, and work only there.
+- Read the item to learn which repositories it touches. Add a worktree for each one inside
+  your working directory, on branch feature/{{item.ref}}, and work only there. Start it from
+  the clone tasuki keeps when the repository is listed under Repositories; clone only one
+  that is not.
 - Move a task to in-progress before you start it, to in-review once it is built, and to done
   once you checked it. Only start a task whose blockedBy tasks are all done. A task that is
   in-progress but not yours from this run is stale: treat it as to-do and look at what its
@@ -68,7 +86,8 @@ may be working on the item's other tasks at the same time.
 - The item's work lives on branch feature/{{item.ref}} in each repository it touches. Create
   it if it does not exist yet. Add a worktree of your own inside your working directory, on
   branch task/{{task.ref}} from feature/{{item.ref}}, and work only there: another agent may
-  be using a different worktree of the same repository.
+  be using a different worktree of the same repository. Start it from the clone tasuki keeps
+  when the repository is listed under Repositories; clone only one that is not.
 - Once the task is done, merge task/{{task.ref}} into feature/{{item.ref}} and push it. When
   the push is refused because another task pushed first, pull, resolve and push again.
 - You cannot move tasks; the engine does from your verdict. Comments you leave go on your task

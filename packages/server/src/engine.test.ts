@@ -23,7 +23,7 @@ import {
   STORE_MIGRATIONS,
   TRACKER_MIGRATIONS,
 } from '@tasuki/sqlite'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it, vi } from 'vite-plus/test'
@@ -36,7 +36,7 @@ import type { LiveTracker } from './tracker-settings'
 const PINNED = {} as LiveTracker
 const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 import { createApp } from './app'
-import { createEngine } from './engine'
+import { createEngine, type EngineDeps } from './engine'
 import { createLiveFlow, type Flow } from './flow'
 import { createRunTokens } from './run-tokens'
 
@@ -256,6 +256,9 @@ function setup(
   const blocked = new Set<string>()
   // Saved on the General page while the engine runs.
   const lease = { seconds: 120 }
+  // The repositories tasuki keeps, when a test sets them (D120).
+  const kept: { repos?: EngineDeps['repos']; cleanup?: 'never' | 'on-done' } = {}
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'tasuki-ws-'))
   const engine = (rules: Rule[] | ReturnType<typeof liveFlow> = [split], maxConcurrentRuns = 2) =>
     createEngine({
       tracker: {
@@ -274,7 +277,9 @@ function setup(
         softGraceSeconds: 300,
         hardGraceSeconds: 10,
       }),
-      workspaceRoot: mkdtempSync(join(tmpdir(), 'tasuki-ws-')),
+      workspaceRoot,
+      ...(kept.repos === undefined ? {} : { repos: kept.repos }),
+      ...(kept.cleanup === undefined ? {} : { cleanup: () => kept.cleanup ?? 'never' }),
       logDir,
       runners: () => ({ fake: runner }),
       blockedAgents: () => blocked,
@@ -314,6 +319,8 @@ function setup(
   }
   return {
     blocked,
+    kept,
+    workspaceRoot,
     tracker,
     store,
     app,
@@ -1940,6 +1947,71 @@ describe('what the engine hands a runner (S8)', () => {
       true,
     )
     expect(t.started[0]?.logPath).toBe(join(t.logDir, `${run?.id}.log`))
+  })
+
+  it('fetches the repositories tasuki keeps first, and tells the agent where they are (D120)', async () => {
+    const t = setup()
+    const fetched: number[] = []
+    t.kept.repos = {
+      dir: '/data/repos',
+      list: () => [
+        { name: 'web', url: 'git@x:web.git', path: '/data/repos/web.git', defaultBranch: 'main' },
+      ],
+      sync: async (maxAgeMs) => void fetched.push(maxAgeMs),
+      prune: async () => {},
+    }
+    await t.readyItem()
+    const engine = t.engine()
+    await engine.tick()
+    await engine.settled()
+    expect(fetched).toEqual([60_000])
+    expect(t.started[0]?.repos).toBe('/data/repos')
+    const prompt = t.started[0]?.prompt ?? ''
+    // After the contract, before the rule's own prompt.
+    expect(prompt.indexOf('- web (git@x:web.git): /data/repos/web.git')).toBeGreaterThan(
+      prompt.indexOf('report_result exactly once'),
+    )
+    expect(prompt).toContain('origin/main')
+
+    // None kept: no section, and the runner is told no folder.
+    const plain = setup()
+    plain.kept.repos = {
+      dir: '/data/repos',
+      list: () => [],
+      sync: async () => {},
+      prune: async () => {},
+    }
+    await plain.readyItem()
+    const again = plain.engine()
+    await again.tick()
+    await again.settled()
+    expect(plain.started[0]?.repos).toBeUndefined()
+    expect(plain.started[0]?.prompt).not.toContain('Repositories tasuki keeps')
+  })
+
+  it('removes the workspace of a finished item, keeps the rest, and forgets its worktrees (D120)', async () => {
+    const t = setup()
+    let pruned = 0
+    t.kept.repos = {
+      dir: '/data/repos',
+      list: () => [],
+      sync: async () => {},
+      prune: async () => void pruned++,
+    }
+    const finished = await t.tracker.createItem({ title: 'Shipped', body: '', status: 'done' })
+    const going = await t.tracker.createItem({ title: 'Going', body: '', status: 'in-review' })
+    for (const ref of [finished.ref, going.ref])
+      mkdirSync(join(t.workspaceRoot, ref, 'web'), { recursive: true })
+    // never keeps every one, the first round already looking.
+    t.kept.cleanup = 'never'
+    await t.engine().tick()
+    expect(existsSync(join(t.workspaceRoot, finished.ref))).toBe(true)
+
+    t.kept.cleanup = 'on-done'
+    await t.engine().tick()
+    expect(existsSync(join(t.workspaceRoot, finished.ref))).toBe(false)
+    expect(existsSync(join(t.workspaceRoot, going.ref))).toBe(true)
+    expect(pruned).toBe(1)
   })
 
   it('per-item resumes the session this agent last had on the item; fresh never does', async () => {

@@ -7,6 +7,9 @@ export interface RunSpec {
   target: Ref
   // The item's workspace, already created. The agent's cwd.
   workspace: string
+  // The folder of the clones tasuki keeps (D120), when it keeps any: the agent adds worktrees
+  // from them, so it has to be able to write there too.
+  repos?: string
   // The engine's MCP facade for this Run. The token only reaches this Run's item and stops
   // working once the Run is over.
   mcp: { url: string; token: string }

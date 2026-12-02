@@ -55,7 +55,18 @@ interface ClaudeOptions {
 // The engine's environment holds the tracker's secrets (.env is loaded into it), and the
 // agent must never see them (agent-contract.md). Only what the CLI needs to find itself,
 // its login and a shell gets through; anything more goes in options.env.
-const PASSED_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'TERM']
+// SSH_AUTH_SOCK: git over ssh signs in with this machine's ssh-agent (D120).
+const PASSED_ENV = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'TMPDIR',
+  'LANG',
+  'TERM',
+  'SSH_AUTH_SOCK',
+]
 
 // How the CLI says a --resume id is unknown (claude 2.1.323, exit code 1).
 const NO_SESSION = 'No conversation found with session ID'
@@ -198,6 +209,8 @@ function claudeArgs(
     JSON.stringify(mcp),
     ...('resume' in session ? ['--resume', session.resume] : ['--session-id', session.id]),
     ...(model === undefined ? [] : ['--model', model]),
+    // The clones tasuki keeps, where the agent's worktrees write (D120).
+    ...(spec.repos === undefined ? [] : ['--add-dir', spec.repos]),
     ...loading(options),
     ...(options.appendSystemPrompt === undefined
       ? []
@@ -538,6 +551,7 @@ const plugin: Plugin = definePlugin({
           TASUKI_RUN_ID: spec.runId,
           TASUKI_TARGET: spec.target,
           TASUKI_WORKSPACE: spec.workspace,
+          ...(spec.repos === undefined ? {} : { TASUKI_REPOS: spec.repos }),
         })
         let child: ChildProcess | undefined
         let stopped = false

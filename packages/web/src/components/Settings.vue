@@ -105,6 +105,9 @@ const saving = ref(false)
 const stations = ref<StationDraft[]>([])
 const entry = ref('')
 const failure = ref('')
+// Where finished items are; NO_DONE when no station is (D120).
+const NO_DONE = '_none'
+const done = ref(NO_DONE)
 const taskKeys = ref<Record<string, string>>({})
 const hold = ref('hold')
 const rules = ref<RuleDraft[]>([])
@@ -148,7 +151,7 @@ function fromFlow(res: FlowResponse): void {
         handledBy?: string
         outcomes?: string[]
       }[]
-      roles: { entry: string; failure: string }
+      roles: { entry: string; failure: string; done?: string }
       taskStatuses?: Record<string, string>
     }
     rules?: (Omit<
@@ -174,6 +177,7 @@ function fromFlow(res: FlowResponse): void {
   }))
   entry.value = flow.workflow.roles.entry
   failure.value = flow.workflow.roles.failure
+  done.value = flow.workflow.roles.done ?? NO_DONE
   taskKeys.value = Object.fromEntries(
     TASK_STATUSES.map((s) => [s, flow.workflow.taskStatuses?.[s] ?? '']),
   )
@@ -243,7 +247,11 @@ function toFlow(): unknown {
         ...(s.person ? { handledBy: 'person' } : {}),
         outcomes: s.outcomes,
       })),
-      roles: { entry: entry.value, failure: failure.value },
+      roles: {
+        entry: entry.value,
+        failure: failure.value,
+        ...(done.value === NO_DONE ? {} : { done: done.value }),
+      },
       taskStatuses: Object.fromEntries(
         Object.entries(
           keyed ? taskKeys.value : Object.fromEntries(TASK_STATUSES.map((s) => [s, s])),
@@ -308,6 +316,7 @@ function setId(station: StationDraft, id: string): void {
   for (const s of stations.value) s.outcomes = s.outcomes.map(swap)
   entry.value = swap(entry.value)
   failure.value = swap(failure.value)
+  done.value = swap(done.value)
   for (const r of rules.value) {
     r.watch = swap(r.watch)
     r.claim = swap(r.claim)
@@ -577,12 +586,19 @@ function dropOutcome(rule: RuleDraft, name: string): void {
             class="self-start"
             @click="addStation"
           />
-          <div class="grid gap-2 sm:grid-cols-2">
+          <div class="grid gap-2 sm:grid-cols-3">
             <UFormField label="New items start in">
               <USelect v-model="entry" :items="stationItems" class="w-full" />
             </UFormField>
             <UFormField label="When an agent fails, the item goes to">
               <USelect v-model="failure" :items="stationItems" class="w-full" />
+            </UFormField>
+            <UFormField label="Finished items are in">
+              <USelect
+                v-model="done"
+                :items="[...stationItems, { label: 'None', value: NO_DONE }]"
+                class="w-full"
+              />
             </UFormField>
           </div>
         </section>

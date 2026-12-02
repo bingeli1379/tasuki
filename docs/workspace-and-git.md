@@ -4,17 +4,33 @@
 
 ## 分工
 
-git 策略算實作，會因人而異，所以 engine 不管 git。engine 只負責一件事：給每張 item 一個獨立的工作目錄。
+git 策略算實作，會因人而異，所以 engine 不管 git 策略：branch 怎麼開、要不要 merge、開不開 MR，都是 agent 照 prompt 做。engine 負責的是每張 item 一個獨立的工作目錄，以及 Repositories 頁上的 repo 有一份抓得到的 clone（D120）。
 
 | | engine | agent / skill |
 |---|---|---|
 | 建立 `<workspace.root>/<ITEM-KEY>/` | ✓ | |
 | 當成 Run 的 cwd，並用 `TASUKI_WORKSPACE` 傳給 agent | ✓ | |
 | 記錄在 `Run.workspace` | ✓ | |
-| item 完成後依 `workspace.cleanup` 決定要不要刪 | ✓ | |
-| 決定要改哪些 repo | | ✓（refine 階段的 item 內容會寫） |
-| clone、開 branch、開 worktree、commit、merge、push | | ✓ |
+| item 到了 `done` 角色那站，依 `workspace.cleanup` 刪掉工作目錄 | ✓ | |
+| Repositories 頁上的 repo：留一份 clone、Run 前 fetch、在 prompt 列出來 | ✓ | |
+| 決定要改哪些 repo | | ✓（item 內容寫 repo 的名字） |
+| 開 worktree、開 branch、commit、merge、push | | ✓ |
+| 不在 Repositories 頁上的 repo：自己 clone | | ✓ |
 | 開 MR | | 可選，不強制 |
+
+## Repositories（D120）
+
+- 每個 repo 一份 bare clone：`<dataDir>/repos/<名字>.git`，遠端的 branch 抓成 `origin/*`。存檔時與 engine 啟動時 fetch，每個 Run 開始前，超過一分鐘沒 fetch 的再 fetch 一次。同一個 repo 一次只有一個 fetch，平行的 Run 不會搶 git 的 lock。
+- Run 的 prompt 在 engine 契約後面列出每個 repo 的名字、網址、clone 的路徑與預設 branch，叫 agent 在工作目錄裡開 worktree，例如 `git -C <clone> worktree add <工作目錄>/web -b feature/PROJ-123 origin/main`。worktree 共用 clone 的 objects，第二張 item 起不用再下載整個 repo。worktree 的紀錄寫在 clone 裡，所以 runner 用 `--add-dir` 讓 agent 能寫 `<dataDir>/repos`，env 是 `TASUKI_REPOS`。
+- 不用使用者自己的 clone（例如 `~/Project/web`）：從那裡開 worktree，`feature/*` 會長在他的 repo 裡，被 worktree 佔住的 branch 他自己也 checkout 不了。
+- 登入兩種，每個 repo 各選：
+  - 這台機器的：ssh-agent、`~/.ssh`、credential helper。engine 自己 fetch 用它的環境，runner 多放行 `SSH_AUTH_SOCK` 給 agent push 用。
+  - deploy key：給 repo 的私鑰，engine 寫成 `<dataDir>/repos/<名字>.key`，設在 clone 自己的 `core.sshCommand`（`ssh -i <key> -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`）。worktree 共用 clone 的 config，agent push 也用這把，乾淨的機器上也一樣。
+- 抓不到的 repo 照樣存，Repositories 頁寫著 git 說了什麼，Run 照上次 fetch 到的跑。不擋規則：engine 不知道哪張 item 要用哪個 repo。
+
+## 清掉工作目錄（D120）
+
+`workspace.cleanup` 在 General 頁上，預設 `on-done`。engine 每十分鐘（啟動後第一輪就看）找一次：工作目錄底下的資料夾，對應的 item 在流程 `done` 角色那站，而且沒有存活的 Run，就整個刪掉，再對每份 clone 跑 `git worktree prune`。人收進 done 代表東西已經 push 或不要了；rework 還要接著用，所以 Run 結束時不刪。流程沒設 `done` 角色，或設成 `never`，就都留著。worktree 上的 branch 留在 clone 裡，不刪。
 
 這樣能撐住兩件事：一張 item 會動到多個專案，以及多張 item 平行跑時不會在同一份 checkout 上互相踩到。
 
@@ -47,4 +63,4 @@ merge 衝突要有固定的出路：orchestrator 回報 `blocked_manual`（或 `
     repoB/
 ```
 
-原始 clone 放哪裡（例如 `~/Project/<repo>`）是 skill 的事，worktree 從那裡建出來。上面的目錄命名只是建議。
+Repositories 頁上的 repo，worktree 從 `<dataDir>/repos/<名字>.git` 建出來；不在頁上的，原始 clone 放哪裡是 skill 的事。上面的目錄命名只是建議。

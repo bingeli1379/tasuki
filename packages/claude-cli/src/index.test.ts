@@ -278,6 +278,24 @@ describe('claude-cli runner', () => {
     )
   })
 
+  it("lets the agent write in tasuki's clones and sign in to git with this machine's ssh-agent (D120)", async () => {
+    process.env['SSH_AUTH_SOCK'] = '/tmp/agent.sock'
+    try {
+      const t = setup()
+      await t.runner.start(t.spec({ repos: '/data/repos' })).exit
+      const [call] = t.calls()
+      expect(call?.args.join(' ')).toContain('--add-dir /data/repos')
+      expect(call?.env).toMatchObject({
+        TASUKI_REPOS: '/data/repos',
+        SSH_AUTH_SOCK: '/tmp/agent.sock',
+      })
+      await t.runner.start(t.spec()).exit
+      expect(t.calls()[1]?.args).not.toContain('--add-dir')
+    } finally {
+      delete process.env['SSH_AUTH_SOCK']
+    }
+  })
+
   it("hands the agent its Run and options.env, never the engine's own secrets", async () => {
     process.env['JIRA_API_TOKEN'] = 'tracker-secret'
     try {

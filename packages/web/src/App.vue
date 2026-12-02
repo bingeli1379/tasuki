@@ -15,6 +15,7 @@ import AccountMenu from './components/AccountMenu.vue'
 import Accounts from './components/Accounts.vue'
 import Agents from './components/Agents.vue'
 import General from './components/General.vue'
+import Repositories from './components/Repositories.vue'
 import Tracker from './components/Tracker.vue'
 import ItemDetail from './components/ItemDetail.vue'
 import Settings from './components/Settings.vue'
@@ -60,6 +61,7 @@ const blockedAgents = ref<string[]>([])
 const unmatched = ref<string[]>([])
 const settingsOpen = ref(false)
 const generalOpen = ref(false)
+const reposOpen = ref(false)
 const trackerOpen = ref(false)
 const agentsOpen = ref(false)
 const accountsOpen = ref(false)
@@ -77,6 +79,7 @@ const settingsItems = computed(() => [
     ? [
         { label: 'Tracker', onSelect: () => (trackerOpen.value = true) },
         { label: 'Agents', onSelect: () => (agentsOpen.value = true) },
+        { label: 'Repositories', onSelect: () => (reposOpen.value = true) },
         { label: 'General', onSelect: () => (generalOpen.value = true) },
       ]
     : []),
@@ -615,6 +618,7 @@ onMounted(start)
             <Settings v-if="editsFlow" v-model:open="settingsOpen" @saved="load" />
             <Tracker v-if="isAdmin" v-model:open="trackerOpen" @saved="load" />
             <Agents v-if="isAdmin" v-model:open="agentsOpen" />
+            <Repositories v-if="isAdmin" v-model:open="reposOpen" />
             <General v-if="isAdmin" v-model:open="generalOpen" />
             <Accounts
               v-if="isAdmin && auth.me"
