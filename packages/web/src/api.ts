@@ -95,6 +95,8 @@ export interface TaskDetail {
 export interface ItemDetail {
   item: Item
   comments: Comment[]
+  // Where answering sends it, when an agent stopped on it with questions.
+  answerTo?: string
   attachments: Attachment[]
   // Oldest first.
   tasks: Task[]

@@ -137,16 +137,17 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
     {
       description:
         'Answer the questions an agent stopped on, and let it carry on: leaves your answer as a ' +
-        'comment, then moves the item back to the status the Run that asked started from, ' +
-        'where its rule picks it up again. Fails when no Run sent the item where it is; then ' +
-        'add a comment and move it yourself. `from` is as in move_item. Returns the moved item.',
+        'comment, then moves the item to the status the rule of the Run that asked watches, ' +
+        'where it picks the item up again. get_item says where as answerTo. Fails unless the ' +
+        'last Run ended in needs_input and moved the item where it is; then add a comment and ' +
+        'move it yourself. `from` is as in move_item. Returns the moved item.',
       inputSchema: {
         ref: z.string().describe('The item ref'),
         from: z.string().describe('Logical status the item is in now'),
         answer: z.string().describe('Markdown; must not be blank'),
       },
     },
-    async (input) => json(await answerItem(tracker, store, workflow, input)),
+    async (input) => json(await answerItem(tracker, store, { workflow, rules }, input)),
   )
   server.registerTool(
     'hold_item',
@@ -221,7 +222,7 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
         'cannot express (a Jira mention, table...): keep the token as is to keep that content.',
       inputSchema: { ref: z.string().describe('The item ref, e.g. TSK-12') },
     },
-    async ({ ref }) => json(await getItem(tracker, store, ref)),
+    async ({ ref }) => json(await getItem(tracker, store, ref, rules)),
   )
   server.registerTool(
     'update_item',

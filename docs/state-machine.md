@@ -83,7 +83,7 @@ engine 每輪 poll 在復原之後、認領之前檢查，接回到那條規則�
 - `cancelled` 的 Run 不動 status。item 停在原地，由人決定下一步。按 Stop 會順手貼上 `hold`，不然下一輪又會被認領（D72）。`hold` 拿掉後，停在 claim status 的 item 由 engine 送回 watch status，停在 watch status 的直接被 Poller 撿起。
 - 規則 A 要能容忍 item 底下已經有 task（refine 階段建立的 manual task）。
 - rework 要有人說改什麼才開跑：上一個 Run 結束之後，item 上要有一則人寫的 note。看板拖進 `ready-to-rework` 或從詳情移過去都會先問，使用者 MCP 的 `request_rework` 強制要寫；在 Jira 直接拖過去又沒留言的，engine 不派 agent，走規則的 `needs_input` 出口（預設 `blocked`）並留言請人補上（D75）。
-- agent 問了問題、item 停在 `needs-answers` 時，人可以「回覆並繼續」：留言後 item 回到那個 Run 開始的那站（split 是 `ready-to-split`），規則再撿起來。看板是留言框旁的按鈕，使用者 MCP 是 `answer_item`（D122）。
+- agent 問了問題、item 停在 `needs-answers` 時，人可以「回覆並繼續」：留言後 item 回到那個 Run 的規則盯的站（split 是 `ready-to-split`；只有回報 `needs_input` 的才有這顆按鈕），規則再撿起來。看板是留言框旁的按鈕，使用者 MCP 是 `answer_item`（D122）。
 - rework 的新 task 也要先過 `split-review`。想省掉這關，把規則 C 的 succeeded 出口改成 `in-progress`。
 
 ### Dispatch（M2）

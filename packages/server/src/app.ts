@@ -586,7 +586,7 @@ export function createApp({
     const body = await c.req.json<{ from?: unknown; answer?: unknown }>()
     if (typeof body.from !== 'string') throw new InvalidInput('from is required')
     return c.json(
-      await answerItem(tracker, store, flow.current().workflow, {
+      await answerItem(tracker, store, flow.current(), {
         ref: c.req.param('ref'),
         from: body.from,
         answer: typeof body.answer === 'string' ? body.answer : '',
@@ -618,7 +618,9 @@ export function createApp({
     await deleteItem({ tracker, store }, c.req.param('ref'))
     return c.json({ ok: true })
   })
-  app.get('/api/items/:ref', async (c) => c.json(await getItem(tracker, store, c.req.param('ref'))))
+  app.get('/api/items/:ref', async (c) =>
+    c.json(await getItem(tracker, store, c.req.param('ref'), flow.current().rules)),
+  )
   app.patch('/api/items/:ref', async (c) => {
     const body = await c.req.json<{ expectedVersion?: unknown; title?: unknown; body?: unknown }>()
     if (typeof body.expectedVersion !== 'string')

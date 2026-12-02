@@ -174,12 +174,14 @@ const activity = computed((): Activity[] => {
   ].sort((a, b) => b.at.localeCompare(a.at))
 })
 // An agent stopped here and asked: the answer goes back to where its Run started.
-const answerTo = computed(() => {
-  const last = detail.value?.runs.find((r) => r.target === props.itemRef)
-  return last?.from !== undefined && last.to === item.value?.status && last.from !== last.to
-    ? last.from
-    : undefined
-})
+const answerTo = computed(() => detail.value?.answerTo)
+// A Run's summary shows two lines until clicked open.
+const openSummaries = ref(new Set<string>())
+function toggleSummary(id: string): void {
+  const open = new Set(openSummaries.value)
+  if (!open.delete(id)) open.add(id)
+  openSummaries.value = open
+}
 
 // Bumped by every change made here. A read that started before one does not have it, and
 // is read again rather than shown over it.
@@ -1052,15 +1054,28 @@ const authorOf = (c: Comment): string =>
                       <time :datetime="a.run.startedAt" class="text-xs text-muted">
                         {{ new Date(a.run.startedAt).toLocaleString() }}
                       </time>
-                      <p v-if="a.run.summary" class="text-xs text-muted">{{ a.run.summary }}</p>
+                      <button
+                        v-if="a.run.summary"
+                        type="button"
+                        :aria-expanded="openSummaries.has(a.run.id)"
+                        class="cursor-pointer text-start text-xs text-muted"
+                        :class="openSummaries.has(a.run.id) ? '' : 'line-clamp-2'"
+                        @click="toggleSummary(a.run.id)"
+                      >
+                        {{ a.run.summary }}
+                      </button>
                     </li>
                     <li
                       v-else
                       :aria-label="`Activity by ${authorOf(a.comment)}`"
                       class="flex flex-col gap-0.5 text-sm"
                     >
+                      <!-- The engine bolds only station names; drawn as the Run lines draw them. -->
                       <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
-                      <div class="markdown text-sm" v-html="a.comment.html" />
+                      <div
+                        class="text-xs [&_strong]:inline-flex [&_strong]:whitespace-nowrap [&_strong]:rounded-sm [&_strong]:bg-default [&_strong]:px-1.5 [&_strong]:py-1 [&_strong]:text-[10px]/3 [&_strong]:font-medium [&_strong]:text-default [&_strong]:ring [&_strong]:ring-accented [&_strong]:ring-inset"
+                        v-html="a.comment.html"
+                      />
                       <span class="text-xs text-muted">
                         {{ authorOf(a.comment) }},
                         <time :datetime="a.comment.createdAt">{{

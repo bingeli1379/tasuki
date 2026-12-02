@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test'
 import type { Workflow } from '../../domain/workflow'
+import type { Rule } from '../../domain/rule'
 import type { Run } from '../../domain/run'
 import { storeStub } from '../../testing/store-stub'
 import { trackerStub } from '../../testing/tracker-stub'
@@ -175,33 +176,47 @@ describe('answerItem', () => {
     const store = storeStub({ runsFor: () => Promise.resolve(runs as Run[]) })
     return { tracker, store, log }
   }
-  const flow = workflowOf(['ready-to-split', 'needs-answers', 'done'])
+  const flow = {
+    workflow: workflowOf(['to-split', 'needs-answers', 'done']),
+    // Watching a status renamed since its Run started from ready-to-split.
+    rules: [{ id: 'split', watch: 'to-split' } as Rule],
+  }
 
-  it('leaves the answer, then sends the item back to where the Run that asked started', async () => {
-    const { tracker, store, log } = setup([{ from: 'ready-to-split', to: 'needs-answers' }])
+  it('leaves the answer, then sends the item to the status the rule that asked watches now', async () => {
+    const { tracker, store, log } = setup([
+      { rule: 'split', from: 'ready-to-split', to: 'needs-answers', outcome: 'needs_input' },
+    ])
     const moved = await answerItem(tracker, store, flow, {
       ref: 'X-1',
       from: 'needs-answers',
       answer: 'Use the blue one.',
     })
-    expect(moved.status).toBe('ready-to-split')
+    expect(moved.status).toBe('to-split')
     expect(log.slice(0, 2)).toEqual([
       'comment human Use the blue one.',
-      'move needs-answers>ready-to-split',
+      'move needs-answers>to-split',
     ])
   })
 
-  it('refuses an item no Run sent where it is, a blank answer, and a stale status', async () => {
-    const moved = setup([{ from: 'ready-to-split', to: 'done' }])
-    await expect(
-      answerItem(moved.tracker, moved.store, flow, {
-        ref: 'X-1',
-        from: 'needs-answers',
-        answer: 'a',
-      }),
-    ).rejects.toThrow('no agent sent X-1 here')
-    expect(moved.log).toEqual([])
-    const asked = setup([{ from: 'ready-to-split', to: 'needs-answers' }])
+  it('refuses an item no agent asked on, a blank answer, and a stale status', async () => {
+    // Moved elsewhere, or moved here by a Run that finished its work: nothing waits on an answer.
+    for (const run of [
+      { rule: 'split', from: 'ready-to-split', to: 'done', outcome: 'needs_input' as const },
+      { rule: 'split', from: 'ready-to-split', to: 'needs-answers', outcome: 'succeeded' as const },
+    ]) {
+      const moved = setup([run])
+      await expect(
+        answerItem(moved.tracker, moved.store, flow, {
+          ref: 'X-1',
+          from: 'needs-answers',
+          answer: 'a',
+        }),
+      ).rejects.toThrow('no agent is waiting on an answer for X-1')
+      expect(moved.log).toEqual([])
+    }
+    const asked = setup([
+      { rule: 'split', from: 'ready-to-split', to: 'needs-answers', outcome: 'needs_input' },
+    ])
     await expect(
       answerItem(asked.tracker, asked.store, flow, {
         ref: 'X-1',

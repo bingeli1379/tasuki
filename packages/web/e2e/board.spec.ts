@@ -526,6 +526,9 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   await expect(run).toContainText(/Ready to Split\s*→\s*to\s*Split Review/)
   // The engine's comment on it says the same, so it is not shown again among the comments.
   await expect(dialog.getByRole('article', { name: 'Comment by Engine' })).toHaveCount(0)
+  // The agent finished rather than asked, so there is nothing to answer.
+  await expect(dialog.getByLabel('Add a comment')).toBeVisible()
+  await expect(dialog.getByRole('button', { name: /^Answer and send to/ })).toHaveCount(0)
 
   // The fake runner made two tasks, the second waiting for the first.
   await expect(dialog.getByRole('listitem', { name: /^Task / })).toHaveCount(2)
