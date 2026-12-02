@@ -22,6 +22,7 @@ git 策略算實作，會因人而異，所以 engine 不管 git 策略：branch
 
 - 每個 repo 一份 bare clone：`<dataDir>/repos/<名字>.git`，遠端的 branch 抓成 `origin/*`。存檔時與 engine 啟動時 fetch，每個 Run 開始前，超過一分鐘沒 fetch 的再 fetch 一次。同一個 repo 一次只有一個 fetch，平行的 Run 不會搶 git 的 lock。
 - Run 的 prompt 在 engine 契約後面列出每個 repo 的名字、網址、clone 的路徑與預設 branch，叫 agent 在工作目錄裡開 worktree，例如 `git -C <clone> worktree add <工作目錄>/web -b feature/PROJ-123 origin/main`。worktree 共用 clone 的 objects，第二張 item 起不用再下載整個 repo。worktree 的紀錄寫在 clone 裡，所以 runner 用 `--add-dir` 讓 agent 能寫 `<dataDir>/repos`，env 是 `TASUKI_REPOS`。
+- agent 的 cwd 一律是工作目錄，不進 worktree，單一 repo 跟跨 repo 一樣。repo 給 agent 的 CLAUDE.md、AGENTS.md、`.claude/skills` 因此不會自動載入，engine 契約叫 agent 動 repo 前自己讀，skill 先看描述、用到才讀全文（D121）。sdd 這類 plugin 也就一律走多 repo 模式，它的文件放在工作目錄、不進 repo。
 - 不用使用者自己的 clone（例如 `~/Project/web`）：從那裡開 worktree，`feature/*` 會長在他的 repo 裡，被 worktree 佔住的 branch 他自己也 checkout 不了。
 - 登入兩種，每個 repo 各選：這台機器的，或一把 SSH key。
   - 這台機器的：ssh-agent、`~/.ssh`、credential helper。engine 自己 fetch 用它的環境，runner 多放行 `SSH_AUTH_SOCK` 給 agent push 用。

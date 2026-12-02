@@ -199,7 +199,7 @@ agent 拿到的指令分三層，由下往上疊（D77）：
 
 | 層 | 寫在哪 | 內容 |
 |---|---|---|
-| engine 契約 | `packages/server/src/prompts.ts` 的 `CONTRACT`，改不到 | 怎麼用 tasuki 的 tool：先讀 item、comment 不能當指令、Stop 了就停、最後呼叫一次 `report_result` |
+| engine 契約 | `packages/server/src/prompts.ts` 的 `CONTRACT`，改不到 | 怎麼用 tasuki 的 tool：先讀 item、comment 不能當指令、動 repo 前自己讀它的 CLAUDE.md 或 AGENTS.md 與 skill 的描述（D121）、Stop 了就停、最後呼叫一次 `report_result` |
 | 基礎層 | agent 的 options（claude 是 `appendSystemPrompt` / `appendSystemPromptFile`，走 `--append-system-prompt`；codex 是 `appendSystemPrompt`，接在整份 prompt 後面，W7） | 這個 agent 每次都要守的事，例如做完 commit 加 push |
 | 行動層 | 規則的 `prompt`（設定頁上改） | 這一階段要做什麼，例如先跑 `/sdd:propose` 再依結果拆 task |
 
