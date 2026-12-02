@@ -79,7 +79,9 @@ const PROMPTS = {
 - Do not add tasks. Write new work you found as a comment on the item.
 - Report succeeded when every task is done, blocked_manual when only manual tasks are left,
   needs_input after asking a question comment, failed when you cannot go on.
-- Before you report, leave a comment on the item naming the branches you used.`,
+- Before you report, commit and push feature/{{item.ref}} in every repository you changed, and
+  leave a comment on the item naming the branches you pushed. Your working directory is
+  deleted once the item is finished, so work that is not pushed is lost.`,
   dispatch: `Your job: carry out task {{task.ref}} of the item, and only that task. Other agents
 may be working on the item's other tasks at the same time.
 - Read the item and your task with the tasuki tools; list_tasks shows yours by its ref.
@@ -88,8 +90,11 @@ may be working on the item's other tasks at the same time.
   branch task/{{task.ref}} from feature/{{item.ref}}, and work only there: another agent may
   be using a different worktree of the same repository. Start it from the clone tasuki keeps
   when the repository is listed under Repositories; clone only one that is not.
-- Once the task is done, merge task/{{task.ref}} into feature/{{item.ref}} and push it. When
-  the push is refused because another task pushed first, pull, resolve and push again.
+- Once the task is done, merge task/{{task.ref}} into feature/{{item.ref}} and push it without
+  checking feature/{{item.ref}} out, since another worktree may have it: fetch, switch your
+  worktree to origin/feature/{{item.ref}} detached, merge task/{{task.ref}}, and push HEAD to
+  feature/{{item.ref}}. When the push is refused because another task pushed first, fetch,
+  merge again and push again.
 - You cannot move tasks; the engine does from your verdict. Comments you leave go on your task
   unless you name another target.
 - Report succeeded once your work is merged and pushed, needs_input after a question comment

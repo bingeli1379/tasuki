@@ -45,11 +45,11 @@ git 策略算實作，會因人而異，所以 engine 不管 git 策略：branch
 
 - item branch：`feature/<ITEM-KEY>`，例如 `feature/PROJ-123`。
 - task branch：`task/<TASK-KEY>`，例如 `task/PROJ-124`。
-- task 做完 merge 回 item branch。`execute` 由 orchestrator 執行；`dispatch` 由做那張 task 的 agent 自己 merge 回去再 push，下一張從 item branch 開始，前面做的都在（D102）。
+- task 做完 merge 回 item branch。`execute` 由 orchestrator 執行；`dispatch` 由做那張 task 的 agent 自己 merge 回去再 push，下一張從 item branch 開始，前面做的都在（D102）。一個 branch 同時只能在一個 worktree checkout，平行的 task 都 checkout item branch 會撞，所以 prompt 叫它在自己的 worktree 切到 `origin/feature/<ITEM-KEY>` 的 detached HEAD 上 merge，再 `push HEAD:feature/<ITEM-KEY>`（D120）。
 - `dispatch` 的 agent 發現 item branch 還不存在就建一個。平行的 task 每張開自己的 worktree，不在同一份 checkout 上切 branch。
 - 平行之後要整合的，splitter 可以多開一張 blockedBy 那幾張的整合 task。engine 不知道它是整合用的，它只是一張普通的 task。
 - 一張 item 動到多個 repo 時，每個 repo 都用同樣的 branch 名稱。
-- 不開 MR 也可以。agent 預設只做兩件事：確保各 repo 的 item branch 就緒，並在 item 上留一則 comment 列出 branch 名，供人 review。
+- 不開 MR 也可以。agent 預設只做兩件事：把各 repo 的 item branch push 上去，並在 item 上留一則 comment 列出 branch 名，供人 review。item 完成後工作目錄會被刪（D120），沒 push 的就沒了，所以 execute 的 prompt 明講回報前要 push。
 
 兩個限制：
 
