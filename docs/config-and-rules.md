@@ -129,7 +129,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 ## 路徑
 
 - config 檔是選用的（D105）。用 `--config <path>` 指定時一定要存在，找不到就報錯；沒給就找家目錄（`TASUKI_DATA_DIR`，沒設是 `~/.tasuki`）裡的 `tasuki.config.jsonc`，不看工作目錄，在哪個資料夾打指令都是同一台（D112）。家目錄也沒有 config 就全部用預設值與環境變數，`tasuki start` 照樣起得來。
-- `tasuki init` 先問家目錄（Enter 是 `TASUKI_DATA_DIR` 或 `~/.tasuki`），再問要不要登入、port 與預設規則用哪個 agent（claude 或 codex），把 config 寫進那裡，不寫 `dataDir`，資料跟 config 在同一個資料夾；tracker 與 agent 都在看板上設（D105）。選的資料夾已經有 config 就問要不要沿用，沿用就原封不動，不沿用就重問資料夾（D112）。選的資料夾不是其他指令找得到的那個，結束時印出要加進 shell 的 `export TASUKI_DATA_DIR=...`。新寫的 config 會順便把用選定 agent 的預設流程存成 store 的第一版；沿用舊 config 時不動 store（D114）。
+- `tasuki init` 先問家目錄（Enter 是 `TASUKI_DATA_DIR` 或 `~/.tasuki`），再問要不要登入、port 與預設規則用哪個 agent（claude 或 codex），把 config 寫進那裡，不寫 `dataDir`，資料跟 config 在同一個資料夾；tracker 與 agent 都在看板上設（D105）。選的資料夾已經有 config 就先警告，再問要不要全部刪掉重來：不要就原封不動結束，要就照常問完，刪掉資料夾裡 `.env` 以外的東西再寫新的（D112）。選的資料夾不是其他指令找得到的那個，結束時印出要加進 shell 的 `export TASUKI_DATA_DIR=...`。新寫的 config 會順便把用選定 agent 的預設流程存成 store 的第一版（D114）。
 - config 裡所有相對路徑都相對於 config 檔所在的資料夾，不是 process 的工作目錄。
 - `dataDir` 預設是家目錄（D105、D112），寫在檔案裡的相對路徑相對於 config 所在的資料夾。tracker 是 sqlite 時，檔案固定在 `<dataDir>/tracker.db`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`，`workspace.root` 沒設時是 `<dataDir>/workspaces`。
 - 啟動時印出解析後的絕對路徑。

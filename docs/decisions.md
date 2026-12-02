@@ -1238,12 +1238,13 @@
 - 背景：2026-11-30 作者自測前提出。D105 讓沒有 config 時的 `dataDir` 預設 `~/.tasuki`，`init` 卻在工作目錄寫 config 並寫死 `dataDir: ./data`，其他指令也從工作目錄找 config。同一台 instance 換個資料夾打指令就找不到 config，兩個資料夾各 `init` 又會長出兩份。
 - 決定：
   - 家目錄是 `TASUKI_DATA_DIR`，沒設是 `~/.tasuki`。沒帶 `--config` 的 `start`、`doctor`、`pause`、`resume` 讀家目錄的 `tasuki.config.jsonc`，不看工作目錄。`dataDir` 沒寫時就是家目錄。
-  - `init` 先問家目錄（Enter 是上面那個），config 寫進那裡、不寫 `dataDir`，資料夾不存在就建。已經有 config 時問要不要沿用，預設不沿用：沿用就原封不動，不沿用就重問資料夾。兩台同時跑在同一份資料上不是正常情況，正常會碰到舊 config 的只有接回自己的 instance。
+  - `init` 先問家目錄（Enter 是上面那個），config 寫進那裡、不寫 `dataDir`，資料夾不存在就建。已經有 config 時先警告，再問要不要全部刪掉重來，預設不要：不要就原封不動、直接結束；要就照常問完，把那個資料夾裡 `.env` 以外的東西全刪（config、store 裡的 item、Run 與看板上存的設定、repository 的 clone），再寫新的。問到一半取消什麼都不刪。兩台同時跑在同一份資料上不是正常情況，正常會碰到舊 config 的只有接回自己的 instance。
   - 選的資料夾不是其他指令找得到的那個，`init` 結束時印出 `export TASUKI_DATA_DIR=...`。
   - `init` 不再收 `--config`。其他指令的 `--config` 與檔案裡的 `dataDir` 留著，dev、E2E、container 都靠它指定別處的檔案與資料。
-- 理由：跟 `gh`、`docker` 一樣一台機器一個家，在哪個資料夾打指令都是同一台；同一份 config 跑兩次 `start`，port 會撞，第二台起不來。沿用不沿用交給人，因為沿用是正當的（config 留著、重跑 `init`）。
+- 理由：跟 `gh`、`docker` 一樣一台機器一個家，在哪個資料夾打指令都是同一台；同一份 config 跑兩次 `start`，port 會撞，第二台起不來。重不重來交給人，因為留著是正當的（config 留著、重跑 `init`）。
 - 代價：自訂家目錄的人每個 shell 都要帶 `TASUKI_DATA_DIR`。開發時要帶 `--config tasuki.config.jsonc`，不然讀到的是 `~/.tasuki`。
 - 實作（2026-11-30）：server 匯出 `tasukiHome`、`configFileIn`，`loadConfig` 與 `init` 共用。`verify-cli-install` 改用 `TASUKI_DATA_DIR` 指到自己的資料夾，不然它會讀到作者自己的 `~/.tasuki`。
+- 修正（2026-12-02）：原本不沿用就重問資料夾，Enter 帶的又是同一個家目錄，選否只會繞回原地。作者自測時提出，改成問要不要覆蓋；要換資料夾就在第一題打別的。覆蓋是連資料一起刪：只換 config 留著舊 store，新答的規則 agent 會被存過的流程蓋過去，跟沒重來一樣。`.env` 是人自己寫的環境變數，不算資料，留著。刪之前先警告會刪什麼，預設是不要。
 - 重新檢視：要在一台機器上常態跑好幾台 instance 時（改成具名的 profile）。
 
 ## D113 預設流程最前面多一站 To Do

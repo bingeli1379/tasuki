@@ -1,7 +1,7 @@
 import * as p from '@clack/prompts'
 import { configFileIn, expandHome, seedFlow, tasukiHome } from '@tasuki/server'
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 
 class Cancelled extends Error {}
 
@@ -13,33 +13,34 @@ function answered<T>(value: T): Exclude<T, symbol> {
 
 // `tasuki init`: asks the folder the instance lives in and what has to be known before the
 // board opens, and writes the config there; the tracker and the agents are picked on the board
-// (D105). An existing config is never overwritten, only taken over as it is (D112).
+// (D105). An existing config is kept as it is, or deleted with all the data beside it to start over (D112).
 export async function init(): Promise<void> {
   p.intro('tasuki init')
   try {
-    let home: string
-    let reuse = false
-    for (;;) {
-      home = resolve(
-        expandHome(
-          answered(
-            await p.text({
-              message: 'Folder for the config and the data',
-              initialValue: tasukiHome(),
-              validate: (v) => (v?.trim() ? undefined : 'a folder'),
-            }),
-          ).trim(),
-        ),
+    const home = resolve(
+      expandHome(
+        answered(
+          await p.text({
+            message: 'Folder for the config and the data',
+            initialValue: tasukiHome(),
+            validate: (v) => (v?.trim() ? undefined : 'a folder'),
+          }),
+        ).trim(),
+      ),
+    )
+    const taken = existsSync(configFileIn(home))
+    if (taken)
+      p.log.warn(
+        `${home} already has a tasuki config. Starting over deletes everything in that folder but .env: the config, the items and Runs in its store, the settings saved on the board, the repository clones. Stop a tasuki start running on it first.`,
       )
-      if (!existsSync(configFileIn(home))) break
-      reuse = answered(
+    const reuse =
+      taken &&
+      !answered(
         await p.confirm({
-          message: `${home} already has a tasuki config. Use it as it is?`,
+          message: 'Delete it all and start over?',
           initialValue: false,
         }),
       )
-      if (reuse) break
-    }
     // Before the seed below points TASUKI_DATA_DIR at it.
     const found = tasukiHome() === home
     if (!reuse) {
@@ -89,6 +90,10 @@ export async function init(): Promise<void> {
           : []),
         '}',
       ]
+      // Only once every question is answered: cancelling still leaves it all as it was.
+      if (taken)
+        for (const entry of readdirSync(home))
+          if (entry !== '.env') rmSync(join(home, entry), { recursive: true, force: true })
       mkdirSync(home, { recursive: true })
       writeFileSync(configFileIn(home), `${lines.join('\n')}\n`)
       p.note(configFileIn(home), 'Written')

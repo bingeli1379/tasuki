@@ -1,5 +1,5 @@
 import { configFileIn, runDoctor } from '@tasuki/server'
-import { existsSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -26,7 +26,7 @@ vi.mock('@clack/prompts', () => ({
   outro: () => {},
   note: (text: string) => void notes.push(text),
   cancel: () => {},
-  log: { info: () => {} },
+  log: { info: () => {}, warn: () => {} },
   spinner: () => ({ start: () => {}, stop: () => {}, error: () => {} }),
   text: async () => next(),
   password: async () => next(),
@@ -118,20 +118,39 @@ describe('tasuki init', () => {
     expect(existsSync(configFileIn(home))).toBe(false)
   })
 
-  it('asks for another folder when the one picked has a config and it is not taken over', async () => {
-    const taken = folder()
-    writeFileSync(configFileIn(taken), '{}')
+  it('starts over in a folder that has a config, deleting all but .env, after a warning (D112)', async () => {
     const home = folder()
-    scripted([taken, false, home, 'none', '8787', 'claude'])
+    scripted([home, 'none', '8787', 'codex'])
     await init()
-    expect(readFileSync(configFileIn(taken), 'utf8')).toBe('{}')
-    expect(existsSync(configFileIn(home))).toBe(true)
+    mkdirSync(join(home, 'repos', 'web.git'), { recursive: true })
+    writeFileSync(join(home, '.env'), 'X=1\n')
+    scripted([home, true, 'none', '9000', 'claude'])
+    await init()
+    expect(answers).toEqual([])
+    expect(readFileSync(configFileIn(home), 'utf8')).toContain('"port": 9000')
+    expect(existsSync(join(home, 'repos'))).toBe(false)
+    expect(readFileSync(join(home, '.env'), 'utf8')).toBe('X=1\n')
+    const db = new DatabaseSync(join(home, 'store.db'))
+    const rows = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").all() as {
+      value: string
+    }[]
+    db.close()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.value).toContain('"claude"')
   })
 
-  it('takes over an existing config as it is', async () => {
+  it('deletes nothing when cancelled after agreeing to start over', async () => {
+    const home = folder()
+    writeFileSync(configFileIn(home), '{}')
+    scripted([home, true, CANCEL])
+    await init()
+    expect(readFileSync(configFileIn(home), 'utf8')).toBe('{}')
+  })
+
+  it('keeps an existing config as it is when no new one is asked for', async () => {
     const taken = folder()
     writeFileSync(configFileIn(taken), '{}')
-    scripted([taken, true])
+    scripted([taken, false])
     await init()
     expect(answers).toEqual([])
     expect(readFileSync(configFileIn(taken), 'utf8')).toBe('{}')
