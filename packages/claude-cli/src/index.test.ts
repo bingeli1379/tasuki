@@ -265,6 +265,17 @@ describe('claude-cli runner', () => {
     const args = t.calls()[0]?.args ?? []
     expect(args).not.toContain('--strict-mcp-config')
     expect(args).not.toContain('--setting-sources')
+    // The machine's setup goes with its login: under a token it stays off.
+    const token = setup('', {
+      inheritSettings: true,
+      auth: 'oauth-token',
+      env: { CLAUDE_CODE_OAUTH_TOKEN: 't' },
+    })
+    await token.runner.start(token.spec()).exit
+    expect(token.calls()[0]?.args).toContain('--strict-mcp-config')
+    expect(() => setup('', { inheritSettings: 'true' })).toThrow(
+      'options.inheritSettings must be true or false',
+    )
   })
 
   it("hands the agent its Run and options.env, never the engine's own secrets", async () => {

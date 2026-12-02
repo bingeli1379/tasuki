@@ -101,13 +101,20 @@ const rows = (f: OptionField): number =>
   <UFormField
     v-for="f in fields.filter(shown)"
     :key="f.key"
-    :label="f.label"
-    :description="f.description ?? ''"
+    :label="f.type === 'boolean' ? '' : f.label"
+    :description="f.type === 'boolean' ? '' : (f.description ?? '')"
     :required="f.required === true"
     :error="jsonError(f)"
   >
+    <UCheckbox
+      v-if="f.type === 'boolean'"
+      :model-value="values[f.key] === 'true'"
+      :label="f.label"
+      :description="f.description ?? ''"
+      @update:model-value="(v) => (values[f.key] = v === true ? 'true' : '')"
+    />
     <USelect
-      v-if="f.type === 'select'"
+      v-else-if="f.type === 'select'"
       :model-value="values[f.key] ?? ''"
       :items="choices?.[f.key] ?? f.choices ?? []"
       :placeholder="lookup ? 'Look up first' : (f.placeholder ?? '')"

@@ -4,7 +4,7 @@
 export interface OptionField {
   key: string
   label: string
-  type: 'text' | 'textarea' | 'secret' | 'secrets' | 'select' | 'list' | 'json'
+  type: 'text' | 'textarea' | 'secret' | 'secrets' | 'select' | 'list' | 'json' | 'boolean'
   required?: boolean
   description?: string
   placeholder?: string
@@ -74,6 +74,7 @@ export function toValues(
             : []
         return [f.key, rows.length === 0 ? '' : JSON.stringify(rows)]
       }
+      if (f.type === 'boolean') return [f.key, v === true ? 'true' : '']
       if (v === undefined) return [f.key, '']
       if (f.type === 'list' && f.add !== undefined)
         return [f.key, Array.isArray(v) && v.length > 0 ? JSON.stringify(v) : '']
@@ -118,7 +119,8 @@ export function toOptions(
       continue
     }
     let value: unknown = text
-    if (f.type === 'json' && f.add !== undefined) {
+    if (f.type === 'boolean') value = true
+    else if (f.type === 'json' && f.add !== undefined) {
       const entries: Record<string, unknown> = {}
       for (const row of readEntries(text)) {
         const name = row.name.trim()

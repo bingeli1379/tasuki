@@ -78,6 +78,9 @@ function parseOptions(raw: unknown): CodexOptions {
   const model = o['model'] ?? undefined
   if (model !== undefined && model !== null && typeof model !== 'string')
     throw new Error('options.model must be a model name')
+  const inheritSettings = o['inheritSettings'] ?? false
+  if (typeof inheritSettings !== 'boolean')
+    throw new Error('options.inheritSettings must be true or false')
   return {
     command: typeof o['command'] === 'string' ? o['command'] : 'codex',
     ...(typeof model === 'string' ? { model } : {}),
@@ -89,7 +92,8 @@ function parseOptions(raw: unknown): CodexOptions {
         ([k]) => auth === 'api-key' || k !== 'CODEX_API_KEY',
       ),
     ),
-    inheritSettings: o['inheritSettings'] === true,
+    // The machine's setup goes with the machine's login: under a key or a token it is off.
+    inheritSettings: inheritSettings && (o['auth'] ?? 'inherit-login') === 'inherit-login',
   }
 }
 
@@ -129,7 +133,7 @@ const INSTALL = 'npm install -g @openai/codex'
 
 // What the Agents page asks for (D111).
 const FORM: OptionsForm = {
-  defaults: { permissions: 'allowlist' },
+  defaults: { permissions: 'allowlist', auth: 'inherit-login' },
   fields: [
     {
       key: 'permissions',
@@ -158,6 +162,14 @@ const FORM: OptionsForm = {
       type: 'secret',
       showWhen: { key: 'auth', value: 'api-key' },
       placeholder: 'sk-proj-…',
+    },
+    {
+      key: 'inheritSettings',
+      label: "Use this machine's codex setup",
+      type: 'boolean',
+      showWhen: { key: 'auth', value: 'inherit-login' },
+      description:
+        "Loads this machine's codex config and rules, as codex in a terminal does. A Run then differs from machine to machine.",
     },
     { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },
     {

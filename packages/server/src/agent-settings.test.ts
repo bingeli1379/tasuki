@@ -103,10 +103,14 @@ describe('the agents settings (D107, D110)', () => {
           plugin: DEFAULT_AGENTS['claude'],
           options: {
             permissions: 'allowlist',
+            auth: 'inherit-login',
             allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git:*)', 'Bash(node:*)'],
           },
         },
-        codex: { plugin: DEFAULT_AGENTS['codex'], options: { permissions: 'allowlist' } },
+        codex: {
+          plugin: DEFAULT_AGENTS['codex'],
+          options: { permissions: 'allowlist', auth: 'inherit-login' },
+        },
       },
     })
   })

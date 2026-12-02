@@ -38,6 +38,14 @@ describe('a plugin form as the page edits it (D111)', () => {
     })
   })
 
+  it('ticks a checkbox for true, and leaves the option out when it is cleared', () => {
+    const withFlag: OptionField[] = [{ key: 'inheritSettings', label: 'Inherit', type: 'boolean' }]
+    const values = toValues(withFlag, { inheritSettings: true })
+    expect(values).toEqual({ inheritSettings: 'true' })
+    expect(toOptions(withFlag, values)).toEqual({ inheritSettings: true })
+    expect(toOptions(withFlag, { inheritSettings: '' }, { inheritSettings: true })).toEqual({})
+  })
+
   it('lists the names a secrets field has saved, and writes its rows beside the fixed secrets', () => {
     const withEnv: OptionField[] = [
       ...fields,

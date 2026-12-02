@@ -149,6 +149,9 @@ function parseOptions(raw: unknown, configDir: string): ClaudeOptions {
   const model = o['model'] ?? undefined
   if (model !== undefined && model !== null && typeof model !== 'string')
     throw new Error('options.model must be a model name')
+  const inheritSettings = o['inheritSettings'] ?? false
+  if (typeof inheritSettings !== 'boolean')
+    throw new Error('options.inheritSettings must be true or false')
   return {
     command: typeof o['command'] === 'string' ? o['command'] : 'claude',
     ...(typeof model === 'string' ? { model } : {}),
@@ -156,7 +159,8 @@ function parseOptions(raw: unknown, configDir: string): ClaudeOptions {
     allowedTools: strings('allowedTools'),
     ...(settings === undefined ? {} : { settings: settings as Record<string, unknown> }),
     env: authEnv(o['auth'] ?? 'inherit-login', env as Record<string, string>),
-    inheritSettings: o['inheritSettings'] === true,
+    // The machine's setup goes with the machine's login: under a key or a token it is off.
+    inheritSettings: inheritSettings && (o['auth'] ?? 'inherit-login') === 'inherit-login',
     pluginSources: strings('plugins'),
     plugins: [],
     mcpServers: mcpServers as Record<string, unknown>,
@@ -229,6 +233,7 @@ const FORM: OptionsForm = {
   // May read and edit files and run git and node; asked before anything else (D110).
   defaults: {
     permissions: 'allowlist',
+    auth: 'inherit-login',
     allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git:*)', 'Bash(node:*)'],
   },
   fields: [
@@ -278,12 +283,12 @@ const FORM: OptionsForm = {
       description: 'Run claude setup-token on a machine you are signed in on, and paste it here.',
     },
     {
-      key: 'env',
-      label: 'Environment',
-      type: 'secrets',
-      placeholder: 'GITHUB_TOKEN',
+      key: 'inheritSettings',
+      label: "Use this machine's Claude setup",
+      type: 'boolean',
+      showWhen: { key: 'auth', value: 'inherit-login' },
       description:
-        'Secrets for the CLI, e.g. tokens for MCP servers: write them there as ${GITHUB_TOKEN}.',
+        "Loads this machine's settings, CLAUDE.md, hooks, plugins and MCP servers, as claude in a terminal does. A Run then differs from machine to machine, and those MCP servers are not checked.",
     },
     {
       key: 'model',
@@ -299,6 +304,14 @@ const FORM: OptionsForm = {
       type: 'textarea',
       placeholder: 'Reply in Traditional Chinese.\nRun pnpm check before you finish.',
       description: "This agent's standing instructions, under every rule's prompt.",
+    },
+    {
+      key: 'env',
+      label: 'Environment',
+      type: 'secrets',
+      placeholder: 'GITHUB_TOKEN',
+      description:
+        'Secrets for the CLI, e.g. tokens for MCP servers: write them there as ${GITHUB_TOKEN}.',
     },
     {
       key: 'plugins',

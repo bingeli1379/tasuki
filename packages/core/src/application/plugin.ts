@@ -42,7 +42,8 @@ export interface OptionField {
   // A secret is kept encrypted and never shown again once saved (D106). A list is strings,
   // one per line on the page; json is any JSON value, an object for most.
   // secrets: names the person picks, each mapped to a value sealed like a secret.
-  type: 'text' | 'textarea' | 'secret' | 'secrets' | 'select' | 'list' | 'json'
+  // boolean: a checkbox, true when ticked and left out of the options when not.
+  type: 'text' | 'textarea' | 'secret' | 'secrets' | 'select' | 'list' | 'json' | 'boolean'
   required?: boolean
   description?: string
   placeholder?: string
