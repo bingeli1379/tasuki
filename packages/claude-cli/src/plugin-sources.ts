@@ -79,7 +79,13 @@ const git = (args: string[]): Promise<string> =>
     proc.on('close', (code) => {
       clearTimeout(timer)
       if (code === 0) resolveGit(out.trim())
-      else reject(new Error(err.trim().split('\n').at(-1) || `git ${args[2] ?? ''} failed`))
+      else {
+        // git's own words are on its fatal or error line; the lines after only give advice,
+        // e.g. "Please make sure you have the correct access rights".
+        const lines = err.trim().split('\n')
+        const said = lines.find((l) => /^(fatal|error): /.test(l))?.replace(/^\w+: /, '')
+        reject(new Error(said ?? (lines.at(-1) || `git ${args[2] ?? ''} failed`)))
+      }
     })
   })
 
