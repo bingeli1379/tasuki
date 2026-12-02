@@ -8,7 +8,7 @@ import {
 } from '@tasuki/core'
 import { spawn } from 'node:child_process'
 import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
-import { join, sep } from 'node:path'
+import { dirname, join, sep } from 'node:path'
 import type { Secrets } from './secrets'
 
 // The repositories agents work in (D120). tasuki keeps a bare clone of each under
@@ -16,6 +16,8 @@ import type { Secrets } from './secrets'
 // workspace. Branches, merges and pull requests stay the agent's (workspace-and-git.md).
 
 export interface RepoSettings {
+  // A repository's url, or an account's: one ending in /* stands for every repository under
+  // it, cloned the first time an agent asks for one by <name>/<repository>.
   url: string
   // The name of the SSH key it signs in with. Without one, git signs in the way this machine
   // does: its ssh-agent, ~/.ssh, its credential helper.
@@ -42,12 +44,19 @@ export interface RepoView {
   error?: string
 }
 
-// One as a Run's prompt lists it.
+// One as a Run's prompt lists it. An account has no path: its repositories are opened by name.
 export interface RepoEntry {
   name: string
   url: string
-  path: string
+  path?: string
   defaultBranch?: string
+}
+
+// How git reaches a url with a key on the Repositories page: the entry's own url, and the ssh
+// command that offers that key alone.
+export interface GitAccess {
+  url: string
+  sshCommand: string
 }
 
 export interface LiveRepos {
@@ -55,6 +64,13 @@ export interface LiveRepos {
   readonly dir: string
   view(): { version?: number; keys: string[]; repos: RepoView[] }
   list(): RepoEntry[]
+  // A repository an agent asks for: one on the page by its name, or one under an account as
+  // <account>/<repository>. Cloned the first time, fetched when older than maxAgeMs. Throws
+  // with git's own words when it cannot.
+  open(name: string, maxAgeMs: number): Promise<RepoEntry & { path: string }>
+  // A url some other part of tasuki fetches, e.g. a plugin: the key of the entry it falls
+  // under. Undefined when none with a key covers it, and git signs in as this machine does.
+  access(url: string): GitAccess | undefined
   // Saves, then fetches every repository before answering, so the page shows at once
   // whether each one is reachable.
   save(actor: Account, expected: number | undefined, raw: unknown): Promise<number>
@@ -69,7 +85,47 @@ export interface LiveRepos {
 
 // The name an item and a prompt use for it, also its folder: never changes once made.
 const NAME = /^[a-z0-9][a-z0-9._-]*$/
+// A repository under an account, as its host names it.
+const REPO = /^[A-Za-z0-9_-][A-Za-z0-9._-]*$/
 
+const isAccount = (url: string): boolean => /\/\*(\.git)?$/.test(url)
+
+// host/path of a git url in any of its forms, so an https url of a plugin and the ssh one of an
+// account on the page are seen as the same place.
+function where(url: string): string {
+  const scp = /^[^@/:]+@([^:/]+):(.+)$/.exec(url)
+  const full = /^[a-z+]+:\/\/(?:[^@/]+@)?([^/:]+)(?::\d+)?\/(.+)$/i.exec(url)
+  const [host, path] =
+    scp !== null ? [scp[1], scp[2]] : full !== null ? [full[1], full[2]] : ['', url]
+  return `${host}/${path}`.replace(/\/+$/, '').replace(/\.git$/, '')
+}
+
+const sshCommandFor = (keyFile: string): string =>
+  `ssh -i '${keyFile}' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`
+
+// The entry with a key a url falls under, from the settings alone: `tasuki doctor` uses it on
+// the key files the engine wrote.
+export function gitAccessOf(
+  settings: ReposSettings,
+  dataDir: string,
+  url: string,
+): GitAccess | undefined {
+  const at = where(url)
+  // Hosts take a name in any case; the repository keeps the one it was given.
+  const same = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase()
+  for (const repo of Object.values(settings.repos)) {
+    if (repo.key === undefined) continue
+    const sshCommand = sshCommandFor(join(dataDir, 'repos', 'keys', repo.key))
+    if (!isAccount(repo.url)) {
+      if (same(where(repo.url), at)) return { url: repo.url, sshCommand }
+      continue
+    }
+    const under = `${where(repo.url.replace(/\/\*(\.git)?$/, ''))}/`
+    const rest = same(at.slice(0, under.length), under) ? at.slice(under.length) : ''
+    if (REPO.test(rest)) return { url: repo.url.replace('*', rest), sshCommand }
+  }
+  return undefined
+}
 const isObject = (v: unknown): v is Record<string, unknown> =>
   v !== null && typeof v === 'object' && !Array.isArray(v)
 
@@ -132,6 +188,15 @@ const named = (what: string, name: string): void => {
     )
 }
 
+// The page takes a key in a password box, which loses its line breaks on paste (dropped, or
+// turned into spaces). ssh needs them, so the body is laid out again 64 characters a line.
+function armored(pasted: string): string {
+  const m = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/.exec(pasted)
+  if (m === null) return pasted
+  const body = (m[2] ?? '').replace(/\s/g, '').match(/.{1,64}/g) ?? []
+  return [`-----BEGIN ${m[1]}-----`, ...body, `-----END ${m[1]}-----`].join('\n')
+}
+
 // What the page sends: each key's name with the key only when one is pasted (left out, the
 // one saved stays), and each repository with its url and the name of its key, if any.
 function parse(raw: unknown, before: ReposSettings): ReposSettings {
@@ -141,10 +206,14 @@ function parse(raw: unknown, before: ReposSettings): ReposSettings {
   for (const [name, entry] of Object.entries((raw['keys'] ?? {}) as Record<string, unknown>)) {
     named('key', name)
     const pasted = isObject(entry) && typeof entry['key'] === 'string' ? entry['key'].trim() : ''
-    const key = pasted === '' ? before.keys[name] : pasted
+    const key = pasted === '' ? before.keys[name] : armored(pasted)
     if (key === undefined) throw new InvalidInput(`key ${name}: paste the private key`)
-    if (!/PRIVATE KEY-----/.test(key))
+    if (/^ssh-|^ecdsa-/.test(key))
       throw new InvalidInput(`key ${name}: paste the private key, not the .pub one`)
+    if (!/PRIVATE KEY-----/.test(key))
+      throw new InvalidInput(
+        `key ${name}: paste the whole private key, from -----BEGIN … PRIVATE KEY----- to its END line`,
+      )
     keys[name] = key
   }
   const repos: Record<string, RepoSettings> = {}
@@ -154,6 +223,10 @@ function parse(raw: unknown, before: ReposSettings): ReposSettings {
     const url = typeof repo['url'] === 'string' ? repo['url'].trim() : ''
     if (url === '' || /\s/.test(url))
       throw new InvalidInput(`repository ${name}: url must be the address git clones it from`)
+    if (url.includes('*') && !(isAccount(url) && url.indexOf('*') === url.lastIndexOf('*')))
+      throw new InvalidInput(
+        `repository ${name}: * only stands for a whole account, at the end, e.g. git@github.com:owner/*`,
+      )
     const key = repo['key'] ?? undefined
     if (key === undefined || key === null || key === '') {
       repos[name] = { url }
@@ -179,10 +252,12 @@ export function createLiveRepos(
   const dir = join(deps.dataDir, 'repos')
   let settings = initial.settings
   let version = initial.version
+  // By name: a repository on the page, or <account>/<repository> for one opened under an account.
   const state = new Map<string, { fetchedAt?: Date; error?: string; defaultBranch?: string }>()
   // One fetch at a time for each repository: two at once trip over git's lock files.
   const busy = new Map<string, Promise<void>>()
 
+  // <account>/<repository> is a folder of the account's clones.
   const pathOf = (name: string): string => join(dir, `${name}.git`)
   const keysDir = join(dir, 'keys')
 
@@ -199,7 +274,7 @@ export function createLiveRepos(
 
   async function fetchOne(name: string, repo: RepoSettings): Promise<void> {
     const path = pathOf(name)
-    mkdirSync(dir, { recursive: true })
+    mkdirSync(dirname(path), { recursive: true })
     if (!existsSync(path)) {
       await git(['init', '--bare', '-q', path])
       await git(['-C', path, 'remote', 'add', 'origin', repo.url])
@@ -215,16 +290,9 @@ export function createLiveRepos(
     if (repo.key === undefined)
       await git(['-C', path, 'config', '--unset-all', 'core.sshCommand']).catch(() => {})
     else {
-      const keyFile = join(keysDir, repo.key)
       // In the clone's own config, so every worktree of it pushes with this key and nothing
       // else; a host seen the first time is trusted from then on.
-      await git([
-        '-C',
-        path,
-        'config',
-        'core.sshCommand',
-        `ssh -i '${keyFile}' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`,
-      ])
+      await git(['-C', path, 'config', 'core.sshCommand', sshCommandFor(join(keysDir, repo.key))])
     }
     await git(['-C', path, 'fetch', '-q', '--prune', 'origin'])
     await git(['-C', path, 'remote', 'set-head', 'origin', '--auto']).catch(() => {})
@@ -258,13 +326,14 @@ export function createLiveRepos(
       return {
         ...(version === undefined ? {} : { version }),
         keys: Object.keys(settings.keys),
+        // An account's repositories are cloned when asked for: nothing to show until then.
         repos: Object.entries(settings.repos).map(([name, repo]) => {
-          const s = state.get(name)
+          const s = isAccount(repo.url) ? undefined : state.get(name)
           return {
             name,
             url: repo.url,
             ...(repo.key === undefined ? {} : { key: repo.key }),
-            path: pathOf(name),
+            path: isAccount(repo.url) ? join(dir, name) : pathOf(name),
             ...(s?.defaultBranch === undefined ? {} : { defaultBranch: s.defaultBranch }),
             ...(s?.fetchedAt === undefined ? {} : { fetchedAt: s.fetchedAt.toISOString() }),
             ...(s?.error === undefined ? {} : { error: s.error }),
@@ -274,6 +343,7 @@ export function createLiveRepos(
     },
     list() {
       return Object.entries(settings.repos).map(([name, repo]) => {
+        if (isAccount(repo.url)) return { name, url: repo.url }
         const branch = state.get(name)?.defaultBranch
         return {
           name,
@@ -283,6 +353,35 @@ export function createLiveRepos(
         }
       })
     },
+    async open(name, maxAgeMs) {
+      const [entry = '', under, ...more] = name.split('/')
+      const repo = settings.repos[entry]
+      if (repo === undefined || isAccount(repo.url) !== (under !== undefined) || more.length > 0)
+        throw new Error(
+          `${name} is not on the Repositories page: name one listed there, or <account>/<repository> for an account`,
+        )
+      if (under !== undefined && !REPO.test(under))
+        throw new Error(`${under} is not a repository name`)
+      const url = under === undefined ? repo.url : repo.url.replace('*', under)
+      const at = state.get(name)?.fetchedAt
+      if (at === undefined || clock.now().getTime() - at.getTime() >= maxAgeMs)
+        await fetchQueued(name, { ...repo, url })
+      const s = state.get(name)
+      // A fetch that failed on a clone fetched before still leaves that to work on.
+      const fetched =
+        s?.error === undefined ||
+        (await git(['-C', pathOf(name), 'for-each-ref', '--count=1', 'refs/remotes/origin']).catch(
+          () => '',
+        )) !== ''
+      if (!fetched) throw new Error(`git could not clone ${url}: ${s?.error ?? ''}`)
+      return {
+        name,
+        url,
+        path: pathOf(name),
+        ...(s?.defaultBranch === undefined ? {} : { defaultBranch: s.defaultBranch }),
+      }
+    },
+    access: (url) => gitAccessOf(settings, deps.dataDir, url),
     async save(actor, expected, raw) {
       assertEditsInstance(actor)
       const next = parse(raw, settings)
@@ -309,8 +408,21 @@ export function createLiveRepos(
       const under = dirs.flatMap((d) => [d, existsSync(d) ? realpathSync(d) : d])
       const inside = (path: string): boolean =>
         under.some((d) => path === d || path.startsWith(d + sep))
-      for (const clone of readdirSync(dir).filter((f) => f.endsWith('.git'))) {
-        const path = join(dir, clone)
+      // A clone is kept while its entry is on the page as what made it: a repository for
+      // <name>.git, an account for <name>/*.git.
+      const clones = readdirSync(dir, { withFileTypes: true }).flatMap((f) => {
+        if (!f.isDirectory() || f.name === 'keys') return []
+        if (f.name.endsWith('.git')) {
+          const repo = settings.repos[f.name.slice(0, -'.git'.length)]
+          return [{ path: join(dir, f.name), kept: repo !== undefined && !isAccount(repo.url) }]
+        }
+        const repo = settings.repos[f.name]
+        const kept = repo !== undefined && isAccount(repo.url)
+        return readdirSync(join(dir, f.name))
+          .filter((g) => g.endsWith('.git'))
+          .map((g) => ({ path: join(dir, f.name, g), kept }))
+      })
+      for (const { path, kept } of clones) {
         const worktrees = async (): Promise<{ path: string; branch?: string }[]> =>
           (await git(['-C', path, 'worktree', 'list', '--porcelain']).catch(() => ''))
             .split('\n\n')
@@ -328,17 +440,20 @@ export function createLiveRepos(
             await git(['-C', path, 'branch', '-D', w.branch]).catch(() => {})
         }
         await git(['-C', path, 'worktree', 'prune']).catch(() => {})
-        if (
-          settings.repos[clone.slice(0, -'.git'.length)] === undefined &&
-          (await worktrees()).length === 0
-        )
+        if (!kept && (await worktrees()).length === 0) {
           rmSync(path, { recursive: true, force: true })
+          // The account's folder goes with its last clone.
+          if (readdirSync(dirname(path)).length === 0 && dirname(path) !== dir)
+            rmSync(dirname(path), { recursive: true, force: true })
+        }
       }
     },
     async sync(maxAgeMs = 0) {
       const now = clock.now().getTime()
+      // An account's repositories are fetched when an agent opens one.
       await Promise.all(
         Object.entries(settings.repos)
+          .filter(([, repo]) => !isAccount(repo.url))
           .filter(([name]) => {
             const at = state.get(name)?.fetchedAt
             return maxAgeMs === 0 || at === undefined || now - at.getTime() >= maxAgeMs

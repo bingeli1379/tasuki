@@ -1,12 +1,15 @@
 import { Forbidden, InvalidInput, type Account } from '@tasuki/core'
 import { createSqliteStore, migrate, openDatabase, STORE_MIGRATIONS } from '@tasuki/sqlite'
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdtempSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
+import { Client } from '@modelcontextprotocol/sdk/client/index.js'
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js'
+import { createAgentMcpServer } from './agent-mcp'
 import { reposSection } from './prompts'
-import { createLiveRepos, readRepoSettings } from './repos'
+import { createLiveRepos, gitAccessOf, readRepoSettings } from './repos'
 import { loadSecrets } from './secrets'
 
 const actor = (access: Account['access']): Account => ({
@@ -113,6 +116,9 @@ describe('the repositories agents work in (D120)', () => {
     await expect(
       live.save(admin, undefined, { keys: { me: { key: 'ssh-ed25519 AAAA me' } } }),
     ).rejects.toThrow('paste the private key, not the .pub one')
+    await expect(live.save(admin, undefined, { keys: { me: { key: 'sdv' } } })).rejects.toThrow(
+      'paste the whole private key, from -----BEGIN',
+    )
     await expect(
       live.save(admin, undefined, {
         keys: { me: { key: KEY } },
@@ -140,6 +146,7 @@ describe('the repositories agents work in (D120)', () => {
     expect(JSON.stringify(live.view())).not.toContain('PRIVATE KEY')
     expect(live.view().keys).toEqual(['me'])
     expect(live.view().repos.map((r) => r.key)).toEqual(['me', 'me'])
+    expect(readFileSync(keyFile, 'utf8')).toBe(`${KEY}\n`)
 
     // Saved again without pasting it, the key stays; a repository back on the machine's
     // sign-in drops it, and a key taken off goes from disk.
@@ -153,6 +160,101 @@ describe('the repositories agents work in (D120)', () => {
     expect(existsSync(keyFile)).toBe(false)
   })
 
+  it('lays a key out again when pasting it into the password box lost its line breaks', async () => {
+    const { live, store, secrets } = setup()
+    const body = 'b3BlbnNzaC1rZXktdjEAAAAABG5vbmUAAAAEbm9uZQAAAAAAAAABAAAAMwAAAAtzc2gtZW'
+    const key = `-----BEGIN OPENSSH PRIVATE KEY-----\n${body.slice(0, 64)}\n${body.slice(64)}\n-----END OPENSSH PRIVATE KEY-----`
+    await live.save(admin, undefined, {
+      keys: {
+        dropped: { key: key.replaceAll('\n', '') },
+        spaced: { key: key.replaceAll('\n', ' ') },
+      },
+    })
+    const { keys } = (await readRepoSettings(store, secrets)).settings
+    expect(keys['dropped']).toBe(key)
+    expect(keys['spaced']).toBe(key)
+  })
+
+  it('clones a repository under an account the first time an agent opens it, and lets it go with the account', async () => {
+    const repo = remote()
+    const { live, dataDir } = setup()
+    // The folder the stand-in remote is in plays the account.
+    await live.save(admin, undefined, { repos: { acme: { url: `file://${dirname(repo.dir)}/*` } } })
+    const name = `acme/${basename(repo.dir)}`
+    const path = join(dataDir, 'repos', `${name}.git`)
+    // Nothing cloned on save: an account may hold a hundred repositories.
+    expect(existsSync(path)).toBe(false)
+    expect(live.view().repos[0]?.error).toBeUndefined()
+    expect(live.list()).toEqual([{ name: 'acme', url: `file://${dirname(repo.dir)}/*` }])
+    expect(reposSection(live.list())).toContain('open_repository("acme/<repository>")')
+
+    expect(await live.open(name, 60_000)).toEqual({
+      name,
+      url: repo.url,
+      path,
+      defaultBranch: 'trunk',
+    })
+    expect(gitIn(path, 'rev-parse', 'origin/trunk')).toBe(repo.head())
+    await expect(live.open('acme/not-there', 60_000)).rejects.toThrow('git could not clone')
+    for (const wrong of ['acme', 'other/x', `acme/${basename(repo.dir)}/x`, 'acme/..'])
+      await expect(live.open(wrong, 60_000)).rejects.toThrow()
+
+    // What an agent calls for it.
+    const server = createAgentMcpServer({
+      tracker: {} as never,
+      store: {} as never,
+      run: {} as never,
+      rule: {
+        id: 'execute',
+        watch: 'in-progress',
+        agent: 'claude',
+        dispatch: false,
+        needsFeedback: false,
+        maxAttempts: 1,
+        outcomes: { succeeded: 'done' },
+        prompt: '',
+        session: 'fresh',
+      },
+      ask: async () => ({ behavior: 'deny', message: 'no' }),
+      repos: live,
+    })
+    const [near, far] = InMemoryTransport.createLinkedPair()
+    await server.connect(near)
+    const client = new Client({ name: 'agent', version: '0' })
+    await client.connect(far)
+    const opened = await client.callTool({ name: 'open_repository', arguments: { name } })
+    expect(JSON.parse((opened.content as { text: string }[])[0]?.text ?? '')).toMatchObject({
+      path,
+    })
+    const refused = await client.callTool({ name: 'open_repository', arguments: { name: 'nope' } })
+    expect(refused.isError).toBe(true)
+
+    await live.save(admin, 1, { repos: {} })
+    expect(existsSync(join(dataDir, 'repos', 'acme'))).toBe(false)
+  })
+
+  it('hands a url under an entry with a key the url and key of that entry, whichever form it is written in', () => {
+    const settings = {
+      keys: { me: KEY },
+      repos: {
+        acme: { url: 'git@github.com:acme/*', key: 'me' },
+        web: { url: 'git@gitlab.com:team/web.git', key: 'me' },
+        open: { url: 'git@github.com:open/*' },
+      },
+    }
+    const at = (url: string) => gitAccessOf(settings, '/data', url)
+    expect(at('https://github.com/Acme/plugins')).toEqual({
+      url: 'git@github.com:acme/plugins',
+      sshCommand:
+        "ssh -i '/data/repos/keys/me' -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new",
+    })
+    expect(at('ssh://git@gitlab.com/team/web')?.url).toBe('git@gitlab.com:team/web.git')
+    // Another account, a repository's folder, and one on the machine's own sign-in.
+    expect(at('https://github.com/other/plugins')).toBeUndefined()
+    expect(at('https://github.com/acme/plugins/sub')).toBeUndefined()
+    expect(at('https://github.com/open/plugins')).toBeUndefined()
+  })
+
   it('is for an admin, and refuses a name or a url it cannot use', async () => {
     const { live } = setup()
     await expect(
@@ -164,6 +266,9 @@ describe('the repositories agents work in (D120)', () => {
     await expect(live.save(admin, undefined, { repos: { a: { url: '' } } })).rejects.toThrow(
       'url must be the address git clones it from',
     )
+    await expect(
+      live.save(admin, undefined, { repos: { a: { url: 'git@github.com:a*/b' } } }),
+    ).rejects.toThrow('* only stands for a whole account')
     await expect(live.save(admin, undefined, { keys: { a: {} } })).rejects.toThrow(
       'key a: paste the private key',
     )

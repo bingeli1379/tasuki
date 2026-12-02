@@ -53,8 +53,10 @@ const keyItems = computed(() => [
   { value: MACHINE, label: "This machine's git sign-in (ssh-agent, ~/.ssh)" },
   ...keys.value
     .filter((k) => k.name.trim() !== '')
-    .map((k) => ({ value: k.name.trim(), label: `SSH key ${k.name.trim()}` })),
+    .map((k) => ({ value: k.name.trim(), label: k.name.trim() })),
 ])
+// An account's url ends in /*: its repositories are cloned when an agent asks for one.
+const isAccount = (url: string): boolean => /\/\*(\.git)?$/.test(url.trim())
 const usedBy = (key: string): string[] =>
   repos.value.filter((r) => r.key === key).map((r) => r.name || 'a new repository')
 
@@ -167,7 +169,7 @@ function removeKey(i: number): void {
   <UModal
     v-model:open="open"
     title="Repositories"
-    description="What agents work in. tasuki keeps a clone of each and fetches it before a Run; an agent adds a worktree from it, and an item names it by its name."
+    description="What agents work in. tasuki keeps a clone of each and fetches it before a Run; an agent adds a worktree from it, and an item names it by its name. An account stands for all its repositories, each cloned the first time an agent needs it."
     :ui="{ content: 'sm:max-w-3xl', description: 'pe-8' }"
   >
     <template #body>
@@ -183,7 +185,8 @@ function removeKey(i: number): void {
             <p class="text-sm text-muted">
               Private keys for git over ssh, each pasted once. One on your account, or a machine
               user's, serves every repository it can reach; a deploy key serves its own. Not needed
-              when this machine signs in already.
+              when this machine signs in already. A plugin on the Agents page fetched from a
+              repository or an account below signs in the same way.
             </p>
           </div>
           <div
@@ -219,10 +222,11 @@ function removeKey(i: number): void {
               Saved. The key can't be shown again; to change it, remove it and add it again.
             </span>
             <UFormField v-else label="Private key">
-              <UTextarea
+              <!-- A password box, as for a token: the key is never on screen. -->
+              <UInput
                 v-model="k.key"
+                type="password"
                 placeholder="-----BEGIN OPENSSH PRIVATE KEY-----"
-                :rows="3"
                 autocomplete="off"
                 class="w-full font-mono"
               />
@@ -264,7 +268,7 @@ function removeKey(i: number): void {
                   class="w-full font-mono"
                 />
               </UFormField>
-              <UFormField label="URL" class="min-w-0 flex-1">
+              <UFormField label="URL" hint="owner/* for a whole account" class="min-w-0 flex-1">
                 <UInput
                   v-model="r.url"
                   placeholder="git@github.com:acme/web.git"
@@ -284,7 +288,11 @@ function removeKey(i: number): void {
             <UFormField label="Sign-in">
               <USelect v-model="r.key" :items="keyItems" class="w-full" />
             </UFormField>
-            <p v-if="r.saved?.error" class="text-xs break-words text-error">
+            <p v-if="isAccount(r.url)" class="text-xs text-dimmed">
+              Each repository under it is cloned the first time an agent asks for it, as
+              {{ r.name || '<name>' }}/&lt;repository&gt;. Plugins fetched from it use its sign-in.
+            </p>
+            <p v-else-if="r.saved?.error" class="text-xs break-words text-error">
               Could not fetch: {{ r.saved.error }}
             </p>
             <p v-else-if="r.saved?.fetchedAt" class="text-xs text-dimmed">

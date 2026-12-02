@@ -13,6 +13,10 @@ export interface PluginContext {
   configDir: string
   dataDir: string
   statuses: StatusMap
+  // How git reaches a url that falls under an entry with an SSH key on the Repositories page
+  // (D120): that entry's url, and the ssh command offering its key. Undefined, or no answer,
+  // and git signs in as this machine does.
+  gitAccess?: (url: string) => { url: string; sshCommand: string } | undefined
 }
 
 export type TrackerFactory = (

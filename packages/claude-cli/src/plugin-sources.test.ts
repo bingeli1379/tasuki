@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readlinkSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
@@ -82,6 +82,27 @@ describe('where an agent plugin comes from (D118)', () => {
     expect(set.dirs()[1]).not.toBe(wrapper)
     // A Run that started on the old one still finds it.
     expect(existsSync(join(wrapper ?? '', 'skills', 'bar', 'SKILL.md'))).toBe(true)
+  })
+
+  it('fetches a url the Repositories page has a key for with that entry and its key (D120)', async () => {
+    const repo = remote()
+    const { ctx } = context()
+    // An ssh that runs git on this machine: the fetch only works through the command handed over.
+    const bin = mkdtempSync(join(tmpdir(), 'tasuki-ssh-'))
+    const ssh = join(bin, 'fake-ssh')
+    writeFileSync(ssh, '#!/bin/sh\nfor last; do :; done\nexec sh -c "$last"\n')
+    chmodSync(ssh, 0o755)
+    const line = 'https://github.com/acme/private#main:skills/bar'
+    const set = createPluginSet([line], {
+      ...ctx,
+      gitAccess: (url) =>
+        url === 'https://github.com/acme/private'
+          ? { url: `ssh://fake${repo.url.slice('file://'.length)}`, sshCommand: ssh }
+          : undefined,
+    })
+    const [state] = await set.update()
+    expect(state?.error).toBeUndefined()
+    expect(state?.commit).toBe(repo.head())
   })
 
   it('stays on a commit it was pinned to, without asking the remote again', async () => {

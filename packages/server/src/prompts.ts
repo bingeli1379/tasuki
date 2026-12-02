@@ -32,13 +32,16 @@ Rules for every run:
 export function reposSection(repos: readonly RepoEntry[]): string {
   if (repos.length === 0) return ''
   const lines = repos.map((r) => {
+    if (r.path === undefined)
+      return `- ${r.name}/<repository>: any repository under ${r.url}, e.g. open_repository("${r.name}/<repository>")`
     const base = r.defaultBranch === undefined ? 'origin/HEAD' : `origin/${r.defaultBranch}`
     return `- ${r.name} (${r.url}): ${r.path}
   e.g. git -C ${r.path} worktree add <dir in your working directory> -b <branch> ${base}`
   })
-  return `Repositories tasuki keeps a clone of, fetched just before this run. Work on one in a
-worktree of it inside your working directory; its branches from the remote are origin/*, and a
-push from the worktree goes to the remote. Do not clone these again.
+  return `Repositories tasuki keeps a clone of. Work on one in a worktree of it inside your working
+directory; its branches from the remote are origin/*, and a push from the worktree goes to the
+remote. Do not clone these yourself: call the open_repository tool with the name, which fetches
+the clone and answers with its path, cloning it first for a repository under an account.
 ${lines.join('\n')}`
 }
 

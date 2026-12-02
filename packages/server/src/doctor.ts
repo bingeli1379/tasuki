@@ -17,6 +17,7 @@ import { loadSecrets } from './secrets'
 import { readTrackerSettings, type TrackerSettings } from './tracker-settings'
 import { readAgentSettings, type AgentsSettings } from './agent-settings'
 import { loadAuth, loadRunner, loadStore, loadTracker, NO_STATUSES } from './plugin-loader'
+import { gitAccessOf, readRepoSettings, type ReposSettings } from './repos'
 
 export interface Finding extends DoctorFinding {
   // Who it is about: "tracker @tasuki/jira-cloud", "agent claude-main", "engine".
@@ -129,6 +130,7 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
   let instance: LiveInstance
   let tracker: TrackerSettings
   let agents: AgentsSettings
+  let repos: ReposSettings
   let store: Awaited<ReturnType<typeof loadStore>>
   try {
     store = await loadStore(config.store.plugin, config.store.options, config.configDir, {
@@ -143,6 +145,7 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
     const secrets = loadSecrets(config.dataDir)
     tracker = (await readTrackerSettings(store, secrets, config.configDir)).settings
     agents = (await readAgentSettings(store, secrets, config.configDir)).settings
+    repos = (await readRepoSettings(store, secrets)).settings
     instance = await loadInstance(store, pollDefaultFor(tracker.plugin))
     flow = await loadFlow(store, {
       agents: Object.keys(agents),
@@ -152,7 +155,13 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
     fail('settings', e)
     return report()
   }
-  const ctx = { ...base, statuses: flow.statuses }
+  // On the key files the engine wrote: a plugin fetched with a key is checked with it too.
+  const dataDir = config.dataDir
+  const ctx = {
+    ...base,
+    statuses: flow.statuses,
+    gitAccess: (url: string) => gitAccessOf(repos, dataDir, url),
+  }
   try {
     const port = withSharedStatuses(
       await loadTracker(tracker.plugin, tracker.options, config.configDir, ctx),

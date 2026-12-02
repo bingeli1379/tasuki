@@ -26,6 +26,8 @@ git 策略算實作，會因人而異，所以 engine 不管 git 策略：branch
 - 登入兩種，每個 repo 各選：這台機器的，或一把 SSH key。
   - 這台機器的：ssh-agent、`~/.ssh`、credential helper。engine 自己 fetch 用它的環境，runner 多放行 `SSH_AUTH_SOCK` 給 agent push 用。
   - SSH key：Repositories 頁上方的清單，每把有名字、存一次，repo 選要用哪一把。帳號的 key 一把給很多 repo，deploy key 一個 repo 一把；不讓 ssh 一把一把試，是因為別的 repo 的 deploy key 先被 GitHub 接受，就會被拒絕存取這個 repo。engine 寫成 `<dataDir>/repos/keys/<名字>`，設在 clone 自己的 `core.sshCommand`（`ssh -i <key> -o IdentitiesOnly=yes -o StrictHostKeyChecking=accept-new`）。worktree 共用 clone 的 config，agent push 也用這把，乾淨的機器上也一樣。
+- 帳號：網址結尾是 `/*` 的一列（例如 `git@github.com:acme/*`）代表那個帳號底下所有的 repo，不用一個一個加。存檔時不 clone；prompt 列出 `<名字>/<repo>` 這種寫法，agent 要哪個就呼叫 `open_repository("acme/web")`，engine 用那一列的登入第一次 clone 到 `<dataDir>/repos/<名字>/<repo>.git`，之後一分鐘內不重 fetch，回傳路徑與預設 branch。clone 交給 engine 不交給 agent，是因為 key、快取、同一個 repo 不同時 fetch 都只有 engine 管得到。帳號那一列拿掉，它底下的 clone 跟單一 repo 一樣等沒有 worktree 時刪。
+- 不是只給 agent 用：Agents 頁的 plugin 從 git 拉的時候，網址落在哪一列底下（單一 repo 網址相同，帳號是在它底下，https 與 ssh 寫法視為同一個地方），就用那一列的網址與 SSH key 拉，例如 private marketplace 放在加了 key 的帳號底下就拉得到。沒有 key 的列不改寫，照這台機器的登入。
 - 抓不到的 repo 照樣存，Repositories 頁寫著 git 說了什麼，Run 照上次 fetch 到的跑。不擋規則：engine 不知道哪張 item 要用哪個 repo。
 
 ## 清掉工作目錄（D120）

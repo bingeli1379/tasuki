@@ -1,4 +1,4 @@
-import type { Clock, FetchedPlugin, RowChoice } from '@tasuki/core'
+import type { Clock, FetchedPlugin, PluginContext, RowChoice } from '@tasuki/core'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -60,11 +60,18 @@ const MARKET = posix.join('.claude-plugin', 'marketplace.json')
 const MANIFEST = posix.join('.claude-plugin', 'plugin.json')
 const IS_MARKET = 'is a marketplace, not a plugin: pick its plugins under it on the Agents page'
 
-const git = (args: string[]): Promise<string> =>
+type Access = PluginContext['gitAccess']
+
+// A fetch from a url the Repositories page has a key for goes out with that key (D120).
+const git = (args: string[], sshCommand?: string): Promise<string> =>
   new Promise((resolveGit, reject) => {
     const proc = spawn('git', args, {
       // Never a prompt for a password: a source the machine cannot read fails instead.
-      env: { ...process.env, GIT_TERMINAL_PROMPT: '0' },
+      env: {
+        ...process.env,
+        GIT_TERMINAL_PROMPT: '0',
+        ...(sshCommand === undefined ? {} : { GIT_SSH_COMMAND: sshCommand }),
+      },
       stdio: ['ignore', 'pipe', 'pipe'],
     })
     let out = ''
@@ -127,7 +134,7 @@ export interface PluginSet {
 
 export function createPluginSet(
   lines: string[],
-  ctx: { configDir: string; dataDir: string; clock: Clock },
+  ctx: { configDir: string; dataDir: string; clock: Clock; gitAccess?: Access },
 ): PluginSet {
   const root = join(ctx.dataDir, 'plugins')
   const entries: Entry[] = lines.map((source) => {
@@ -160,7 +167,20 @@ export function createPluginSet(
       mkdirSync(home, { recursive: true })
       await git(['init', '--bare', '-q', repo])
     }
-    await git(['--git-dir', repo, 'fetch', '-q', '--depth', '1', source.url, source.ref ?? 'HEAD'])
+    const access = ctx.gitAccess?.(source.url)
+    await git(
+      [
+        '--git-dir',
+        repo,
+        'fetch',
+        '-q',
+        '--depth',
+        '1',
+        access?.url ?? source.url,
+        source.ref ?? 'HEAD',
+      ],
+      access?.sshCommand,
+    )
     const commit = await git(['--git-dir', repo, 'rev-parse', 'FETCH_HEAD'])
     const dir = join(home, commit)
     if (!existsSync(dir)) {
@@ -339,7 +359,7 @@ function listed(market: Marketplace, at: (folder: string) => string): RowChoice[
 // or a skill: its plugins, each a line of their own. Undefined: not a marketplace.
 export async function marketplaceOf(
   line: string,
-  ctx: { configDir: string; dataDir: string },
+  ctx: { configDir: string; dataDir: string; gitAccess?: Access },
 ): Promise<RowChoice[] | undefined> {
   const source = gitSource(line)
   if (source === undefined) {
@@ -352,18 +372,23 @@ export async function marketplaceOf(
       posix.join(line, folder),
     )
   }
+  const access = ctx.gitAccess?.(source.url)
+  const url = access?.url ?? source.url
   // A branch to name in each line, so each follows it as its own plugin would.
   const ref =
     source.ref ??
     /^ref: refs\/heads\/(\S+)\tHEAD$/m.exec(
-      await git(['ls-remote', '--symref', source.url, 'HEAD']),
+      await git(['ls-remote', '--symref', url, 'HEAD'], access?.sshCommand),
     )?.[1]
   const repo = join(ctx.dataDir, 'plugins', 'marketplaces', hash(source.url), 'repo.git')
   if (!existsSync(repo)) {
     mkdirSync(repo, { recursive: true })
     await git(['init', '--bare', '-q', repo])
   }
-  await git(['--git-dir', repo, 'fetch', '-q', '--depth', '1', source.url, ref ?? 'HEAD'])
+  await git(
+    ['--git-dir', repo, 'fetch', '-q', '--depth', '1', url, ref ?? 'HEAD'],
+    access?.sshCommand,
+  )
   const at = (file: string): string =>
     `FETCH_HEAD:${source.path === '' ? file : posix.join(source.path, file)}`
   const read = (file: string): Promise<string | undefined> =>

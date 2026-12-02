@@ -8,7 +8,7 @@
 | 項目 | 內容 |
 |---|---|
 | cwd | `<workspace.root>/<ITEM-KEY>/` |
-| prompt | engine 契約加上 rule 的範本，展開後的文字（三層見 config-and-rules.md）。Repositories 頁有 repo 時，契約後面多一段，列出每個 repo 的名字、網址、tasuki 那份 clone 的路徑與預設 branch，叫 agent 從那裡開 worktree、不要再 clone（D120） |
+| prompt | engine 契約加上 rule 的範本，展開後的文字（三層見 config-and-rules.md）。Repositories 頁有 repo 時，契約後面多一段，列出每個 repo 的名字、網址、tasuki 那份 clone 的路徑與預設 branch，叫 agent 從那裡開 worktree、不要自己 clone；帳號只列 `<名字>/<repo>` 的寫法，用 `open_repository` 拿路徑（D120） |
 | env `TASUKI_RUN_ID` | Run id |
 | env `TASUKI_TARGET` | item 的 ref。`dispatch` 是被派的那張 task 的 ref |
 | env `TASUKI_WORKSPACE` | 同 cwd |
@@ -34,6 +34,7 @@
 | `update_task` | 改 task 的 title、body、blockedBy | ✓ | ✗ |
 | `set_task_status` | 改 task 的 status，必須符合 task 狀態機 | ✓ | ✗ |
 | `report_result` | 回報 verdict，每次 Run 最後呼叫一次 | ✓ | ✓ |
+| `open_repository` | Repositories 頁有 repo 時才有。用名字拿 tasuki 那份 clone：頁上的 repo 給名字，帳號底下的給 `<帳號>/<repo>`，第一次會先 clone。一分鐘內沒 fetch 過就先 fetch，回 `name`、`url`、`path`、`defaultBranch`；不在頁上或 clone 不到回錯誤，附 git 說的話（D120） | ✓ | ✓ |
 | `ask_permission` | 給 CLI 的 `--permission-prompt-tool` 用，不是給模型：白名單外的呼叫掛到看板上等人，回 `{"behavior":"allow","updatedInput":…}` 或 `{"behavior":"deny","message":…}`（D107） | ✓ | ✓ |
 
 刻意沒有的：任何改 item status 的 tool、刪除、跨 item 存取。

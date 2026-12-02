@@ -58,7 +58,8 @@ export async function startEngine(
     agents: Object.keys(savedAgents.settings),
     defaultMaxAttempts: instance.current().limits.defaultMaxAttempts,
   })
-  const ctx = { ...base, statuses: flow.statuses }
+  // A plugin fetching from git uses the keys on the Repositories page (D120).
+  const ctx = { ...base, statuses: flow.statuses, gitAccess: (url: string) => repos.access(url) }
   const engineId = engineIdOf(config.dataDir)
   const otherEngine = async (t: TrackerPort) =>
     (await engineCheck(t, clock, engineId, instance.current().pollSeconds))[0]?.message

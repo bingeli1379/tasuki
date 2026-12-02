@@ -724,6 +724,7 @@ export function createApp({
       rule,
       ask: (call, signal) =>
         approvals.ask({ runId: run.id, item: run.item, agent: run.agent, ...call }, signal),
+      ...(repos === undefined ? {} : { repos }),
     }).connect(transport)
     return transport.handleRequest(c.req.raw)
   })
