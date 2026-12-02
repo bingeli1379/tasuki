@@ -90,7 +90,7 @@ export function createSqliteTracker(
       const keys = statuses.map((s) => ctx.statuses.toTracker(kind, s))
       const rows = db
         .prepare(
-          `SELECT * FROM work_unit WHERE kind = ? AND status IN (${keys.map(() => '?').join(', ')}) ORDER BY rowid`,
+          `SELECT * FROM work_unit WHERE kind = ? AND status IN (${keys.map(() => '?').join(', ')}) ORDER BY rank, rowid`,
         )
         .all(kind, ...keys)
       return Promise.resolve(rows.map((r) => toWorkUnit(ctx, r)))
@@ -120,8 +120,9 @@ export function createSqliteTracker(
       const now = ctx.clock.now().toISOString()
       const row = db
         .prepare(
-          `INSERT INTO work_unit (ref, kind, title, body, status, created_at, updated_at)
-           VALUES (?, 'item', ?, ?, ?, ?, ?) RETURNING *`,
+          `INSERT INTO work_unit (ref, kind, title, body, status, created_at, updated_at, rank)
+           VALUES (?, 'item', ?, ?, ?, ?, ?,
+             (SELECT COALESCE(MAX(rank), 0) + 1 FROM work_unit WHERE kind = 'item')) RETURNING *`,
         )
         .get(
           nextRef(),
@@ -183,6 +184,26 @@ export function createSqliteTracker(
         )
       if (row === undefined) throw new StatusConflict(expectedFrom, get(ref))
       return toWorkUnit(ctx, row)
+    },
+    // Halfway between the anchor and its neighbour on that side, past it when there is none.
+    async rank(ref, place) {
+      const anchorRef = 'before' in place ? place.before : place.after
+      for (const r of [ref, anchorRef])
+        if (get(r).kind !== 'item') throw new NotFound(`${r} is not an item`)
+      if (ref === anchorRef) return
+      const rankOf = (r: string): number =>
+        (db.prepare('SELECT rank FROM work_unit WHERE ref = ?').get(r) as { rank: number }).rank
+      const anchor = rankOf(anchorRef)
+      const before = 'before' in place
+      const neighbour = db
+        .prepare(
+          before
+            ? "SELECT MAX(rank) AS r FROM work_unit WHERE kind = 'item' AND rank < ? AND ref != ?"
+            : "SELECT MIN(rank) AS r FROM work_unit WHERE kind = 'item' AND rank > ? AND ref != ?",
+        )
+        .get(anchor, ref) as { r: number | null }
+      const rank = neighbour.r === null ? anchor + (before ? -1 : 1) : (anchor + neighbour.r) / 2
+      db.prepare('UPDATE work_unit SET rank = ? WHERE ref = ?').run(rank, ref)
     },
     async updateItem(ref, expectedVersion, patch) {
       get(ref)

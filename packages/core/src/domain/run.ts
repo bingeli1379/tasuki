@@ -69,3 +69,8 @@ export function nextTaskAttempt(previous: Run | undefined): number {
     ? previous.attempt + 1
     : 1
 }
+
+// How the engine's comment on a Run's end begins. The board shows that comment inside the Run
+// rather than as a line of its own, so both sides take it from here.
+export const runReport = (rule: string, attempt: number): string =>
+  `Rule \`${rule}\`, attempt ${attempt}:`

@@ -7,12 +7,16 @@ import {
   type Plugin,
   type RunExit,
   type RunHandle,
+  type RunnerPort,
+  type Connection,
   type RunSpec,
 } from '@tasuki/core'
 import { spawn, spawnSync, type ChildProcess } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, readFileSync } from 'node:fs'
+import { homedir } from 'node:os'
 import { resolve } from 'node:path'
+import { createPluginSet, marketplaceOf } from './plugin-sources'
 
 // What the agent may do without asking (D107): only allowedTools, a person asked about the
 // rest; whatever Claude's own classifier lets through; or everything, which only belongs in a
@@ -36,25 +40,40 @@ interface ClaudeOptions {
   // or MCP servers, so a Run does the same on any machine. true: it loads them like an
   // interactive session would.
   inheritSettings: boolean
-  // Plugin folders loaded for this agent alone, so a machine with nothing installed (a VM)
-  // runs the same skills as a laptop.
+  // Where this agent's plugins come from, loaded for it alone, so a machine with nothing
+  // installed (a VM) runs the same skills as a laptop (D118).
+  pluginSources: string[]
+  // The folders they are in now, handed to the CLI; set by the runner, as a fetch moves them.
   plugins: string[]
   // More MCP servers in Claude Code's own mcpServers shape. Their tools still need
   // allowedTools ("mcp__<name>"), like any other tool.
   mcpServers: Record<string, unknown>
   // The agent's standing instructions, under every rule's prompt (D77).
   appendSystemPrompt?: string
-  // What doctor checks the agent sees at start: MCP servers connected, skills loaded.
-  requires: { mcpServers: string[]; skills: string[] }
 }
 
 // The engine's environment holds the tracker's secrets (.env is loaded into it), and the
 // agent must never see them (agent-contract.md). Only what the CLI needs to find itself,
 // its login and a shell gets through; anything more goes in options.env.
-const PASSED_ENV = ['PATH', 'HOME', 'USER', 'LOGNAME', 'SHELL', 'TMPDIR', 'LANG', 'TERM']
+// SSH_AUTH_SOCK: git over ssh signs in with this machine's ssh-agent (D120).
+const PASSED_ENV = [
+  'PATH',
+  'HOME',
+  'USER',
+  'LOGNAME',
+  'SHELL',
+  'TMPDIR',
+  'LANG',
+  'TERM',
+  'SSH_AUTH_SOCK',
+]
 
 // How the CLI says a --resume id is unknown (claude 2.1.323, exit code 1).
 const NO_SESSION = 'No conversation found with session ID'
+
+// How the CLI turns down a --model it does not know (claude 2.1.326): an assistant message of
+// model "<synthetic>", then exit code 1, before any work.
+const BAD_MODEL = 'issue with the selected model'
 
 // How long doctor waits for the CLI's init line, which comes once MCP servers have connected.
 const INIT_TIMEOUT_MS = 60_000
@@ -95,6 +114,9 @@ function parseOptions(raw: unknown, configDir: string): ClaudeOptions {
     Object.values(env).some((v) => typeof v !== 'string')
   )
     throw new Error('options.env must map names to strings')
+  const badName = Object.keys(env).find((k) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(k))
+  if (badName !== undefined)
+    throw new Error(`options.env: ${badName} is not a variable name (letters, digits and _)`)
   const permissions = o['permissions'] ?? 'allowlist'
   if (!PERMISSIONS.includes(permissions as Permissions))
     throw new Error(`options.permissions must be ${PERMISSIONS.join(', ')}`)
@@ -104,15 +126,24 @@ function parseOptions(raw: unknown, configDir: string): ClaudeOptions {
     (typeof settings !== 'object' || settings === null || Array.isArray(settings))
   )
     throw new Error('options.settings must be an object of Claude Code settings')
-  const plugins = strings('plugins').map((p) => {
-    const dir = resolve(configDir, p)
-    if (!existsSync(dir)) throw new Error(`options.plugins: ${dir} does not exist`)
-    return dir
-  })
+  // ~ as in a shell; anything else relative is to the config's folder.
+  const path = (p: string): string =>
+    resolve(configDir, p === '~' || p.startsWith('~/') ? homedir() + p.slice(1) : p)
   const mcpServers = o['mcpServers'] ?? {}
   if (typeof mcpServers !== 'object' || mcpServers === null || Array.isArray(mcpServers))
     throw new Error('options.mcpServers must map names to servers')
   if ('tasuki' in mcpServers) throw new Error('options.mcpServers: the name tasuki is taken')
+  // The CLI puts an unset ${NAME} in as nothing, and the server then fails with no word why.
+  for (const [, name, fallback] of JSON.stringify(mcpServers).matchAll(
+    /\$\{([A-Za-z_][A-Za-z0-9_]*)(:-[^}]*)?\}/g,
+  ))
+    if (
+      fallback === undefined &&
+      name !== undefined &&
+      !(name in env) &&
+      !(PASSED_ENV.includes(name) && process.env[name] !== undefined)
+    )
+      throw new Error(`options.mcpServers: \${${name}} is not set: add ${name} under Environment`)
   if (o['appendSystemPrompt'] !== undefined && o['appendSystemPromptFile'] !== undefined)
     throw new Error('options: set appendSystemPrompt or appendSystemPromptFile, not both')
   let appendSystemPrompt: string | undefined
@@ -122,22 +153,16 @@ function parseOptions(raw: unknown, configDir: string): ClaudeOptions {
   if (o['appendSystemPromptFile'] !== undefined) {
     if (typeof o['appendSystemPromptFile'] !== 'string')
       throw new Error('options.appendSystemPromptFile must be a path')
-    const file = resolve(configDir, o['appendSystemPromptFile'])
+    const file = path(o['appendSystemPromptFile'])
     if (!existsSync(file)) throw new Error(`options.appendSystemPromptFile: ${file} does not exist`)
     appendSystemPrompt = readFileSync(file, 'utf8')
-  }
-  const requires = o['requires'] ?? {}
-  if (typeof requires !== 'object' || requires === null || Array.isArray(requires))
-    throw new Error('options.requires must be an object')
-  const required = (key: string): string[] => {
-    const v = (requires as Record<string, unknown>)[key] ?? []
-    if (!Array.isArray(v) || v.some((s) => typeof s !== 'string'))
-      throw new Error(`options.requires.${key} must be a list of names`)
-    return v as string[]
   }
   const model = o['model'] ?? undefined
   if (model !== undefined && model !== null && typeof model !== 'string')
     throw new Error('options.model must be a model name')
+  const inheritSettings = o['inheritSettings'] ?? false
+  if (typeof inheritSettings !== 'boolean')
+    throw new Error('options.inheritSettings must be true or false')
   return {
     command: typeof o['command'] === 'string' ? o['command'] : 'claude',
     ...(typeof model === 'string' ? { model } : {}),
@@ -145,11 +170,12 @@ function parseOptions(raw: unknown, configDir: string): ClaudeOptions {
     allowedTools: strings('allowedTools'),
     ...(settings === undefined ? {} : { settings: settings as Record<string, unknown> }),
     env: authEnv(o['auth'] ?? 'inherit-login', env as Record<string, string>),
-    inheritSettings: o['inheritSettings'] === true,
-    plugins,
+    // The machine's setup goes with the machine's login: under a key or a token it is off.
+    inheritSettings: inheritSettings && (o['auth'] ?? 'inherit-login') === 'inherit-login',
+    pluginSources: strings('plugins'),
+    plugins: [],
     mcpServers: mcpServers as Record<string, unknown>,
     ...(appendSystemPrompt === undefined ? {} : { appendSystemPrompt }),
-    requires: { mcpServers: required('mcpServers'), skills: required('skills') },
   }
 }
 
@@ -157,6 +183,7 @@ function claudeArgs(
   options: ClaudeOptions,
   spec: RunSpec,
   session: { resume: string } | { id: string },
+  model: string | undefined,
 ): string[] {
   const mcp = {
     mcpServers: {
@@ -181,7 +208,9 @@ function claudeArgs(
     '--mcp-config',
     JSON.stringify(mcp),
     ...('resume' in session ? ['--resume', session.resume] : ['--session-id', session.id]),
-    ...(options.model === undefined ? [] : ['--model', options.model]),
+    ...(model === undefined ? [] : ['--model', model]),
+    // The clones tasuki keeps, where the agent's worktrees write (D120).
+    ...(spec.repos === undefined ? [] : ['--add-dir', spec.repos]),
     ...loading(options),
     ...(options.appendSystemPrompt === undefined
       ? []
@@ -214,6 +243,12 @@ const INSTALL = 'curl -fsSL https://claude.ai/install.sh | bash'
 
 // What the Agents page asks for (D111).
 const FORM: OptionsForm = {
+  // May read and edit files and run git and node; asked before anything else (D110).
+  defaults: {
+    permissions: 'allowlist',
+    auth: 'inherit-login',
+    allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git:*)', 'Bash(node:*)'],
+  },
   fields: [
     {
       key: 'permissions',
@@ -221,71 +256,102 @@ const FORM: OptionsForm = {
       type: 'select',
       required: true,
       choices: [
-        { value: 'allowlist', label: 'Allowed tools, a person asked about the rest' },
-        { value: 'auto', label: "Auto: Claude's classifier decides" },
-        { value: 'bypass', label: 'Everything: only in a container' },
+        { value: 'allowlist', label: 'Default mode: Allowed tools, the rest asked on the board' },
+        { value: 'auto', label: 'Auto mode' },
+        { value: 'bypass', label: 'Bypass permissions: only in a container' },
       ],
     },
     {
       key: 'allowedTools',
       label: 'Allowed tools',
       type: 'list',
+      placeholder: 'Read\nEdit\nBash(git:*)',
       description:
-        'One per line, in Claude Code syntax, e.g. Read or Bash(git:*). The tasuki tools are always allowed; Allow always on the board adds here.',
+        'One per line, in Claude Code syntax. The tasuki tools are always allowed; Allow always on the board adds here.',
     },
     {
       key: 'auth',
       label: 'Sign-in',
       type: 'select',
+      placeholder: "This machine's claude login",
       choices: [
         { value: 'inherit-login', label: "This machine's claude login" },
         { value: 'api-key', label: 'An Anthropic API key' },
         { value: 'oauth-token', label: 'A token from claude setup-token' },
       ],
     },
-    { key: 'env.ANTHROPIC_API_KEY', label: 'API key', type: 'secret' },
+    {
+      key: 'env.ANTHROPIC_API_KEY',
+      label: 'API key',
+      type: 'secret',
+      showWhen: { key: 'auth', value: 'api-key' },
+      placeholder: 'sk-ant-api03-…',
+    },
     {
       key: 'env.CLAUDE_CODE_OAUTH_TOKEN',
       label: 'OAuth token',
       type: 'secret',
+      showWhen: { key: 'auth', value: 'oauth-token' },
+      placeholder: 'sk-ant-oat01-…',
       description: 'Run claude setup-token on a machine you are signed in on, and paste it here.',
     },
-    { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },
+    {
+      key: 'inheritSettings',
+      label: "Use this machine's Claude setup",
+      type: 'boolean',
+      showWhen: { key: 'auth', value: 'inherit-login' },
+      description:
+        "Loads this machine's settings, CLAUDE.md, hooks, plugins and MCP servers, as claude in a terminal does. A Run then differs from machine to machine, and those MCP servers are not checked.",
+    },
+    {
+      key: 'model',
+      label: 'Model',
+      type: 'text',
+      placeholder: 'the CLI default',
+      description:
+        'An alias for the latest one, e.g. fable, opus or sonnet, or a full name such as claude-opus-5-5.',
+    },
     {
       key: 'appendSystemPrompt',
       label: 'Base prompt',
       type: 'textarea',
+      placeholder: 'Reply in Traditional Chinese.\nRun pnpm check before you finish.',
       description: "This agent's standing instructions, under every rule's prompt.",
+    },
+    {
+      key: 'env',
+      label: 'Environment',
+      type: 'secrets',
+      placeholder: 'GITHUB_TOKEN',
+      description:
+        'Secrets for the CLI, e.g. tokens for MCP servers: write them there as ${GITHUB_TOKEN}.',
     },
     {
       key: 'plugins',
       label: 'Plugins',
       type: 'list',
-      description: 'Claude Code plugin folders on this machine, one per line.',
+      add: 'Add plugin',
+      placeholder:
+        '~/my-marketplace/plugins/sdd or https://github.com/someone/skills/tree/main/skills/bar',
+      description:
+        'A plugin (the folder that holds .claude-plugin/) or a single skill (a folder with SKILL.md, then named skills:<folder>), on this machine or a GitHub or GitLab folder. A branch is fetched again hourly; a commit stays. One that does not load holds back every rule on this agent.',
     },
     {
       key: 'mcpServers',
       label: 'MCP servers',
       type: 'json',
-      description: "In Claude Code's mcpServers shape. Their tools still go in Allowed tools.",
+      add: 'Add MCP server',
+      placeholder:
+        '{\n  "type": "http",\n  "url": "https://api.githubcopilot.com/mcp/",\n  "headers": { "Authorization": "Bearer ${GITHUB_TOKEN}" }\n}',
+      description:
+        "Each in Claude Code's mcpServers shape, tokens as ${NAME} from Environment. One that does not connect holds back every rule on this agent. Their tools still go in Allowed tools.",
     },
     {
       key: 'settings',
       label: 'Settings',
       type: 'json',
+      placeholder: '{\n  "permissions": {\n    "deny": ["Bash(rm:*)"]\n  }\n}',
       description: 'Claude Code settings for this agent, e.g. hooks and permissions.deny.',
-    },
-    {
-      key: 'requires.skills',
-      label: 'Required skills',
-      type: 'list',
-      description: 'Checked at start: each has to be loaded.',
-    },
-    {
-      key: 'requires.mcpServers',
-      label: 'Required MCP servers',
-      type: 'list',
-      description: 'Checked at start: each has to connect.',
     },
   ],
   // A shell command is allowed as typed, any other tool whole (Claude Code permission rules).
@@ -296,6 +362,8 @@ const FORM: OptionsForm = {
       entry: tool === 'Bash' && typeof command === 'string' ? `Bash(${command})` : tool,
     }
   },
+  // A marketplace pasted under Plugins opens into its plugins, to pick from (D118).
+  expand: async (key, value, ctx) => (key === 'plugins' ? marketplaceOf(value, ctx) : undefined),
 }
 
 // What decides which skills and MCP servers the agent has, the same for a Run and for doctor.
@@ -321,6 +389,8 @@ function agentEnv(options: ClaudeOptions): Record<string, string> {
 interface Init {
   mcp_servers?: { name: string; status: string }[]
   skills?: string[]
+  plugins?: { path: string }[]
+  plugin_errors?: { path?: string; message: string }[]
 }
 
 // Starts the CLI the way a Run would, without the tasuki server, reads the init line it prints
@@ -381,11 +451,24 @@ const plugin: Plugin = definePlugin({
   name: '@tasuki/claude-cli',
   apiVersion: API_VERSION,
   forms: { runner: FORM },
+  // Without a source to fetch the runner is built at once, so options that do not hold
+  // throw here; with one, it is built once every source has a commit to run on (D118).
   runner: (ctx, raw) => {
     const options = parseOptions(raw, ctx.configDir)
-    return {
+    const sources = createPluginSet(options.pluginSources, ctx)
+    // How each MCP server stood at the last doctor.
+    let connections: Record<string, Connection> = {}
+    const runner: RunnerPort = {
+      plugins: () => sources.fetched(),
+      connections: () => connections,
+      async updatePlugins(source) {
+        const fetched = await sources.update(source)
+        options.plugins = sources.dirs()
+        return fetched
+      },
       async doctor() {
         const findings: DoctorFinding[] = []
+        connections = {}
         const version = spawnSync(options.command, ['--version'], {
           env: agentEnv(options),
           encoding: 'utf8',
@@ -404,31 +487,71 @@ const plugin: Plugin = definePlugin({
             message:
               'allowedTools is empty: the agent can call the tasuki tools and nothing else, so it cannot change a file',
           })
-        const { mcpServers, skills } = options.requires
-        if (mcpServers.length === 0 && skills.length === 0) return findings
+        // An MCP server given here is there to be used, so one that does not connect stops the
+        // start; the machine's own (inheritSettings) are not checked.
+        const mcpServers = Object.keys(options.mcpServers)
+        for (const f of sources.fetched())
+          if (f.error !== undefined)
+            findings.push({
+              level: 'warning',
+              message: `plugins: ${f.source} could not be fetched (${f.error}); running on ${f.commit?.slice(0, 7) ?? 'nothing'}`,
+            })
+        if (mcpServers.length === 0 && options.plugins.length === 0) return findings
         const init = await readInit(options, ctx.configDir)
         if (typeof init === 'string')
           return [...findings, { level: 'error', message: `${options.command} ${init}` }]
-        for (const name of mcpServers) {
-          const status = init.mcp_servers?.find((m) => m.name === name)?.status
-          if (status !== 'connected')
+        // Same for a plugin folder: a folder with no plugin in it the CLI passes over in silence.
+        for (const dir of options.plugins)
+          if (!(init.plugins ?? []).some((p) => p.path === dir))
             findings.push({
               level: 'error',
-              message: `requires.mcpServers: ${name} is ${status === undefined ? 'not configured' : status}`,
+              message: `plugins: ${sources.sourceOf(dir)} did not load: ${
+                init.plugin_errors?.find((e) => e.path === dir)?.message ??
+                'no Claude Code plugin there (.claude-plugin/plugin.json)'
+              }`,
             })
+        const checked: Record<string, Connection> = {}
+        for (const name of mcpServers) {
+          const status = init.mcp_servers?.find((m) => m.name === name)?.status ?? 'missing'
+          // claude mcp login only knows a server added to the CLI's own config, and keeps the
+          // sign-in under the config folder this agent runs with (claude 2.1.330).
+          const server = options.mcpServers[name] as { type?: unknown; url?: unknown }
+          const dir = options.env['CLAUDE_CONFIG_DIR']
+          const cli = dir === undefined ? 'claude' : `CLAUDE_CONFIG_DIR=${dir} claude`
+          const fix =
+            status === 'needs-auth' && typeof server.url === 'string'
+              ? `${cli} mcp add --transport ${typeof server.type === 'string' ? server.type : 'http'} ${name} ${server.url} && ${cli} mcp login ${name}`
+              : undefined
+          checked[name] = { status, ...(fix === undefined ? {} : { fix }) }
+          if (status === 'needs-auth')
+            findings.push({
+              level: 'error',
+              message: `mcpServers: ${name} needs a sign-in: give it a token in its headers or env from Environment, or sign in once on this machine`,
+              ...(fix === undefined ? {} : { fix }),
+            })
+          else if (status !== 'connected')
+            findings.push({ level: 'error', message: `mcpServers: ${name} is ${status}` })
         }
-        for (const name of skills)
+        connections = checked
+        for (const name of sources.skills())
           if (!(init.skills ?? []).includes(name))
-            findings.push({ level: 'error', message: `requires.skills: ${name} is not loaded` })
+            // The CLI passes over a SKILL.md without a description in silence (claude 2.1.330).
+            findings.push({
+              level: 'error',
+              message: `plugins: ${name} did not load: its SKILL.md has to start with a name and a description`,
+            })
         return findings
       },
 
       start(spec) {
+        sources.refreshIfStale()
+        options.plugins = sources.dirs()
         const log = createWriteStream(spec.logPath, { flags: 'a' })
         const env = Object.assign(agentEnv(options), {
           TASUKI_RUN_ID: spec.runId,
           TASUKI_TARGET: spec.target,
           TASUKI_WORKSPACE: spec.workspace,
+          ...(spec.repos === undefined ? {} : { TASUKI_REPOS: spec.repos }),
         })
         let child: ChildProcess | undefined
         let stopped = false
@@ -438,10 +561,12 @@ const plugin: Plugin = definePlugin({
         let stoppedFor: string | undefined
         let denials: Denial[] | undefined
         let buffered = ''
+        let badModel = false
         const read = (line: string): void => {
           let event: {
             type?: string
             message?: {
+              model?: string
               content?: {
                 type?: string
                 id?: string
@@ -458,6 +583,8 @@ const plugin: Plugin = definePlugin({
           } catch {
             return
           }
+          // The CLI's own message only: the work may read the same words, e.g. in an old comment.
+          if (event.message?.model === '<synthetic>' && line.includes(BAD_MODEL)) badModel = true
           if (event.type === 'result' && Array.isArray(event.permission_denials))
             denials = event.permission_denials.map((d) => ({
               tool: String(d.tool_name),
@@ -483,12 +610,12 @@ const plugin: Plugin = definePlugin({
           }
         }
 
-        const once = (session: { resume: string } | { id: string }) =>
+        const once = (session: { resume: string } | { id: string }, model: string | undefined) =>
           new Promise<{ exit: RunExit; stderr: string }>((resolve) => {
             spec.onSession('resume' in session ? session.resume : session.id)
             let stderr = ''
             // Its own process group, so terminate reaches whatever the CLI started too.
-            const proc = spawn(options.command, claudeArgs(options, spec, session), {
+            const proc = spawn(options.command, claudeArgs(options, spec, session, model), {
               cwd: spec.workspace,
               env,
               detached: true,
@@ -518,16 +645,31 @@ const plugin: Plugin = definePlugin({
         const exit = (async (): Promise<RunExit> => {
           let result = await once(
             spec.resume === undefined ? { id: randomUUID() } : { resume: spec.resume },
+            options.model,
           )
           // The session is gone (cleared, another machine): start over rather than fail,
           // since the tracker holds what the agent needs (data-model.md).
           if (!stopped && spec.resume !== undefined && result.stderr.includes(NO_SESSION))
-            result = await once({ id: randomUUID() })
+            result = await once({ id: randomUUID() }, options.model)
+          // A model name the CLI does not know runs on its default instead of failing the Run:
+          // the names are the CLI's to keep, not tasuki's. The log says so.
+          let notes: string[] | undefined
+          if (!stopped && badModel && options.model !== undefined) {
+            log.write(`model ${options.model} was not accepted; running on the CLI default\n`)
+            notes = [
+              `the model "${options.model}" is not one the CLI knows, so this ran on its default model. Fix the name on the Agents page.`,
+            ]
+            result = await once(
+              spec.resume === undefined ? { id: randomUUID() } : { resume: spec.resume },
+              undefined,
+            )
+          }
           await new Promise((resolve) => log.end(resolve))
           return {
             ...result.exit,
             ...(denials === undefined || denials.length === 0 ? {} : { denials }),
             ...(stoppedFor === undefined ? {} : { stoppedFor }),
+            ...(notes === undefined ? {} : { notes }),
           }
         })()
 
@@ -547,6 +689,15 @@ const plugin: Plugin = definePlugin({
         return handle
       },
     }
+    options.plugins = sources.dirs()
+    if (!sources.git) return runner
+    return sources.update().then((fetched) => {
+      const none = fetched.find((f) => f.commit === undefined)
+      if (none !== undefined)
+        throw new Error(`options.plugins: ${none.source} could not be fetched: ${none.error ?? ''}`)
+      options.plugins = sources.dirs()
+      return runner
+    })
   },
 })
 

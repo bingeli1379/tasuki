@@ -66,6 +66,24 @@ describe('resolving', () => {
     expect(typeof tracker.createItem).toBe('function')
   })
 
+  it('loads a plugin folder by its absolute path, or from ~, unpublished', async () => {
+    const home = configDirWith({
+      mine: "{ name: 'mine', apiVersion: 1, runner: () => ({ mine: true }) }",
+    })
+    const folder = join(home, 'node_modules', 'mine')
+    const elsewhere = configDirWith({})
+    expect(await loadRunner(folder, {}, elsewhere, ctx(elsewhere))).toEqual({ mine: true })
+    const was = process.env['HOME']
+    process.env['HOME'] = home
+    try {
+      expect(await loadRunner('~/node_modules/mine', {}, elsewhere, ctx(elsewhere))).toEqual({
+        mine: true,
+      })
+    } finally {
+      process.env['HOME'] = was
+    }
+  })
+
   it('takes the config folder copy over the one the engine came with', async () => {
     const dir = configDirWith({
       '@tasuki/fake-runner': "{ name: 'local', apiVersion: 1, runner: () => ({ mine: true }) }",

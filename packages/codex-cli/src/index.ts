@@ -31,7 +31,8 @@ interface CodexOptions {
 }
 
 // The engine's environment holds the tracker's secrets (.env is loaded into it), and the agent
-// must never see them (agent-contract.md). CODEX_HOME is where the CLI keeps its login.
+// must never see them (agent-contract.md). CODEX_HOME is where the CLI keeps its login;
+// SSH_AUTH_SOCK lets git over ssh sign in with this machine's ssh-agent (D120).
 const PASSED_ENV = [
   'PATH',
   'HOME',
@@ -42,6 +43,7 @@ const PASSED_ENV = [
   'LANG',
   'TERM',
   'CODEX_HOME',
+  'SSH_AUTH_SOCK',
 ]
 
 // The run token reaches the facade through this variable, so it is never on the command line.
@@ -69,8 +71,6 @@ function parseOptions(raw: unknown): CodexOptions {
     )
   if (o['allowedTools'] !== undefined)
     throw new Error('options.allowedTools: codex has no per-tool list; set options.permissions')
-  if (o['requires'] !== undefined)
-    throw new Error('options.requires: doctor cannot check a codex agent for it yet')
   const permissions = o['permissions'] ?? 'allowlist'
   if (!PERMISSIONS.includes(permissions as Permissions))
     throw new Error(`options.permissions must be ${PERMISSIONS.join(', ')}`)
@@ -80,6 +80,9 @@ function parseOptions(raw: unknown): CodexOptions {
   const model = o['model'] ?? undefined
   if (model !== undefined && model !== null && typeof model !== 'string')
     throw new Error('options.model must be a model name')
+  const inheritSettings = o['inheritSettings'] ?? false
+  if (typeof inheritSettings !== 'boolean')
+    throw new Error('options.inheritSettings must be true or false')
   return {
     command: typeof o['command'] === 'string' ? o['command'] : 'codex',
     ...(typeof model === 'string' ? { model } : {}),
@@ -91,7 +94,8 @@ function parseOptions(raw: unknown): CodexOptions {
         ([k]) => auth === 'api-key' || k !== 'CODEX_API_KEY',
       ),
     ),
-    inheritSettings: o['inheritSettings'] === true,
+    // The machine's setup goes with the machine's login: under a key or a token it is off.
+    inheritSettings: inheritSettings && (o['auth'] ?? 'inherit-login') === 'inherit-login',
   }
 }
 
@@ -106,6 +110,8 @@ function codexArgs(options: CodexOptions, spec: RunSpec, resume: string | undefi
     '--skip-git-repo-check',
     '--cd',
     spec.workspace,
+    // The clones tasuki keeps, where the agent's worktrees write (D120).
+    ...(spec.repos === undefined ? [] : ['--add-dir', spec.repos]),
     ...PERMISSION_ARGS[options.permissions],
     ...(options.model === undefined ? [] : ['--model', options.model]),
     ...(options.inheritSettings ? [] : ['--ignore-user-config', '--ignore-rules']),
@@ -131,6 +137,7 @@ const INSTALL = 'npm install -g @openai/codex'
 
 // What the Agents page asks for (D111).
 const FORM: OptionsForm = {
+  defaults: { permissions: 'allowlist', auth: 'inherit-login' },
   fields: [
     {
       key: 'permissions',
@@ -138,26 +145,42 @@ const FORM: OptionsForm = {
       type: 'select',
       required: true,
       choices: [
-        { value: 'allowlist', label: 'Workspace only, anything more refused' },
-        { value: 'auto', label: "Auto: codex's reviewer decides" },
-        { value: 'bypass', label: 'Everything, no sandbox: only in a container' },
+        { value: 'allowlist', label: 'Workspace write: anything more refused' },
+        { value: 'auto', label: 'Approve for me (--approve-for-me)' },
+        { value: 'bypass', label: 'YOLO mode (--yolo), no sandbox: only in a container' },
       ],
     },
     {
       key: 'auth',
       label: 'Sign-in',
       type: 'select',
+      placeholder: "This machine's codex login",
       choices: [
         { value: 'inherit-login', label: "This machine's codex login" },
         { value: 'api-key', label: 'An OpenAI API key' },
       ],
     },
-    { key: 'env.CODEX_API_KEY', label: 'API key', type: 'secret' },
+    {
+      key: 'env.CODEX_API_KEY',
+      label: 'API key',
+      type: 'secret',
+      showWhen: { key: 'auth', value: 'api-key' },
+      placeholder: 'sk-proj-…',
+    },
+    {
+      key: 'inheritSettings',
+      label: "Use this machine's codex setup",
+      type: 'boolean',
+      showWhen: { key: 'auth', value: 'inherit-login' },
+      description:
+        "Loads this machine's codex config and rules, as codex in a terminal does. A Run then differs from machine to machine.",
+    },
     { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },
     {
       key: 'appendSystemPrompt',
       label: 'Base prompt',
       type: 'textarea',
+      placeholder: 'Reply in Traditional Chinese.\nRun pnpm check before you finish.',
       description: "This agent's standing instructions, after every rule's prompt.",
     },
   ],
@@ -201,6 +224,7 @@ const plugin: Plugin = definePlugin({
           TASUKI_RUN_ID: spec.runId,
           TASUKI_TARGET: spec.target,
           TASUKI_WORKSPACE: spec.workspace,
+          ...(spec.repos === undefined ? {} : { TASUKI_REPOS: spec.repos }),
           [TOKEN_ENV]: spec.mcp.token,
         })
         let child: ChildProcess | undefined

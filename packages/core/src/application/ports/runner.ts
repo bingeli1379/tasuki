@@ -7,6 +7,9 @@ export interface RunSpec {
   target: Ref
   // The item's workspace, already created. The agent's cwd.
   workspace: string
+  // The folder of the clones tasuki keeps (D120), when it keeps any: the agent adds worktrees
+  // from them, so it has to be able to write there too.
+  repos?: string
   // The engine's MCP facade for this Run. The token only reaches this Run's item and stops
   // working once the Run is over.
   mcp: { url: string; token: string }
@@ -35,4 +38,29 @@ export interface RunnerPort {
   // The agent preflight (doctor, check 9 and 10): the CLI is there, what the agent needs is
   // installed. Left out by a runner with nothing to check.
   doctor?(): Promise<DoctorFinding[]>
+  // Plugins fetched from elsewhere (a git repository), for the Agents page: what each is on.
+  // Left out by a runner that fetches nothing.
+  plugins?(): FetchedPlugin[]
+  // Fetches them again now, rather than waiting for the next check: the one source given, or
+  // all of them.
+  updatePlugins?(source?: string): Promise<FetchedPlugin[]>
+  // How each of its MCP servers stood at the last doctor, by name, for the Agents page.
+  connections?(): Record<string, Connection>
+}
+
+export interface Connection {
+  // As the CLI says it: connected, needs-auth, failed, pending, missing.
+  status: string
+  // A command that puts it right, e.g. the sign-in for one that needs it.
+  fix?: string
+}
+
+export interface FetchedPlugin {
+  // As the person wrote it.
+  source: string
+  // The commit the next Run uses; none when it was never fetched.
+  commit?: string
+  checkedAt?: string
+  // Why the last fetch failed; the commit before it stays in use.
+  error?: string
 }

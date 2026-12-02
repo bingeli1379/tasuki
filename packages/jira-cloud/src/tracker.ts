@@ -301,7 +301,7 @@ export function createJiraTracker(
       if (statuses.length === 0) return []
       const keys = statuses.map((s) => ctx.statuses.toTracker(kind, s))
       const issues = await search(
-        `project = "${options.project}" AND issuetype = ${options.issueTypes[kind]} AND status in (${keys.join(', ')}) ORDER BY created ASC`,
+        `project = "${options.project}" AND issuetype = ${options.issueTypes[kind]} AND status in (${keys.join(', ')}) ORDER BY Rank ASC`,
       )
       return Promise.all(issues.map(toWorkUnit))
     },
@@ -406,6 +406,25 @@ export function createJiraTracker(
           patch.body === '' ? null : await markdownToAdf(patch.body, mediaResolver(issue))
       await jira('PUT', `/issue/${ref}`, { fields })
       return toWorkUnit(await getIssue(ref))
+    },
+
+    // Jira's own Rank, the order its boards show (D115). It answers 207 when an issue could not
+    // be ranked, so the entries are read for errors.
+    async rank(ref, place) {
+      const anchor = 'before' in place ? place.before : place.after
+      await getItem(ref)
+      await getItem(anchor)
+      if (ref === anchor) return
+      const result = await jira<{ entries?: { issueKey: string; errors?: string[] }[] }>(
+        'PUT',
+        '/rest/agile/1.0/issue/rank',
+        'before' in place
+          ? { issues: [ref], rankBeforeIssue: anchor }
+          : { issues: [ref], rankAfterIssue: anchor },
+      )
+      const failed = result?.entries?.find((e) => (e.errors ?? []).length > 0)
+      if (failed !== undefined)
+        throw new Error(`Jira could not rank ${ref}: ${(failed.errors ?? []).join('; ')}`)
     },
 
     // Jira takes the issue's links, comments and attachments with it.

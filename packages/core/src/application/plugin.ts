@@ -13,6 +13,10 @@ export interface PluginContext {
   configDir: string
   dataDir: string
   statuses: StatusMap
+  // How git reaches a url that falls under an entry with an SSH key on the Repositories page
+  // (D120): that entry's url, and the ssh command offering its key. Undefined, or no answer,
+  // and git signs in as this machine does.
+  gitAccess?: (url: string) => { url: string; sshCommand: string } | undefined
 }
 
 export type TrackerFactory = (
@@ -41,12 +45,20 @@ export interface OptionField {
   label: string
   // A secret is kept encrypted and never shown again once saved (D106). A list is strings,
   // one per line on the page; json is any JSON value, an object for most.
-  type: 'text' | 'textarea' | 'secret' | 'select' | 'list' | 'json'
+  // secrets: names the person picks, each mapped to a value sealed like a secret.
+  // boolean: a checkbox, true when ticked and left out of the options when not.
+  type: 'text' | 'textarea' | 'secret' | 'secrets' | 'select' | 'list' | 'json' | 'boolean'
   required?: boolean
   description?: string
   placeholder?: string
   // The choices of a select that are known without looking anything up.
   choices?: OptionChoice[]
+  // Shown, and required, only while another field holds this value, e.g. an API key only
+  // while the sign-in picked is api-key. Hidden, what it holds is kept.
+  showWhen?: { key: string; value: string }
+  // A list, or a json object of named entries, shown one entry to a row with this on the
+  // button that adds one, e.g. "Add plugin"; the page can put a line of its own under each.
+  add?: string
 }
 
 export interface OptionChoice {
@@ -54,8 +66,18 @@ export interface OptionChoice {
   label: string
 }
 
+// One of the rows a row opens into, e.g. a plugin of a claude marketplace.
+export interface RowChoice extends OptionChoice {
+  description?: string
+  // Why it cannot be picked; left out, it can.
+  unavailable?: string
+}
+
 export interface OptionsForm {
   fields: OptionField[]
+  // The options a new one starts from on the page, and a built-in agent a store never saved
+  // to runs on (D110).
+  defaults?: Record<string, unknown>
   // The choices of the select fields, looked up from what is filled in so far, e.g. a Jira
   // project's issue types once its address and token are in. Keyed by field key; throws, with
   // a message for the person filling the form, when what is filled cannot find them.
@@ -64,6 +86,10 @@ export interface OptionsForm {
   // the list field and the entry, e.g. claude's allowedTools and Bash(git push). Without it a
   // call can only be allowed once (D107).
   allow?: (call: { tool: string; input: unknown }) => { key: string; entry: string }
+  // A row of a list field (one with add) that holds many, e.g. a claude marketplace: the rows
+  // a person can pick to put in its place, or undefined for an ordinary row. Throws, with a
+  // message for the person, when what the row names cannot be read.
+  expand?: (key: string, value: string, ctx: PluginContext) => Promise<RowChoice[] | undefined>
 }
 
 export interface Plugin {

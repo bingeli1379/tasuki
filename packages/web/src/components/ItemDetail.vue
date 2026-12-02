@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { TASK_STATUS_DISPLAY, type Roles } from '@tasuki/core'
+import { runReport, TASK_STATUS_DISPLAY, type Roles } from '@tasuki/core'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
   attachmentUrl,
   call,
   callText,
+  hasInput,
+  toolOf,
   messageOf,
   sendJson,
   type Approval,
@@ -57,6 +59,25 @@ const draftTitle = ref('')
 const draftBody = ref('')
 const saving = ref(false)
 const commentDraft = ref('')
+// The comment thread can be folded away; the choice is the viewer's own and outlives the
+// dialog. Storage may be blocked, so a failed read or write just keeps the default.
+const COMMENTS_KEY = 'tasuki-comments-shown'
+const readShown = (): boolean => {
+  try {
+    return localStorage.getItem(COMMENTS_KEY) !== 'false'
+  } catch {
+    return true
+  }
+}
+const commentsShown = ref(readShown())
+function toggleComments(): void {
+  commentsShown.value = !commentsShown.value
+  try {
+    localStorage.setItem(COMMENTS_KEY, String(commentsShown.value))
+  } catch {
+    // Blocked storage: the choice lasts until the page reloads.
+  }
+}
 const commenting = ref(false)
 const uploading = ref(false)
 const moving = ref(false)
@@ -83,7 +104,8 @@ const extensions = [Embed, AttachmentImage.configure({ itemRef: props.itemRef })
 // On the editable element itself, not the wrapper: padding and height on the wrapper are
 // blank space a click does not reach the editor through.
 const editorUi = {
-  content: 'markdown [&_.ProseMirror]:min-h-[60vh] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+  content:
+    'markdown numbered [&_.ProseMirror]:min-h-[60vh] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
 }
 
 const item = computed(() => detail.value?.item ?? props.initial)
@@ -117,14 +139,49 @@ const more = computed(() => [
 
 const body = computed(() => (item.value ? renderMarkdown(item.value.body, item.value.ref) : ''))
 // Newest first on screen. The API keeps them oldest first, the order agents read them in.
+// What people and agents said; the records of what happened are under Activity.
 const comments = computed(() =>
   (detail.value?.comments ?? [])
+    .filter((c) => c.kind !== 'system')
     .map((c) => ({
       ...c,
       html: renderMarkdown(c.body, props.itemRef),
     }))
     .reverse(),
 )
+
+// Runs and the records of moves, newest first. The engine's comment on a Run's end says what
+// the Run line already shows, so it is left out.
+type Activity =
+  | { kind: 'run'; at: string; run: Run }
+  | { kind: 'log'; at: string; comment: Comment & { html: string } }
+const activity = computed((): Activity[] => {
+  const runs = detail.value?.runs ?? []
+  const reports = runs.map((r) => runReport(r.rule, r.attempt))
+  return [
+    ...runs.map((run) => ({ kind: 'run' as const, at: run.startedAt, run })),
+    ...(detail.value?.comments ?? [])
+      .filter(
+        (c) =>
+          c.kind === 'system' &&
+          !(c.author === 'engine' && reports.some((p) => c.body.startsWith(p))),
+      )
+      .map((c) => ({
+        kind: 'log' as const,
+        at: c.createdAt,
+        comment: { ...c, html: renderMarkdown(c.body, props.itemRef) },
+      })),
+  ].sort((a, b) => b.at.localeCompare(a.at))
+})
+// An agent stopped here and asked: the answer goes back to where its Run started.
+const answerTo = computed(() => detail.value?.answerTo)
+// A Run's summary shows two lines until clicked open.
+const openSummaries = ref(new Set<string>())
+function toggleSummary(id: string): void {
+  const open = new Set(openSummaries.value)
+  if (!open.delete(id)) open.add(id)
+  openSummaries.value = open
+}
 
 // Bumped by every change made here. A read that started before one does not have it, and
 // is read again rather than shown over it.
@@ -231,6 +288,27 @@ async function addComment(): Promise<void> {
     commentDraft.value = ''
     error.value = ''
   } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  } finally {
+    commenting.value = false
+  }
+}
+
+async function answerAndSend(): Promise<void> {
+  const current = detail.value
+  if (!current) return
+  commenting.value = true
+  try {
+    const item = await call<Item>(
+      `/api/items/${encodeURIComponent(current.item.ref)}/answer`,
+      sendJson('POST', { from: current.item.status, answer: commentDraft.value }),
+    )
+    edits++
+    commentDraft.value = ''
+    emit('updated', item)
+    open.value = false
+  } catch (e) {
+    if (e instanceof ApiError && e.status === 409 && e.data.item) emit('updated', e.data.item)
     toast.add({ title: messageOf(e), color: 'error' })
   } finally {
     commenting.value = false
@@ -570,7 +648,14 @@ const authorOf = (c: Comment): string =>
               label="What to rework"
               help="The agent makes new tasks from this alone, so say what is wrong and what you expect."
             >
-              <UTextarea v-model="reworkDraft" :rows="3" autoresize class="w-full" />
+              <UTextarea
+                v-model="reworkDraft"
+                :rows="3"
+                autoresize
+                :ui="{ base: 'resize-y' }"
+                :maxrows="10"
+                class="w-full"
+              />
             </UFormField>
             <span class="flex justify-end gap-2">
               <UButton
@@ -655,34 +740,81 @@ const authorOf = (c: Comment): string =>
                   Comments
                 </h3>
                 <form class="flex flex-col gap-2" @submit.prevent="addComment">
-                  <UFormField label="Add a comment">
-                    <UTextarea v-model="commentDraft" :rows="3" autoresize class="w-full" />
+                  <UFormField
+                    :label="answerTo ? 'Answer the agent' : 'Add a comment'"
+                    :hint="answerTo ? `its run goes on from ${statusName(answerTo)}` : ''"
+                  >
+                    <UTextarea
+                      v-model="commentDraft"
+                      :rows="3"
+                      autoresize
+                      :ui="{ base: 'resize-y' }"
+                      :maxrows="10"
+                      class="w-full"
+                    />
                   </UFormField>
-                  <UButton
-                    type="submit"
-                    label="Comment"
-                    :loading="commenting"
-                    :disabled="commentDraft.trim() === ''"
-                    class="self-end"
-                  />
+                  <span class="flex gap-2 self-end">
+                    <UButton
+                      type="submit"
+                      label="Comment"
+                      :color="answerTo ? 'neutral' : 'primary'"
+                      :variant="answerTo ? 'ghost' : 'solid'"
+                      :loading="commenting"
+                      :disabled="commentDraft.trim() === ''"
+                    />
+                    <UButton
+                      v-if="answerTo"
+                      :label="`Answer and send to ${statusName(answerTo)}`"
+                      icon="i-lucide-corner-up-left"
+                      :loading="commenting"
+                      :disabled="commentDraft.trim() === ''"
+                      @click="answerAndSend"
+                    />
+                  </span>
                 </form>
                 <p v-if="comments.length === 0" class="text-sm text-muted">No comments yet.</p>
-                <article
-                  v-for="c in comments"
-                  :key="c.id"
-                  :aria-label="`Comment by ${authorOf(c)}`"
-                  class="rounded-md border border-default p-3"
+                <UButton
+                  v-else
+                  :label="`${comments.length} ${comments.length === 1 ? 'comment' : 'comments'} · ${commentsShown ? 'Hide' : 'Show'}`"
+                  :icon="commentsShown ? 'i-lucide-chevron-up' : 'i-lucide-chevron-down'"
+                  :aria-expanded="commentsShown"
+                  aria-controls="comment-thread"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  class="self-start"
+                  @click="toggleComments"
+                />
+                <!-- Rows of 1fr to 0fr slide the thread shut at its own height; hidden once shut. -->
+                <div
+                  id="comment-thread"
+                  class="grid transition-[grid-template-rows,visibility] duration-300 ease-out"
+                  :class="commentsShown ? 'grid-rows-[1fr]' : 'invisible grid-rows-[0fr]'"
                 >
-                  <p class="mb-1 flex items-center gap-2 text-xs text-muted">
-                    <span class="font-medium text-default">{{ authorOf(c) }}</span>
-                    <UBadge v-if="c.kind !== 'note'" :label="c.kind" size="sm" variant="subtle" />
-                    <time :datetime="c.createdAt">{{
-                      new Date(c.createdAt).toLocaleString()
-                    }}</time>
-                  </p>
-                  <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
-                  <div class="markdown" v-html="c.html" />
-                </article>
+                  <div class="flex min-h-0 flex-col gap-3 overflow-hidden">
+                    <article
+                      v-for="c in comments"
+                      :key="c.id"
+                      :aria-label="`Comment by ${authorOf(c)}`"
+                      class="rounded-md border border-default p-3"
+                    >
+                      <p class="mb-1 flex items-center gap-2 text-xs text-muted">
+                        <span class="font-medium text-default">{{ authorOf(c) }}</span>
+                        <UBadge
+                          v-if="c.kind !== 'note'"
+                          :label="c.kind"
+                          size="sm"
+                          variant="subtle"
+                        />
+                        <time :datetime="c.createdAt">{{
+                          new Date(c.createdAt).toLocaleString()
+                        }}</time>
+                      </p>
+                      <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
+                      <div class="markdown" v-html="c.html" />
+                    </article>
+                  </div>
+                </div>
               </section>
             </div>
             <aside
@@ -811,13 +943,22 @@ const authorOf = (c: Comment): string =>
                   :aria-label="`${a.agent} asks to use ${a.tool}`"
                   class="flex flex-col gap-2 text-sm"
                 >
-                  <p>
+                  <p class="min-w-0 break-words">
                     <code class="font-mono">{{ a.agent }}</code> asks to use
-                    <code class="font-mono">{{ a.tool }}</code>
+                    <code class="font-mono break-words" :title="a.tool">{{
+                      toolOf(a.tool).name
+                    }}</code>
+                    <template v-if="toolOf(a.tool).server !== undefined">
+                      from the MCP server
+                      <code class="font-mono break-words">{{ toolOf(a.tool).server }}</code>
+                    </template>
                   </p>
-                  <pre
-                    class="max-h-32 overflow-auto rounded bg-default p-2 font-mono text-xs whitespace-pre-wrap"
-                    >{{ callText(a.input) }}</pre>
+                  <template v-if="hasInput(a.input)">
+                    <span class="text-xs text-muted">Input</span>
+                    <pre
+                      class="max-h-32 overflow-auto rounded bg-default p-2 font-mono text-xs break-all whitespace-pre-wrap"
+                      >{{ callText(a.input) }}</pre>
+                  </template>
                   <span class="flex flex-wrap gap-2">
                     <UButton
                       label="Approve"
@@ -846,70 +987,103 @@ const authorOf = (c: Comment): string =>
                 </div>
               </section>
 
-              <section aria-labelledby="runs-heading" class="flex flex-col gap-2">
-                <h3 id="runs-heading" class="text-sm font-semibold text-highlighted">Runs</h3>
-                <p v-if="detail.runs.length === 0" class="text-sm text-muted">
-                  No agent has worked on it.
-                </p>
-                <ul class="flex flex-col gap-2">
-                  <li
-                    v-for="r in detail.runs"
-                    :key="r.id"
-                    :aria-label="`Run ${r.rule} attempt ${r.attempt}`"
-                    class="flex flex-col gap-0.5 text-sm"
-                  >
-                    <span class="flex items-center gap-2">
-                      <span
-                        ><code class="font-mono">{{ r.rule }}</code>, attempt {{ r.attempt
-                        }}<template v-if="r.target !== detail.item.ref">
-                          on {{ taskTitle(r.target) }}</template
-                        ></span
-                      >
-                      <UBadge
-                        :label="r.outcome ?? (r.cancelMode === undefined ? 'running' : 'stopping')"
-                        :color="outcomeColor(r)"
-                        variant="subtle"
-                        size="sm"
-                      />
-                    </span>
-                    <span
-                      v-if="r.from && r.target === detail.item.ref"
-                      class="flex flex-wrap items-center gap-1"
+              <section aria-labelledby="activity-heading" class="flex flex-col gap-2">
+                <h3 id="activity-heading" class="text-sm font-semibold text-highlighted">
+                  Activity
+                </h3>
+                <p v-if="activity.length === 0" class="text-sm text-muted">Nothing yet.</p>
+                <ul class="flex flex-col gap-3">
+                  <template v-for="a in activity" :key="a.kind === 'run' ? a.run.id : a.comment.id">
+                    <li
+                      v-if="a.kind === 'run'"
+                      :aria-label="`Run ${a.run.rule} attempt ${a.run.attempt}`"
+                      class="flex flex-col gap-0.5 text-sm"
                     >
-                      <UBadge
-                        :label="statusName(r.from)"
-                        color="neutral"
-                        variant="outline"
-                        size="sm"
-                      />
-                      <template v-if="r.to">
-                        <span aria-hidden="true" class="text-muted">→</span>
-                        <span class="sr-only">to</span>
+                      <span class="flex items-center gap-2">
+                        <span
+                          ><code class="font-mono">{{ a.run.rule }}</code>, attempt
+                          {{ a.run.attempt
+                          }}<template v-if="a.run.target !== detail.item.ref">
+                            on {{ taskTitle(a.run.target) }}</template
+                          ></span
+                        >
                         <UBadge
-                          :label="statusName(r.to)"
+                          :label="
+                            a.run.outcome ??
+                            (a.run.cancelMode === undefined ? 'running' : 'stopping')
+                          "
+                          :color="outcomeColor(a.run)"
+                          variant="subtle"
+                          size="sm"
+                        />
+                      </span>
+                      <span
+                        v-if="a.run.from && a.run.target === detail.item.ref"
+                        class="flex flex-wrap items-center gap-1"
+                      >
+                        <UBadge
+                          :label="statusName(a.run.from)"
                           color="neutral"
                           variant="outline"
                           size="sm"
                         />
-                      </template>
-                    </span>
-                    <ul
-                      v-if="r.denials && r.denials.length > 0"
-                      :aria-label="`Refused to run ${r.rule}`"
-                      class="flex flex-col gap-0.5 text-xs text-error"
+                        <template v-if="a.run.to">
+                          <span aria-hidden="true" class="text-muted">→</span>
+                          <span class="sr-only">to</span>
+                          <UBadge
+                            :label="statusName(a.run.to)"
+                            color="neutral"
+                            variant="outline"
+                            size="sm"
+                          />
+                        </template>
+                      </span>
+                      <ul
+                        v-if="a.run.denials && a.run.denials.length > 0"
+                        :aria-label="`Refused to run ${a.run.rule}`"
+                        class="flex flex-col gap-0.5 text-xs text-error"
+                      >
+                        <li v-for="(d, i) in a.run.denials" :key="i" class="flex gap-1">
+                          <UIcon name="i-lucide-ban" class="mt-0.5 size-3 shrink-0" />
+                          <span
+                            >Refused {{ d.tool }}:
+                            <code class="font-mono break-all">{{ callText(d.input) }}</code></span
+                          >
+                        </li>
+                      </ul>
+                      <time :datetime="a.run.startedAt" class="text-xs text-muted">
+                        {{ new Date(a.run.startedAt).toLocaleString() }}
+                      </time>
+                      <button
+                        v-if="a.run.summary"
+                        type="button"
+                        :aria-expanded="openSummaries.has(a.run.id)"
+                        class="cursor-pointer text-start text-xs text-muted"
+                        :class="openSummaries.has(a.run.id) ? '' : 'line-clamp-2'"
+                        @click="toggleSummary(a.run.id)"
+                      >
+                        {{ a.run.summary }}
+                      </button>
+                    </li>
+                    <li
+                      v-else
+                      :aria-label="`Activity by ${authorOf(a.comment)}`"
+                      class="flex flex-col gap-0.5 text-sm"
                     >
-                      <li v-for="(d, i) in r.denials" :key="i" class="flex gap-1">
-                        <UIcon name="i-lucide-ban" class="mt-0.5 size-3 shrink-0" />
-                        <span
-                          >Refused {{ d.tool }}:
-                          <code class="font-mono break-all">{{ callText(d.input) }}</code></span
-                        >
-                      </li>
-                    </ul>
-                    <time :datetime="r.startedAt" class="text-xs text-muted">
-                      {{ new Date(r.startedAt).toLocaleString() }}
-                    </time>
-                  </li>
+                      <!-- The engine bolds only station names; drawn as the Run lines draw them. -->
+                      <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
+                      <div
+                        class="text-xs [&_strong]:inline-flex [&_strong]:whitespace-nowrap [&_strong]:rounded-sm [&_strong]:bg-default [&_strong]:px-1.5 [&_strong]:py-1 [&_strong]:text-[10px]/3 [&_strong]:font-medium [&_strong]:text-default [&_strong]:ring [&_strong]:ring-accented [&_strong]:ring-inset"
+                        v-html="a.comment.html"
+                      />
+                      <span class="text-xs text-muted">
+                        {{ authorOf(a.comment) }},
+                        <time :datetime="a.comment.createdAt">{{
+                          new Date(a.comment.createdAt).toLocaleString()
+                        }}</time>
+                      </span>
+                    </li>
+                  </template>
                 </ul>
               </section>
             </aside>

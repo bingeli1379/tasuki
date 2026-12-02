@@ -18,6 +18,9 @@ export interface Roles {
   entry: string
   // Where a rule's failed, needs_input and max_attempts go unless it says otherwise.
   failure: string
+  // Where finished items are: their workspaces are removed (D120).
+  // Unset, no station is.
+  done?: string
   // Not set by hand: the station the rework rule watches (D86). Moving an item here asks
   // what to rework first, since that rule's agent works from it (D75).
   rework?: string
@@ -30,6 +33,8 @@ export interface Workflow {
 
 export const DEFAULT_WORKFLOW: Workflow = {
   statuses: [
+    // Nobody has picked it up yet; a person drags it to refining to start (D113).
+    { id: 'to-do', name: 'To Do', outcomes: [] },
     { id: 'refining', name: 'Refining', outcomes: [] },
     { id: 'ready-to-split', name: 'Ready to Split', outcomes: [] },
     { id: 'splitting', name: 'Splitting', outcomes: [] },
@@ -52,7 +57,7 @@ export const DEFAULT_WORKFLOW: Workflow = {
     { id: 'blocked', name: 'Blocked', handledBy: 'person', outcomes: [] },
     { id: 'done', name: 'Done', outcomes: [] },
   ],
-  roles: { entry: 'refining', failure: 'blocked' },
+  roles: { entry: 'to-do', failure: 'blocked', done: 'done' },
 }
 
 // The display name of a station that gives none: its id in Title Case.

@@ -9,7 +9,7 @@
 | work unit | item 與 task 的共同型別，欄位 `kind` 區分。 |
 | ref | tracker 內的 opaque key，例如 `PROJ-123`。domain 不解析它的格式。 |
 | status | 邏輯名（kebab-case）。流程設定的 `workflow` 把它對到 tracker 的 key（每站的 `key`，task 的 `taskStatuses`）；沒寫 key 就是邏輯名本身，sqlite 這樣存（D91）。幾站可以共用一個 key，item 在哪站記在 store（D104）。 |
-| 共用 key 的一組 / 第一站 | 對到同一個 tracker status 的幾站，例如 `refining` 與 `split-done` 都是 Jira 的 To Do。`workflow.statuses` 裡排最前面的是第一站，沒有紀錄的 item 都在第一站（D104）。 |
+| 共用 key 的一組 / 第一站 | 對到同一個 tracker status 的幾站，例如 `to-do`、`refining` 與 `split-done` 都是 Jira 的 To Do。`workflow.statuses` 裡排最前面的是第一站，沒有紀錄的 item 都在第一站（D104）。 |
 | workflow | 流程設定的 `workflow`：item 的 status 清單（順序就是看板的欄）、角色、task status 的對照（D81）。 |
 | 流程設定 / 實例設定 / 啟動設定 | 流程設定是 status、角色、task status 對照、規則與 prompt、hold label，存在 store、在 Workflow 頁上改、下一輪 poll 生效；從沒存過時用預設流程。實例設定是 tracker（Tracker 頁）、poll 與 limits（General 頁），存在 store、只有 `admin` 改、存了馬上生效（D105）。啟動設定是 config 檔或環境變數裡的部分（dataDir、server、store、auth，還沒搬走的 agent），由部署的人改，改了要重啟（D91、D105）。 |
 | role | 程式需要點名某一站時認的用途，由 `workflow.roles` 指定：`entry`（新 item 從這裡開始）、`failure`（規則失敗的預設去處）。看板打回時要先寫改什麼的那站不是角色，是 `needsFeedback` 規則盯的那站（D86、D109）。 |
@@ -42,6 +42,7 @@
 | lease | Run 的存活租約，定期續約。同一個 target（item 或 task）同時最多一個存活的 Run，防重複派發和當機復原都靠它。 |
 | attempt | 同一張 item 在同一條 rule 上的第幾次 Run。只有前一次 Run 是 `abandoned` 才往上加，其他結果之後都從 1 重新算（見 D38）。 |
 | workspace | engine 給每張 item 的工作目錄，Run 的 cwd。 |
+| repository | Repositories 頁上的一個 git repo，有名字、網址與登入方式。tasuki 在 `<dataDir>/repos/<名字>.git` 留一份 clone，Run 前 fetch，agent 從它開 worktree（D120）。網址結尾是 `/*` 的一列是帳號，代表底下所有 repo，agent 用 `open_repository` 叫到哪個才 clone 哪個。 |
 | heartbeat | engine 每輪寫在 tracker 上的 `{ engineId, lastSeen }`，第二個 engine 看到它還新鮮就拒絕啟動（D66、D95）。sqlite 沒有。 |
 | doctor | 啟動前的檢查：config、plugin 載入、流程對 tracker 的 workflow、agent preflight、另一個 engine。全部列完才結束，有錯就 exit 1（D95）。 |
 
@@ -57,6 +58,7 @@
 | runner | RunnerPort 的實作，spawn 某個 agent CLI。 |
 | fake runner | `@tasuki/fake-runner`，不叫 LLM 的假 agent，照 item 標題裡的 `[fake:<verdict>]` 回報結果（規則有這個結果時），沒有標記時先建兩張 task 再回報 `succeeded`，review 時留一則 note 再回報規則的第一個結果，拿來試 engine 與跑 E2E（D63、D65）。 |
 | MCP facade | engine 提供給 agent 的 MCP 入口，背後呼叫 use case。 |
+| Activity | 卡片詳情右邊的時間軸：Run 與 `system` 紀錄（移動、刪附件、engine 接回）合在一起，新的在上；留言區只放人跟 agent 講的話（D122）。 |
 | 使用者 MCP | engine 在 `/mcp` 提供給使用者自己的 AI client（Claude Code、Codex）的 MCP 入口，身分是使用者，能做的事跟看板一樣（D57）。 |
 | access | 帳號的權限：`admin`（管帳號、改設定、用系統）、`maintainer`（改設定、用系統）、`member`（用系統）。存在 store，跟帳號由誰管無關（D89）。跟 workflow 的 role 是兩回事。 |
 | setup token | store 裡沒有 `admin` 時 engine 印在啟動 log 的一次性 token，用來建立或升級第一個 `admin`（D89）。 |

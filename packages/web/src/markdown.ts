@@ -19,6 +19,24 @@ md.renderer.rules.image = (tokens, idx, options, env, self) => {
   return renderImage(tokens, idx, options, env, self)
 }
 
+// A code block gets a Copy button in its corner; copyCode below answers it for every page.
+for (const rule of ['fence', 'code_block'] as const) {
+  const render = md.renderer.rules[rule]!
+  md.renderer.rules[rule] = (tokens, idx, options, env, self) =>
+    `<div class="code-block"><button type="button" class="copy-code">Copy</button>${render(tokens, idx, options, env, self)}</div>`
+}
+
+// One listener for the whole page, since the blocks come in through v-html.
+export function copyCode(e: MouseEvent): void {
+  const button = (e.target as Element | null)?.closest?.('.copy-code')
+  const code = button?.parentElement?.querySelector('pre')?.textContent
+  if (!button || code == null) return
+  void navigator.clipboard.writeText(code).then(() => {
+    button.textContent = 'Copied'
+    setTimeout(() => (button.textContent = 'Copy'), 1500)
+  })
+}
+
 md.renderer.rules.link_open = (tokens, idx, options, _env, self) => {
   tokens[idx]!.attrSet('target', '_blank')
   tokens[idx]!.attrSet('rel', 'noopener noreferrer')

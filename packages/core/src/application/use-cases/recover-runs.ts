@@ -1,3 +1,4 @@
+import { runReport } from '../../domain/run'
 import type { Rule } from '../../domain/rule'
 import type { StatusNames } from '../../domain/workflow'
 import type { Clock } from '../ports/clock'
@@ -60,8 +61,8 @@ export async function recoverRuns(
         author: 'engine',
         kind: 'system',
         body: back
-          ? `Rule \`${rule.id}\`, attempt ${run.attempt}: the agent stopped answering. Moved ${named(rule.claim ?? rule.watch)} → ${named(rule.watch)} to try again.`
-          : `Rule \`${rule.id}\`, attempt ${run.attempt}: the agent stopped answering. The next round tries again.`,
+          ? `${runReport(rule.id, run.attempt)} the agent stopped answering. Moved ${named(rule.claim ?? rule.watch)} → ${named(rule.watch)} to try again.`
+          : `${runReport(rule.id, run.attempt)} the agent stopped answering. The next round tries again.`,
       })
     await releaseTasks(tracker, await tracker.children(run.target), 'the agent stopped answering')
   }

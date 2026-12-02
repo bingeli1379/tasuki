@@ -26,7 +26,7 @@ status 整串由使用者列。程式裡會點名某個 item status 的地方，
 
 | 角色 | 現在是 | 程式靠它做什麼 | 必填 |
 |---|---|---|---|
-| `entry` | `refining` | 新 item 從這裡開始 | 是 |
+| `entry` | `to-do` | 新 item 從這裡開始 | 是 |
 | `failure` | `blocked` | 規則沒寫 `needs_input`、`failed`、`max_attempts` 出口時的預設去處 | 是 |
 
 - 原本還有三個，D86 拿掉：`done` 沒有程式在讀；`taskReview`（只有這站能改 task）換成「item 沒有 agent 在跑時才能改 task」；`rework`（送進來要先寫回饋，D75）不給手寫，從 rework 規則 `watch` 的那站算出來，因為回饋就是寫給那條規則的 agent 看的。
@@ -35,7 +35,7 @@ status 整串由使用者列。程式裡會點名某個 item status 的地方，
 - `blocked` 的自動接回不看角色：它本來就是看規則的 `outcomes.blocked_manual` 指到哪（state-machine.md），維持不變。
 - task 的五個 status 維持寫死。task 圖是 engine 在排、在驗的，交給使用者改，verdict 驗證就沒有依據。
 - 六條不變量全部不變。不變量 2（item status 只有人、規則 outcome、自動復原能改）跟 status 叫什麼名字無關。
-- 預設流程就是原本的十站加上對應的角色，省略 `workflow` 時用它。舊的頂層 `statuses` 不再讀（D81，作者 2026-11-21：還沒人在用，不顧兼容）。
+- 預設流程就是原本的十站、最前面多一站 `to-do`（D113），加上對應的角色，省略 `workflow` 時用它。舊的頂層 `statuses` 不再讀（D81，作者 2026-11-21：還沒人在用，不顧兼容）。
 - 人在每站的決定按鈕也不寫死，站自己宣告 `outcomes`，列出能去的站，按鈕字由看板照目標站組出來（D81、D87）。跟第 3 節規則的 `outcomes` 同名不同形：規則的 key 是 agent 回報的結果名，人按按鈕不需要結果名，按了就是移過去。
 
 ## 3. outcome 由規則宣告（已完成，D84）
@@ -88,7 +88,7 @@ split、execute、rework 照舊。使用者要的站大多是「agent 看一看�
 - 改了就生效：engine 每輪 poll 開始時讀一次流程設定，進行中的 Run 用它開跑時的那份。
 - 驗證跟現在 `loadConfig` 一樣嚴格，只是從「啟動失敗」改成「存檔被拒」，錯誤顯示在設定頁上，指到是哪一站、哪條規則的哪一欄。
 - 設定頁用表單，不是 JSON 編輯器，讓不寫程式的人也能改。只給 `admin` 與 `maintainer`。
-- 檔案只放啟動設定，寫了流程設定的欄位就跟其他不認識的欄位一樣被拒。DB 從沒存過時用預設流程（state-machine.md 的預設各站，不含只有 claim 才用得到的 `splitting`，沒有規則），這份不寫進 DB，第一次存檔才有第一版，之後只在設定頁上改。
+- 檔案只放啟動設定，寫了流程設定的欄位就跟其他不認識的欄位一樣被拒。DB 從沒存過時用預設流程（state-machine.md 的預設各站，不含只有 claim 才用得到的 `splitting`，加上用第一個 agent 的 split、execute、rework（D114）），這份不寫進 DB，第一次存檔才有第一版，之後只在設定頁上改。
 - 不做匯出匯入（作者 2026-11-21）。
 
 ## 6. store 也是 plugin

@@ -130,6 +130,24 @@ describe('codex-cli runner', () => {
     }
   })
 
+  it("lets the agent write in tasuki's clones and sign in to git with this machine's ssh-agent (D120)", async () => {
+    process.env['SSH_AUTH_SOCK'] = '/tmp/agent.sock'
+    try {
+      const t = setup('')
+      await t.runner.start(t.spec({ repos: '/data/repos' })).exit
+      const [call] = t.calls()
+      expect(call?.args.join(' ')).toContain('--add-dir /data/repos')
+      expect(call?.env).toMatchObject({
+        TASUKI_REPOS: '/data/repos',
+        SSH_AUTH_SOCK: '/tmp/agent.sock',
+      })
+      await t.runner.start(t.spec()).exit
+      expect(t.calls()[1]?.args).not.toContain('--add-dir')
+    } finally {
+      delete process.env['SSH_AUTH_SOCK']
+    }
+  })
+
   it.each([
     ['auto', ['--approve-for-me'], ['--sandbox', 'approval_policy']],
     ['bypass', ['--dangerously-bypass-approvals-and-sandbox'], ['--sandbox', 'approval_policy']],
@@ -172,7 +190,6 @@ describe('codex-cli runner', () => {
     expect(make({ auth: 'api-key' })).toThrow('needs options.env.CODEX_API_KEY')
     expect(make({ auth: 'api-key', env: { CODEX_API_KEY: 'k' } })).not.toThrow()
     expect(make({ allowedTools: ['Read'] })).toThrow('set options.permissions')
-    expect(make({ requires: { skills: ['x'] } })).toThrow('options.requires')
     expect(make({ permissions: 'open' })).toThrow('options.permissions must be')
     expect(make({ env: { A: 1 } })).toThrow('options.env must map names to strings')
   })

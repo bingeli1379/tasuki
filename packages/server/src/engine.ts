@@ -5,6 +5,7 @@ import {
   expandPrompt,
   finishRun,
   itemStatusNames,
+  NotFound,
   recoverRuns,
   resumeBlocked,
   resumeReleased,
@@ -17,13 +18,20 @@ import {
   type StorePort,
   type TrackerPort,
 } from '@tasuki/core'
-import { mkdir, readFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Limits } from './instance'
 import type { LiveFlow } from './flow'
-import { CONTRACT } from './prompts'
+import { CONTRACT, reposSection } from './prompts'
+import type { RepoEntry } from './repos'
 import type { Approvals } from './approvals'
 import type { RunTokens } from './run-tokens'
+
+// How often finished items' workspaces are looked for; the first round looks at once.
+const SWEEP_EVERY_MS = 10 * 60 * 1000
+
+// A clone fetched this recently is fresh enough for a Run starting now.
+const FETCH_MAX_AGE_MS = 60 * 1000
 
 const TAIL_LINES = 20
 const TAIL_CHARS = 2000
@@ -37,11 +45,21 @@ export interface EngineDeps {
   // Read again at each use: an admin's save on the General page applies at once (D105).
   limits: () => Limits
   workspaceRoot: string
+  // The repositories tasuki keeps a clone of (D120): fetched before a Run, listed in its prompt.
+  repos?: {
+    dir: string
+    list(): RepoEntry[]
+    sync(maxAgeMs: number): Promise<void>
+    // Takes the worktrees under these folders off the clones before the folders go.
+    release(dirs: readonly string[]): Promise<void>
+  }
   // Each Run's log is <logDir>/<run id>.log, on this machine whichever store holds the Run.
   logDir: string
   // One per agent name, read at each Run's start: a save on the Agents page applies from the
   // next Run (D107).
   runners: () => Readonly<Record<string, RunnerPort>>
+  // Agents whose last check found an error: their rules start nothing (D119).
+  blockedAgents?: () => ReadonlySet<string>
   tokens: RunTokens
   // What its agents wait on a person for; denied once their Run is over (D107).
   approvals: Approvals
@@ -70,6 +88,35 @@ export function createEngine(deps: EngineDeps): Engine {
   const agents = new Map<string, { handle: RunHandle; termAt?: number; killed?: boolean }>()
   let ticking = false
   let enforcing = false
+  let swept: number | undefined
+
+  // Removes the workspace of an item with no Run going on it once a person took it as finished
+  // (in the done station), or it no longer exists in the tracker: what the agent left there is
+  // pushed or not wanted. Its worktrees and their local branches go with it (D120).
+  async function sweep(done: string | undefined): Promise<void> {
+    const now = clock.now().getTime()
+    if (swept !== undefined && now - swept < SWEEP_EVERY_MS) return
+    swept = now
+    const folders = await readdir(deps.workspaceRoot).catch(() => [] as string[])
+    if (folders.length === 0) return
+    const finished = new Set(
+      done === undefined ? [] : (await tracker.list('item', [done])).map((i) => i.ref),
+    )
+    const busy = new Set((await store.liveRuns()).map((r) => r.item))
+    const gone: string[] = []
+    for (const ref of folders.filter((f) => !busy.has(f))) {
+      if (finished.has(ref)) gone.push(ref)
+      // Only a tracker saying it is not there: a failed request is not a deleted item.
+      else
+        await tracker.get(ref).catch((e: unknown) => {
+          if (e instanceof NotFound) gone.push(ref)
+        })
+    }
+    if (gone.length === 0) return
+    const dirs = gone.map((ref) => join(deps.workspaceRoot, ref))
+    await deps.repos?.release(dirs)
+    for (const d of dirs) await rm(d, { recursive: true, force: true })
+  }
 
   // Returns once the agent is running. `done` is the rest of its life, settling when its Run
   // is finished; it sits in an object because an async function would flatten it.
@@ -86,12 +133,19 @@ export function createEngine(deps: EngineDeps): Engine {
   ): Promise<{ done: Promise<void> }> {
     const runner = deps.runners()[rule.agent]
     const token = tokens.issue(run.id, rule)
-    const renew = setInterval(
-      () => {
-        store.renewLease(run.id, limits().leaseSeconds).catch((e: unknown) => log(String(e)))
-      },
-      (limits().leaseSeconds * 1000) / 3,
-    )
+    // The interval is read again each time: a fixed one outlives a shorter lease saved on the
+    // General page, and the Run expires while its agent is still alive.
+    let renew: NodeJS.Timeout
+    const scheduleRenew = (): void => {
+      renew = setTimeout(
+        () => {
+          store.renewLease(run.id, limits().leaseSeconds).catch((e: unknown) => log(String(e)))
+          scheduleRenew()
+        },
+        (limits().leaseSeconds * 1000) / 3,
+      )
+    }
+    scheduleRenew()
     const logPath = join(deps.logDir, `${run.id}.log`)
     let exit: Promise<RunExit>
     try {
@@ -104,19 +158,26 @@ export function createEngine(deps: EngineDeps): Engine {
               (r) => r.agent === rule.agent && r.sessionId !== undefined,
             )?.sessionId
           : undefined
+      // A fetch that fails leaves the clone as it was: the Run works on that.
+      await deps.repos?.sync(FETCH_MAX_AGE_MS)
+      const repos = deps.repos?.list() ?? []
       // At most one write a second, however much the agent prints.
       let touched = 0
       const handle = runner.start({
         runId: run.id,
         target: run.target,
         workspace: run.workspace,
+        ...(repos.length === 0 || deps.repos === undefined ? {} : { repos: deps.repos.dir }),
         mcp: { url: deps.mcpUrl, token },
-        prompt: expandPrompt(`${CONTRACT}\n\n${rule.prompt}`, {
-          ref: run.item,
-          ...(run.target === run.item ? {} : { task: run.target }),
-          runId: run.id,
-          workspace: run.workspace,
-        }),
+        prompt: expandPrompt(
+          [CONTRACT, reposSection(repos), rule.prompt].filter(Boolean).join('\n\n'),
+          {
+            ref: run.item,
+            ...(run.target === run.item ? {} : { task: run.target }),
+            runId: run.id,
+            workspace: run.workspace,
+          },
+        ),
         ...(resume === undefined ? {} : { resume }),
         logPath,
         onActivity() {
@@ -138,7 +199,7 @@ export function createEngine(deps: EngineDeps): Engine {
     return {
       done: exit.then(async (result) => {
         agents.delete(run.id)
-        clearInterval(renew)
+        clearTimeout(renew)
         tokens.revoke(run.id)
         deps.approvals.drop(run.id)
         if (result.denials !== undefined)
@@ -171,9 +232,14 @@ export function createEngine(deps: EngineDeps): Engine {
           workspaceRoot: deps.workspaceRoot,
           holdLabel,
         })
+        await sweep(workflow.roles.done).catch((e: unknown) =>
+          log(`cleaning workspaces: ${e instanceof Error ? e.message : String(e)}`),
+        )
         // Paused, the round still recovers and resumes: none of that starts a Run.
         if (await store.isPaused()) return
-        const claimed = await claimItems({ tracker, store, named }, rules, {
+        const blocked = deps.blockedAgents?.() ?? new Set<string>()
+        const ready = rules.filter((r) => !blocked.has(r.agent))
+        const claimed = await claimItems({ tracker, store, named }, ready, {
           maxConcurrentRuns: limits().maxConcurrentRuns,
           leaseSeconds: limits().leaseSeconds,
           workspaceRoot: deps.workspaceRoot,

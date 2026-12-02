@@ -11,6 +11,7 @@ import { join } from 'node:path'
 import { createApp, type AppAuth } from './app'
 import { isLoopback, loadConfig } from './config'
 import { createLiveAgents, readAgentSettings } from './agent-settings'
+import { createLiveRepos, readRepoSettings } from './repos'
 import { createApprovals } from './approvals'
 import { engineCheck, engineIdOf, printFindings, trackerChecks } from './doctor'
 import { createEngine } from './engine'
@@ -47,11 +48,18 @@ export async function startEngine(
   const saved = await readTrackerSettings(store, secrets, config.configDir)
   const instance = await loadInstance(store, pollDefaultFor(saved.settings.plugin))
   const savedAgents = await readAgentSettings(store, secrets, config.configDir)
+  const repos = createLiveRepos(
+    { store, secrets, clock, dataDir: config.dataDir },
+    await readRepoSettings(store, secrets),
+  )
+  // Fetched behind the start: a Run waits for the one it needs anyway (D120).
+  void repos.sync(0)
   const flow = await loadFlow(store, {
     agents: Object.keys(savedAgents.settings),
     defaultMaxAttempts: instance.current().limits.defaultMaxAttempts,
   })
-  const ctx = { ...base, statuses: flow.statuses }
+  // A plugin fetching from git uses the keys on the Repositories page (D120).
+  const ctx = { ...base, statuses: flow.statuses, gitAccess: (url: string) => repos.access(url) }
   const engineId = engineIdOf(config.dataDir)
   const otherEngine = async (t: TrackerPort) =>
     (await engineCheck(t, clock, engineId, instance.current().pollSeconds))[0]?.message
@@ -64,8 +72,8 @@ export async function startEngine(
   if (second !== undefined) throw new Error(second)
   flow.unmatched = await unmatchedStatuses(tracker, flow.current().statuses)
   const agents = await createLiveAgents({ store, flow, secrets, ctx }, savedAgents)
-  // All of it is put right on the settings pages, so it is only printed (D95): an agent whose
-  // CLI is missing fails the Runs that pick it, and the Agents page says why (D108).
+  // All of it is put right on the settings pages, so it is only printed (D95): an agent with an
+  // error starts nothing until it is fixed, and the board and the Agents page say why (D119).
   printFindings([
     ...(await trackerChecks(tracker, live.current().plugin, flow)),
     ...(await agents.check()),
@@ -113,6 +121,7 @@ export async function startEngine(
       flow,
       instance,
       agentSettings: agents,
+      repos,
       approvals,
       tokens,
       ...(auth === undefined ? {} : { auth }),
@@ -130,8 +139,10 @@ export async function startEngine(
     flow,
     limits: () => instance.current().limits,
     workspaceRoot: join(config.dataDir, 'workspaces'),
+    repos,
     logDir: join(config.dataDir, 'logs'),
     runners: () => agents.runners(),
+    blockedAgents: () => agents.blocked(),
     tokens,
     approvals,
     mcpUrl: `http://${agentHost}:${config.port}/agent-mcp`,

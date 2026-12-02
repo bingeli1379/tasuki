@@ -88,6 +88,13 @@ body {
 .card-frame.agent-failed:hover {
   background: var(--ui-error);
 }
+/* Where a dragged card would land: a line in the gap above or below this one (D115). */
+.card-frame.drop-before {
+  box-shadow: 0 -5px 0 -2px var(--ui-primary);
+}
+.card-frame.drop-after {
+  box-shadow: 0 5px 0 -2px var(--ui-primary);
+}
 .card-frame.agent-ring-stopping {
   filter: grayscale(1);
   opacity: 0.7;
@@ -96,6 +103,30 @@ body {
   to {
     --ring-angle: 360deg;
   }
+}
+
+/* The body editors number each block in a gutter: a paragraph, a heading, a list, a code block
+   count one each, however many lines they wrap to. An editor that renders as you type has no
+   source lines to count. Unlayered, so the gutter wins over the editor's px-3. */
+.numbered .ProseMirror {
+  counter-reset: block;
+  padding-left: 2.75rem;
+}
+.numbered .ProseMirror > * {
+  counter-increment: block;
+  position: relative;
+}
+.numbered .ProseMirror > *::before {
+  content: counter(block);
+  position: absolute;
+  left: -2.25rem;
+  width: 1.5rem;
+  text-align: right;
+  font-size: 0.75rem;
+  font-weight: 400;
+  font-style: normal;
+  color: var(--ui-text-dimmed);
+  font-variant-numeric: tabular-nums;
 }
 
 /* A card that just arrived in a column settles in, so the eye finds where it went. */
@@ -111,6 +142,15 @@ body {
 .card-move {
   transition: transform 220ms ease-out;
 }
+/* A card leaves its column at once. Vue waits out the longest transition or animation on a
+   leaving element, and the running ring's is endless, so the old card stayed 3 seconds.
+   Two classes, to outweigh .card-frame.agent-ring above. Its flight name goes too, over the
+   inline one: Vue drops it a frame later, and two cards of one name abort the flight. */
+.card-frame.card-leave-active {
+  transition: none;
+  animation: none;
+  view-transition-name: none !important;
+}
 
 /* Switching day and night spreads out from the button that did it. */
 ::view-transition-old(root),
@@ -118,8 +158,13 @@ body {
   animation: none;
   mix-blend-mode: normal;
 }
-::view-transition-new(root) {
+html.theme-switch::view-transition-new(root) {
   animation: theme-reveal 480ms cubic-bezier(0.4, 0, 0.2, 1);
+}
+/* A card the engine moved flies to its new column; the rest of the page just swaps. */
+::view-transition-group(*) {
+  animation-duration: 500ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
 }
 @keyframes theme-reveal {
   from {
@@ -163,6 +208,16 @@ body {
   font-size: 0.875rem;
   overflow-wrap: anywhere;
 }
+/* The editors space blocks as the rendered body does; Nuxt UI's own is 1.25rem each side. */
+.markdown .ProseMirror {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+.markdown .ProseMirror > * {
+  margin-top: 0;
+  margin-bottom: 0;
+}
 .markdown h1 {
   font-size: 1.25rem;
   font-weight: 600;
@@ -193,6 +248,32 @@ body {
   background: var(--ui-bg-elevated);
   padding: 0 0.25rem;
   font-size: 0.8125rem;
+}
+.markdown .code-block {
+  position: relative;
+}
+.markdown .copy-code {
+  position: absolute;
+  top: 0.375rem;
+  right: 0.375rem;
+  border-radius: 0.25rem;
+  border: 1px solid var(--ui-border);
+  background: var(--ui-bg);
+  padding: 0 0.375rem;
+  font-size: 0.75rem;
+  color: var(--ui-text-muted);
+  opacity: 0;
+  transition: opacity 150ms;
+}
+/* Shown on hover or keyboard focus; always where there is no hover to find it with. */
+.markdown .code-block:hover .copy-code,
+.markdown .copy-code:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .markdown .copy-code {
+    opacity: 1;
+  }
 }
 .markdown pre {
   overflow-x: auto;

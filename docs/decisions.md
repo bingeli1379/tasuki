@@ -1161,10 +1161,10 @@
   - claude：`allowlist` 是 `dontAsk`，`auto` 是 `--permission-mode auto --permission-prompts none`，`bypass` 是 `bypassPermissions`；`settings` 用 `--settings` 傳 JSON 字串。codex：`allowlist` 是 `--sandbox workspace-write` 加 `approval_policy="never"`，`auto` 是 `--approve-for-me`，`bypass` 用 `--dangerously-bypass-approvals-and-sandbox`（`--yolo` 是藏起來的別名，用寫在 help 上的那個）。codex 原本的 `sandbox` 拿掉。
   - 兩個 runner 都只把選中的認證方式的變數交給 CLI，沒選的那個丟掉：頁面上存過的 secret 只能換不能清，原本 claude 遇到兩個都有就拒絕載入，會讓人卡在頁面上出不去。
   - codex 的基礎層 `appendSystemPrompt` 接在 engine 的 prompt 後面，因為 codex 沒有 `--append-system-prompt`（D77 的重新檢視條件）。
-  - CLI 沒裝或跑不起來不再擋啟動，只印出來：預設的 codex 在沒裝的機器上會讓整個 engine 起不來。用到它的 Run 照樣會失敗，Agents 頁標出來並附 D108 的安裝指令。`doctor` 只查有規則指著的 agent。
+  - CLI 沒裝或跑不起來不再擋啟動，只印出來：預設的 codex 在沒裝的機器上會讓整個 engine 起不來。用到它的規則不開工（D119，原本是 Run 開了再失敗），Agents 頁標出來並附 D108 的安裝指令。`doctor` 只查有規則指著的 agent。
   - REST：`GET`、`PUT /api/agents`，`GET /api/agents/form?plugin=`，`GET /api/agents/check` 跑每個 agent 的 doctor，頁面另外要，因為 `requires` 會起一次 CLI。跟流程設定一樣不進使用者 MCP。
   - `init` 不再問 agent，只剩登入與 port。E2E 的 setup 用 API 存 fake agent，因為頁面不列它（D110）。
-  - 範圍外：給 agent 的其他環境變數（例如 `GITLAB_TOKEN`）沒有欄位，store 裡的值也不展開 `${VAR}`，等有人要再加一種可以放 secret 的 key-value 欄位；`inheritSettings` 沒有勾選框，表單還沒有布林型別。
+  - 範圍外：給 agent 的其他環境變數（例如 `GITLAB_TOKEN`）沒有欄位，store 裡的值也不展開 `${VAR}`，等有人要再加一種可以放 secret 的 key-value 欄位；`inheritSettings` 沒有勾選框，表單還沒有布林型別（D119 補上）。
 - 實測（W7）：`pnpm test` 537 條、`pnpm check` 沒有錯誤，多的是 agent 設定六條（預設 claude 與 codex、存了下一個 Run 用新的並讓規則選得到、secret 封起來且不回傳且留空沿用、還有規則指著的拒絕、必填與載不起來與名字不合法都拒絕而且不動到正在用的、只有 admin），runner 多了權限三段、`--settings`、只留選中的認證、codex 基礎層接在後面。拿掉「還有規則指著的不能刪」與「不回傳 secret」各紅一條。`pnpm e2e` sqlite 與兩個登入的 project 全過，Jira 21 條過（跳過的一條是原本就有的 dispatch）；`pnpm verify:cli-install` 過，它的 config 從 W6a 起就還寫著已經搬走的 `poll`，這次跟 `agents` 一起拿掉。多一條 Agents 頁的主路徑：加一個 claude agent、切成 auto、填 OAuth token，重新整理後還是 auto，token 欄位是空的、只寫著已設定。真的跑一次（claude 2.1.323，haiku，sqlite，2026-11-24）：只放 port 的空資料夾 `tasuki start`，API 把 claude 切成 auto，掛一條 split 規則，item 拖進 `ready-to-split`，stream 的 `permissionMode` 是 `auto`，9 turns、$0.0036、`permission_denials` 是空的，拆出一張 task，item 到 `split-review`。
 - 實驗（W8 動工前，claude 2.1.323，haiku，2026-11-24）：
   - `--permission-mode default --permission-prompt-tool <mcp tool>`：CLI 送 `{tool_name, input, tool_use_id}`，回 `{"behavior":"allow","updatedInput":…}` 就照跑，回 `{"behavior":"deny","message":…}` 就把 message 當成那次呼叫的錯誤交給模型，也記進 `permission_denials`。`echo` 這類唯讀指令在 default mode 不會問。
@@ -1221,6 +1221,7 @@
 - 背景：同 D105。
 - 決定：Agents 頁一開始預先放好 claude 與 codex 兩個 agent，認證沒設好或 CLI 沒裝的標出來（D108）。fake runner 不出現在設定頁，只給測試與 E2E 用。`init` 不再問 agent。
 - 重新檢視：第三方 runner plugin 要出現在預設清單時。
+- 後續（2026-11-30，作者自測）：Agents 頁新加一個跑在 claude 上的 agent 時，Permissions 是空的、Allowed tools 也是空的，預設值只綁在名叫 `claude` 的那個 agent 上。表單多一個 `defaults`，由 plugin 自己帶；新加的從它開始，沒存過的 store 上的 claude 與 codex 也從它來，工具清單只寫在 claude 的 plugin 裡。
 
 ## D111 plugin 自己描述 options 的表單
 
@@ -1230,3 +1231,143 @@
 - 理由：W7 一定要；B 讓內建的拿到第三方沒有的待遇，跟 D44 打架；`init` 裡向 Jira 查 id 的程式剛好有地方放，`init` 不用再認得 Jira。
 - 代價：plugin 契約變大，欄位型別先只有三種，數字、清單、巢狀物件都還不行。表單只做必填檢查，其他的驗證照舊在工廠裡做，錯誤在存檔時回給頁面。
 - 重新檢視：W7 的 runner 表單需要更多型別時；有第三方 plugin 需要條件欄位（選了 A 才出現 B）時。
+- 後續（2026-11-30，作者自測）：claude 的 API key 與 OAuth token 不管 Sign-in 選什麼都顯示，作者以為兩個都要填。欄位多一個選填的 `showWhen: { key, value }`，另一欄是那個值時才顯示、才算必填；藏起來時已存的值照留，換回來還在。claude 的兩格與 codex 的 API key 掛上去。
+
+## D112 一台 instance 一個家目錄，不看工作目錄
+
+- 背景：2026-11-30 作者自測前提出。D105 讓沒有 config 時的 `dataDir` 預設 `~/.tasuki`，`init` 卻在工作目錄寫 config 並寫死 `dataDir: ./data`，其他指令也從工作目錄找 config。同一台 instance 換個資料夾打指令就找不到 config，兩個資料夾各 `init` 又會長出兩份。
+- 決定：
+  - 家目錄是 `TASUKI_DATA_DIR`，沒設是 `~/.tasuki`。沒帶 `--config` 的 `start`、`doctor`、`pause`、`resume` 讀家目錄的 `tasuki.config.jsonc`，不看工作目錄。`dataDir` 沒寫時就是家目錄。
+  - `init` 先問家目錄（Enter 是上面那個），config 寫進那裡、不寫 `dataDir`，資料夾不存在就建。已經有 config 時先警告，再問要不要全部刪掉重來，預設不要：不要就原封不動、直接結束；要就照常問完，把那個資料夾裡 `.env` 以外的東西全刪（config、store 裡的 item、Run 與看板上存的設定、repository 的 clone），再寫新的。問到一半取消什麼都不刪。兩台同時跑在同一份資料上不是正常情況，正常會碰到舊 config 的只有接回自己的 instance。
+  - 選的資料夾不是其他指令找得到的那個，`init` 結束時印出 `export TASUKI_DATA_DIR=...`。
+  - `init` 不再收 `--config`。其他指令的 `--config` 與檔案裡的 `dataDir` 留著，dev、E2E、container 都靠它指定別處的檔案與資料。
+- 理由：跟 `gh`、`docker` 一樣一台機器一個家，在哪個資料夾打指令都是同一台；同一份 config 跑兩次 `start`，port 會撞，第二台起不來。重不重來交給人，因為留著是正當的（config 留著、重跑 `init`）。
+- 代價：自訂家目錄的人每個 shell 都要帶 `TASUKI_DATA_DIR`。開發時要帶 `--config tasuki.config.jsonc`，不然讀到的是 `~/.tasuki`。
+- 實作（2026-11-30）：server 匯出 `tasukiHome`、`configFileIn`，`loadConfig` 與 `init` 共用。`verify-cli-install` 改用 `TASUKI_DATA_DIR` 指到自己的資料夾，不然它會讀到作者自己的 `~/.tasuki`。
+- 修正（2026-12-02）：原本不沿用就重問資料夾，Enter 帶的又是同一個家目錄，選否只會繞回原地。作者自測時提出，改成問要不要覆蓋；要換資料夾就在第一題打別的。覆蓋是連資料一起刪：只換 config 留著舊 store，新答的規則 agent 會被存過的流程蓋過去，跟沒重來一樣。`.env` 是人自己寫的環境變數，不算資料，留著。刪之前先警告會刪什麼，預設是不要。
+- 重新檢視：要在一台機器上常態跑好幾台 instance 時（改成具名的 profile）。
+
+## D113 預設流程最前面多一站 To Do
+
+- 背景：2026-11-30 作者自測時提出。新開的 item 直接落在 `refining`，分不出「還沒人接」跟「有人正在寫」。
+- 決定：預設流程最前面多一站 `to-do`（顯示 To Do），`entry` 改成它。人要做時自己拉到 `refining`。兩站預設都沒有規則，AI 不碰；`to-do` 不標 `handledBy`，它是還沒人接，不是在等誰確認。
+  - id 跟 task 的 `to-do` 同名：item 的站與 task status 是分開的命名空間，程式不會混；顯示名與邏輯名對得起來比較要緊（CLAUDE.md 的命名規則）。
+  - Jira 上 item 多半只有一個 To Do：`to-do` 與 `refining` 共用它（D104），Jira 上同一欄。共用組裡 `to-do` 排第一，所以在 Jira 上直接建的卡落在 To Do。
+- 理由：前台一眼分得出有沒有人在做，後台只多一站、改一個角色，沒有新規則或新 status 的驗證。
+- 影響：store 存過流程的 instance 不受影響，照它存的跑；沒存過的直接換成新的預設。E2E 的 Jira 流程讓 `to-do` 共用 `refining` 的 KAN status。
+- 重新檢視：要讓 AI 在 To Do 做初步整理（例如自動分類）時。
+
+## D114 預設流程帶三條規則，全新的 engine 先暫停
+
+- 背景：2026-11-30 作者自測時提出。D91 讓沒存過的 store 跑預設的站、沒有規則，裝好之後要自己到 Workflow 頁從範本加規則，引擎才會做事；state-machine.md 的圖上卻早就畫著規則 A、B、C。
+- 決定：
+  - 預設流程帶 split（盯 `ready-to-split`）、execute（`in-progress`）、rework（`ready-to-rework`，開 `needsFeedback`、`per-item`），出口照狀態機的圖，prompt 用範本的。To Do 與 Refining 不掛規則（D113）。
+  - 規則的 agent 是 Agents 頁的第一個（預設 claude）。流程沒存過時，Agents 頁換了第一個，規則跟著換，存 Agents 頁也不因為預設規則用著某個 agent 而擋；存過就跟以前一樣擋。沒有 agent 時沒有規則。
+  - `tasuki init` 多問一題 agent（claude 或 codex），把用它的預設流程存成第一版。
+  - 全新的 store 是暫停的。sqlite 的旗標反過來存：有 `running` 才在跑，沒有就是暫停，舊的 `paused` 列由 migration 清掉。開關沿用看板的 Pause／Resume（D73），不另做一個。StorePort 契約改成「新的 store 一開始是暫停的」。
+- 理由：裝好就有一套能跑的流程，不用先懂規則的欄位；先暫停，人看過規則再按 Resume，連上一個已經有卡的 Jira project 時，engine 不會馬上撿走在 In Progress 的卡。
+- 代價：既有的 instance 升級後先變成暫停，要按一次 Resume（還沒上線，不顧兼容）。第三方 store plugin 要讓新 store 從暫停開始。
+- 推翻：D91 的「沒存過時沒有規則」、D73 隱含的「預設在跑」。
+- 重新檢視：有人要的預設流程不是 split／execute 這套時（例如只要 review）。
+
+## D115 卡片順序由人排，換欄的排到最下面
+
+- 背景：2026-11-30 作者自測時提出。兩個 tracker 都照建立時間排，晚進一欄的卡可能排在上面；作者也要能手動調整同一欄的順序。
+- 決定：
+  - TrackerPort 多一個 `rank(ref, { before } | { after })`，`list` 的 item 照 rank 排，新的排最後。Jira 用自己的 Rank（`PUT /rest/agile/1.0/issue/rank`，JQL `ORDER BY Rank`），Jira 看板與 tasuki 的順序是同一份；sqlite 多一欄 `rank`，放在兩張中間就取中間值。
+  - core 在 tracker 外面包一層：item 換站成功後，排到新站最後一張的後面。人移的、規則的出口、復原都會經過它。排序失敗不讓移動失敗，卡只是留在舊的位置。
+  - 看板拖到卡片的上半部就插在它前面，下半部就在後面，畫一條線標出位置。拖到別欄的某張旁邊：先移過去，再排到那個位置。使用者 MCP 是 `rank_item`，跟看板呼叫同一個 use case（D57）。
+  - 排序不留言：順序常改，不是有人會追的歷史。
+- 理由：順序是人決定的事，猜一個欄位（換站時間、`updated`）來排都不準，Jira 的 `updated` 連留言都會動它。用 Jira 原生的 Rank，兩邊不會各排各的。
+- 實測：2026-11-30 在 KAN（team-managed）試過 rank API，排前、排後都回 204，`ORDER BY Rank` 讀得出來，新建的 issue 自動在最後。
+- 代價：每次 item 換站多一次 list（Jira 是一次搜尋）與一次 rank。Jira 的搜尋索引會慢幾秒，剛移進來的卡可能還沒被列出，排序只看列得到的。
+- 重新檢視：要讓 task 也能排序時；要讓 agent 也能調順序時。
+
+## D116 agent 自己給的 MCP server 都要連上、plugin 都要載到，不另外列
+
+- 背景：2026-12-01 作者自測時提出。claude agent 的 options 有 `mcpServers`（給 agent 裝 MCP）與 `requires.mcpServers`（doctor 檢查哪些要連上）兩格，作者認為裝了就是要用，不用再寫一次。
+- 決定：`mcpServers` 給的每一個，`doctor` 都要看到 `connected`，否則啟動失敗。`requires.mcpServers` 拿掉，`requires` 只剩 `skills`。
+- 決定（同日追加）：`plugins` 給的每個資料夾也一樣，要出現在 init 的 `plugins` 裡，沒有就啟動失敗，CLI 在 `plugin_errors` 說了原因就照抄。實測 claude 2.1.330：manifest 壞掉的會進 `plugin_errors`，沒有 `.claude-plugin/plugin.json` 的資料夾兩邊都不出現，CLI 一聲不吭。`requires.skills` 留著：plugin 載到了，規則的 prompt 指名要用的 skill 可能在新版本被改名或拿掉，只有點名才擋得住。（同日被 D118 推翻，`requires` 整個拿掉。）
+- 理由：MCP 連不上時 CLI 不報錯，agent 少了那些 tool 照樣跑。寫進 agent 的 server 沒有可有可無的，兩格寫同一個名字只是多一個會漏的地方。
+- 代價：`inheritSettings: true` 時，這台機器自己的 MCP server 不再能要求連上。機器上的 server 多半跟 agent 的工作無關，不該擋啟動。
+- 重新檢視：有人需要靠機器自己的 MCP server 跑，又要擋住它沒連上的情況時。
+
+## D117 agent 的 secret 由人取名，MCP 的 token 從這裡給
+
+- 背景：2026-12-01 作者自測時提出。要 token 的 MCP server（例如 GitHub）在看板上只能把 token 明文寫進 `mcpServers`，那格不加密，API 也會原樣回傳；作者要求不靠這台機器的登入、在乾淨的環境也要能跑。
+- 決定：
+  - 表單多一種欄位型別 `secrets`：`key` 底下的名字由人取，每個值照 D106 加密、不回傳，名字拿掉就刪掉。存過的一列名字與值都鎖住，只能刪掉；要換值或改名就刪掉再加一列，比「留空沿用」一眼看得懂。
+  - claude agent 的 `env` 是一格 `secrets`（Environment），API key 與 OAuth token 那兩格照舊，同一個 `env` 底下各管各的名字。MCP server 的 `headers` 或 `env` 寫 `${NAME}`，claude 啟動 MCP 時從環境變數展開（2026-12-01 用 claude 2.1.330 實測，`--mcp-config` 的 `env` 裡的 `${FOO}` 會換成值）。
+  - 只吃 OAuth 的 MCP server 沒辦法在 Run 裡登入：在跑 tasuki 的機器上先 `claude mcp add` 再 `claude mcp login` 一次，名字與網址要跟 agent 的設定一樣（實測同名同網址在隔離模式下也是 `connected`，換名字就是 `needs-auth`；`claude mcp login` 只認 `mcp add` 過的 server，`--mcp-config` 給的不算）。`doctor` 遇到 `needs-auth` 時把兩條路寫在訊息裡，並給一行可複製的 add 加 login 指令。
+  - agent 的 Environment 有 `CLAUDE_CONFIG_DIR` 時，CLI 的登入、設定、MCP 的登入都只看那個資料夾，等於一台乾淨的機器；上面那行指令會帶上它。2026-12-01 實測：空資料夾加 `oauth-token` 的 agent 跑得起來，GitHub 與本機的 plugin、context7、github MCP 都正常，atlassian 是 `needs-auth`，session 記錄只寫進那個資料夾；照 doctor 給的 add 加 login 指令登入後，下一次檢查就是 `connected`。
+- 理由：Claude Code 官方文件對無人值守的 MCP 也是建議 token 放 `headers`，或事先在同一台機器登入；Agent SDK 也不跑 OAuth。
+- 代價：表單多一種型別，server 判斷哪些 key 是 secret 時要看 options 裡實際有的名字。
+- 重新檢視：要讓 tasuki 在看板上代跑 MCP 的 OAuth 時；codex agent 要接 MCP server 時。
+
+## D118 agent 的 plugin 可以從 git 來，單個 skill 也行，`requires` 拿掉
+
+- 背景：2026-12-01 作者自測時提出。plugin 只能填這台機器上的資料夾，用 GitHub 上別人的 marketplace 或單個 skill 要自己先 clone；作者也認為要確保的只有「給了的都載到」，`requires.skills` 不需要。
+- 決定：
+  - `plugins` 一行一個來源：本機資料夾（`~` 開頭是家目錄），GitHub 的 `/tree/<ref>/<資料夾>`、GitLab 的 `/-/tree/<ref>/<資料夾>` 網址，或任何 git 網址加 `#ref:資料夾`。沒寫 ref 是預設分支。
+  - 來源可以是 plugin，也可以是單個 skill（有 `SKILL.md`、沒有 `.claude-plugin/plugin.json`）。單個 skill 一律用 symlink 包進一個叫 `skills` 的 plugin，名字是 `skills:<資料夾名>`；兩個同名就拒絕。
+  - git 的由 runner 抓：shallow fetch 進 `dataDir/plugins/<來源的 hash>/repo.git`，把那個 commit 的資料夾解到 `<commit>/`。存檔與 engine 啟動時建 runner 就抓一次；之後 Run 開工時發現離上次看超過一小時，就在背景再抓，這個 Run 用手上的，後面的 Run 用新的。ref 是 40 碼的 commit 就只抓一次。Agents 頁 Plugins 下面列出每個來源在哪個 commit、什麼時候看的，旁邊的 Update plugins 立刻再抓（`POST /api/agents/:name/plugins/update`）。跟其他設定一樣不進使用者 MCP。
+  - 每個版本自己一個資料夾，新版不覆蓋舊版，跑到一半的 Run 不會被換掉；不是現在用的、抓下來超過七天的才刪。
+  - 抓不到：有舊版就照舊版跑，doctor 給警告；從來沒抓到過就不建 runner，存檔被拒絕、engine 起不來。
+  - `requires` 整個拿掉：給了的 plugin 與單個 skill 都要在 init 裡出現，`doctor` 才放行。
+  - 貼上的是 marketplace（有 `.claude-plugin/marketplace.json`、沒有 `plugin.json`）：Agents 頁那一列下面列出它的 plugin 與 description，勾的換掉那一列，一個 plugin 一行，存下來的照舊是一般的來源（作者 2026-12-02）。marketplace 裡寫相對路徑的換成同一個 repo 同一條 branch 的資料夾，沒寫 ref 的用 repo 的預設 branch；`github`、`url`、`git-subdir` 換成那個 repo 的網址；`npm` 這類 tasuki 抓不了的列出來但不能勾。plugin 表單因此多一個選填的 `expand(key, value, ctx)`，`POST /api/agents/expand` 叫它。marketplace 本身直接存，本機的存檔被拒絕，git 的抓下來報錯，都寫著去勾裡面的 plugin。不存「marketplace 加勾了哪些」：之後 marketplace 新增的 plugin 不會自己裝上，要多一種 entry 與更新方式，換到的只有自動裝新的，那反而是風險。
+- 理由：讓 tasuki 自己抓，跟這台機器的 Claude 設定分開，乾淨的環境也一樣。Claude Code 的 `extraKnownMarketplaces` 在 `-p` 模式不會自動安裝（2026-12-01 用 claude 2.1.330 實測），`claude plugin install` 會裝進這台機器的 `~/.claude`。實測 GitHub 上的單個 skill 用 symlink 包進 plugin，`claude -p` 認得（`skills:pdf`）。
+- 代價：要有 git 與 tar；私有 repo 靠這台機器 git 自己的認證，GIT_TERMINAL_PROMPT 關掉，讀不到就是抓失敗。`requires` 擋得住的「plugin 改版拿掉了某個 skill」現在擋不住，規則的 prompt 指名的 skill 不見時，agent 要自己發現。
+- 重新檢視：要支援 marketplace 的名字（`plugin@marketplace`）而不是資料夾網址時；私有 repo 要用 Environment 裡的 token 抓時；一小時要能調時。
+
+## D119 檢查出錯的 agent，它的規則不開工
+
+- 背景：2026-12-01 作者自測時發現，Agents 頁已經標出 MCP 連不上、plugin 沒載到，engine 照樣派 Run 給那個 agent；engine 啟動時的檢查也只印出來（D95）。表單寫著「Each has to connect at start」，讀起來像會擋。
+- 決定：
+  - 最後一次檢查有 error 的 agent，規則全部不開新 Run；恢復、結算、已經在跑的 Run 照常。其他 agent 的規則不受影響。
+  - 檢查在三個時候跑：engine 啟動、打開 Agents 頁、每次改 Agents 之後。Agents 頁的 Save 等檢查跑完才回應（多幾秒，按鈕寫著 Saving and checking…）：有 error 照樣存進去，視窗不關，跳到出錯的 agent 列出原因，Save 旁邊寫明它的規則先不開工。不拒絕存檔，因為有些錯要在外面修，例如在這台機器 `claude mcp login`。Always allow 寫回與 Update plugins 在背景檢查。存檔後到檢查跑完之間，沿用上一次的結果。
+  - Agents 頁一列一個：Plugins 每列寫著在這台機器上、或停在哪個 commit 與檢查時間，各自一顆更新鈕，另有 Update all；MCP servers 每列是名字加那個 server 自己的 JSON，下面寫上次檢查的狀態（Connected、要登入時附可複製的 add 加 login 指令、其他照 CLI 的字）。存過的 secret 欄位跟 Environment 一樣顯示已存，按 Replace 才出現輸入框。
+  - 單個 skill 的 `SKILL.md` 沒寫 `description`，claude 不載也不報錯（claude 2.1.330 實測），訊息直接指出要補 name 與 description。
+  - 表單多一種欄位型別 `boolean`，一個勾選框，勾了是 `true`，沒勾就不放進 options。claude 與 codex 的 `inheritSettings` 因此放上 Agents 頁，在 Sign-in 下面，只有選這台機器的登入時出現，runner 也只在那時認它：機器的設定跟機器的登入是一組的，藏起來的勾照留卻還生效會讓人看不懂；兩個的 `defaults` 因此寫明 `auth: inherit-login`。說明寫著 Run 會隨機器不同、機器自己的 MCP server 不檢查。Agents 頁的欄位照填的順序排：登入、model、基礎層、Environment、Plugins、MCP servers。
+  - 看板頂上一條紅色橫幅，寫出哪些 agent 有錯、規則不開工，admin 有「Open Agents」。
+  - 存檔時就能看出的錯直接拒絕存檔：`mcpServers` 引用的 `${NAME}` 在 Environment 沒有（`${NAME:-預設}` 放行）。拒絕的訊息留在 Agents 視窗的 Save 旁邊，下次按 Save 或重開才清掉；plugin 不收的 options 只顯示 plugin 自己的那句，不加載入的前綴。
+- 理由：一個 MCP 連不上的 agent 照樣開工，結果是做錯事或做半套，比等人修好更糟；卡片停在原地、看板說明原因，人一眼知道輪到誰。
+- 代價：每次存 Agents 都會起一次各 agent 的 CLI（讀到 init 就砍，D95）。檢查本身失敗（例如網路一時不通）也會擋住那個 agent，直到下一次檢查。
+- 重新檢視：檢查太慢或太常誤擋時；要讓 agent 在檢查失敗時自動重試時。
+
+## D120 agent 要改的 repo 在 Repositories 頁上，tasuki 留 clone、清工作目錄
+
+- 背景：2026-12-02 作者自測時問：agent 怎麼知道要改哪個 GitHub 專案、clone 到哪、每張 item 都 clone 一次不會太慢、做完的資料夾不會越積越肥、ssh 在本機與乾淨的環境都要能用。原本的設計是 engine 完全不碰 git（workspace-and-git.md），每張 item 的 agent 自己 clone，repo 寫在 item 裡；`workspace.cleanup` 寫在文件上但沒有程式讀。
+- 決定：
+  - 多一頁 Repositories（admin，跟 Agents 一樣不進使用者 MCP）：上方是 SSH key 清單（名字加私鑰，照 D106 加密），下方每個 repo 一個名字、網址、登入方式（這台機器的，或清單裡的一把 key）。存在 store 的 `repos`：`{ keys, repos }`。key 跟 repo 分開，是作者看了第一版（一個 repo 貼一把 deploy key）說「ssh key 應該不用每個 repo 設定一次吧」：帳號或機器人帳號的 key 一把就能給所有 repo。不做成「所有 key 都丟給 ssh 去試」：ssh 一把一把試，別的 repo 的 deploy key 先被 GitHub 接受，就被拒絕存取這個 repo，所以 repo 要指名用哪把。私鑰的輸入框是密碼框（比照 token），貼上吃掉的換行由 server 排回去（作者 2026-12-02）。
+  - 一列可以是整個帳號（網址結尾 `/*`）：作者問「github 一百個專案要寫一百次嗎」。帳號存檔時不 clone，prompt 列出 `<名字>/<repo>` 的寫法，agent 呼叫新的 agent tool `open_repository`，engine 才 clone 那一個，放在 `<dataDir>/repos/<名字>/<repo>.git`。不讓 agent 自己 `git clone`：用哪把 key、留一份共用的 clone、同一個 repo 不同時 fetch，都只有 engine 做得到。不在存檔時列出帳號的所有 repo：要打 GitHub 的 API、要 token，換到的只是頁面上看得到清單（作者 2026-12-02）。
+  - plugin 從 git 拉的網址，照網址對到 Repositories 頁有 key 的那一列，用那一列的網址與 key 拉：作者問 private marketplace 能不能用這裡的 ssh key、會不會不直覺。不在 Agents 頁每個 plugin 再選一次 key，那才不直覺；對網址時 https 與 ssh 寫法算同一個地方，大小寫不分。`PluginContext` 因此多一個選填的 `gitAccess(url)`，plugin 拿到的是網址與 ssh 指令，key 本身不進 plugin（作者 2026-12-02）。
+  - engine 留一份 bare clone：`<dataDir>/repos/<名字>.git`，遠端 branch 在 `origin/*`。存檔時（等 fetch 完才回應）、engine 啟動時（背景）、每個 Run 開始前（超過一分鐘沒抓的）fetch，同一個 repo 一次一個。抓不到照存，頁面寫 git 的話，Run 照舊的跑，不擋規則。
+  - Run 的 prompt 在契約後面列出 repo、clone 路徑與預設 branch，叫 agent 在工作目錄開 worktree、不要再 clone；預設的 execute 與 dispatch 範本跟著改。`RunSpec.repos` 是 clone 的資料夾，claude 與 codex 都用 `--add-dir` 讓 agent 寫得進去，env 是 `TASUKI_REPOS`。
+  - 登入：每把 key 寫成 `<dataDir>/repos/keys/<名字>`（600），用它的 repo 設在 clone 自己的 `core.sshCommand`，`IdentitiesOnly=yes`、`StrictHostKeyChecking=accept-new`；worktree 共用這份 config，push 也用它。這台機器的：engine 用自己的環境，runner 多放行 `SSH_AUTH_SOCK`。
+  - 清理：流程的 `roles` 多一個選填的 `done`（預設流程是 `done` 那站，Workflow 頁上選）。engine 每十分鐘找一次沒有存活 Run、在 `done` 那站或 tracker 說不存在（`NotFound`，request 失敗不算）的 item，先把它資料夾裡的 worktree 從 clone 拆掉、刪本地 branch，再刪資料夾；Repositories 頁拿掉的 repo，clone 在上面沒有 worktree 時刪。作者要求「有任何狀況，刪除或其他例外，那東西也該都不見」。Run 結束不刪，rework 要接著用。原本做成 General 頁的 `workspace.cleanup`（`never`／`on-done`），作者問「有需要讓他選嗎」後拿掉：commit 過的在 clone 的 branch 上，Run 的 log 另外留著，`never` 只多留沒 commit 的半成品，沒有要選的理由。文件上原本的 `workspace.cleanup` 欄位一起拿掉。
+  - git 的錯誤訊息取 `fatal:`／`error:` 那行，不取最後一行：最後一行是「Please make sure you have the correct access rights and the repository exists.」這類建議，看不出是哪裡錯。plugin 的 git 來源（D118）是同一個寫法，一起改。
+- 理由：key 跟著 repo 走，不跟著 agent 走：放 agent 的 Environment 要每個 agent 貼一次；放在 Repositories 頁只有一份，存檔時也看得到 repo 抓不抓得到。worktree 共用 clone 的 objects，第二張 item 起只抓差異。clone 放 tasuki 自己的資料夾，不放使用者的，免得 `feature/*` 長在他的 repo、branch 被 worktree 佔住。engine 管「有哪些 repo、連不連得到」，branch、merge、MR 還是 agent 的，「engine 不管 git 策略」的原意不變。
+- 代價：engine 開始執行 git（fetch、worktree prune），機器上要有 git。SSH key 有一份明文在 `dataDir`，跟 `secret.key` 一樣靠檔案權限，agent 跑在同一個使用者底下讀得到，所以給的 key 權限越小越好。存檔要等每個 repo fetch 完，大 repo 第一次會等比較久。`done` 角色選填：store 裡在這之前存的流程沒有它，不會清，要去 Workflow 頁選一次。刪掉的是本地 branch：沒 push 的 commit 跟著沒了，item 收進 done 或被刪就是不要了。
+- 實測（2026-12-02，git 2.x，macOS）：用 build 好的 engine 起在 8799，`PUT /api/repos` 存 `git@github.com:bingeli1379/eli-marketplace.git`（這台機器的 ssh），clone 成 `repos/market.git`，預設 branch `main`，`origin/main` 在；照 prompt 的寫法 `worktree add ... -b feature/TSK-9 origin/main`，對它 `git push --dry-run` 通過 GitHub 的寫入檢查，什麼都沒推上去。只有 `PATH`、`HOME` 的環境下沒有 `SSH_AUTH_SOCK` 也連得上：作者的 `~/.ssh/config` 開了 `UseKeychain`，ssh 直接讀 key 檔。`SSH_AUTH_SOCK` 要的是 key 只在 agent 裡的情況（1Password、硬體金鑰、Linux 上有 passphrase 的 key），這台沒有這種情況，沒驗到。
+- 重新檢視：SSH key 實際 push 驗過之後；要 HTTPS 加 token 時；要讓 engine 判斷 item 用哪個 repo、抓不到就擋規則時；Run 的 log（`<dataDir>/logs`）也要清時。
+
+## D121 agent 在工作目錄跑，repo 給 agent 的說明由 agent 自己讀
+
+- 背景：2026-12-02 作者自測 sdd 時問到。agent 的 cwd 是 item 的工作目錄，repo 是裡面的 worktree。實測 claude 2.1.x：tasuki 不帶 `inheritSettings` 時用 `--setting-sources ''`，repo 的 `.claude/skills` 一個都不會載入；就算拿掉它，cwd 在外層也只有 `--add-dir` 那個 repo 時才載入，讀了 repo 裡的檔案也不會冒出來。CLAUDE.md 這次的小測試看不出有沒有載入，沒有當成根據。midas 這種 repo 把慣例寫在 CLAUDE.md 跟十個 local skill，agent 看不到就不照著寫。
+- 決定：cwd 一律留在工作目錄，單一 repo 跟跨 repo 走同一條路。engine 契約多一條：工作目錄不是 repo，沒有東西替你載入 repo 的說明；動一個 repo 之前，自己讀它的 CLAUDE.md 或 AGENTS.md（根目錄與要改的資料夾），掃過 `.claude/skills/*/SKILL.md` 開頭的名字與描述，要做的事對得上時再讀全文照做。
+- 理由：哪張 item 碰哪些 repo，讀 item 的 agent 才知道，tasuki 在開工前不知道，所以不由 tasuki 先開 worktree 再 `--add-dir`。先看描述、用到才讀全文，跟 Claude Code 自己載 skill 的方式一樣。cwd 不進 repo，sdd 這類 plugin 也一律走它的多 repo 模式，文件放在工作目錄、不進 repo 的 git。
+- 代價：靠文字，agent 可能跳過。repo 的 `.claude/settings.json`（hook、權限）與 `.mcp.json` 用讀的不會生效，要用就寫在 Agents 頁。skill 不會出現在 Skill tool 的清單裡，用 `${CLAUDE_SKILL_DIR}` 的 skill 要 agent 自己換成路徑。
+- 重新檢視：CLI 能在 session 中途加資料夾並載入它的設定時，或常常看到 agent 沒照 repo 的說明做時。
+
+## D122 少一點來回：照推薦答案往下做、回覆並繼續、通知、Activity
+
+- 背景：2026-12-02 作者用 tasuki 配 sdd 跑了一輪，覺得比在終端機累：要一直等、一直回卡片看狀態、回答完還要自己拖回去，留言區又跟右邊的 Runs 重複。終端機順，是因為問跟答都在同一個視窗、即時；看板每來回一次多了等、看、拖三件事。
+- 決定：
+  - 少一關：預設 split 只為真的要人決定的事停下來，推薦答案安全的就照它往下做；回報 succeeded 前留一則「現在 → 改成」，沒人確認過的答案用 🤖 標出來（⚠️ 看起來像警告）。預設流程照舊經過 Split Review，想更快的人把 split 的 succeeded 改到 In Progress（作者自己的流程就是這樣，之後的文件推薦給大膽的人）。
+  - engine 契約多一條：留言是人在看板上、做別的事之間看的，要短，用 markdown：`###` 標題說是什麼，再幾個 bullet；只把要人看或決定的那幾個字加粗，不整行加粗（作者看了第一輪說整行粗體反而看不出重點），不重述 item。
+  - 回覆並繼續：use case `answerItem`。item 最近一個 Run 回報 `needs_input`、把它送到現在這站時，人留言後把它送到那個 Run 的規則現在盯的站，規則再撿起來。用規則的 `watch` 不用 Run 記的 `from`：流程改過之後，Run 記的那站可能已經改名或刪掉（作者問按鈕是不是該跟 Done 一樣照設定取站）。要送去哪由 core 的 `answerTarget` 算，item 詳情帶著 `answerTo`，看板與 MCP 不各算一次；留言先寫，因為規則可能一移過去就認領。不是這樣來的就拒絕，請人自己留言再移；只看「Run 送來的」不夠，成功送進 In Review 的也會冒出按鈕，按了會把做完的工作丟回去（作者自測時看到）。看板在留言框旁多一顆「Answer and send to …」，使用者 MCP 是 `answer_item`。
+  - 通知：看板右上的鈴鐺，每個人自己開，開的時候向瀏覽器要權限。分頁在背景時，item 進到 `handledBy: "person"` 的站、或 agent 要求跑某個呼叫（D107），就發桌面通知，點了打開那張卡。開了通知的分頁在背景每 30 秒讀一次看板（平常背景不讀）。
+  - Activity：卡片詳情的留言只放人跟 agent 講的話；`system` 紀錄（移動、刪附件、engine 接回）跟 Run 合成右邊的一條時間軸，新的在上。engine 在 Run 結束時寫的那則跟 Run 那行講同一件事，不再列；Run 那行多顯示 agent 的 summary。兩邊認那則的方式都取自 core 的 `runReport`。task 詳情沒有 Runs，照舊。
+- 理由：前台省的是每張卡好幾次的等、看、拖，後台只多一個 use case、一顆按鈕與一段前端；通知只用瀏覽器內建的，不加 Slack 這類要設定的東西。照推薦往下做、跳過 Split Review 都是 prompt 與 outcome 的設定，不加程式。
+- 代價：照推薦往下做，錯的推薦要到 In Review 才看得到，重做比先問貴；所以預設流程留著 Split Review。通知只在分頁開著時有，瀏覽器整個關掉就沒有。
+- 重新檢視：團隊要在不開看板時也收到（Slack、email）時；常常 In Review 才發現推薦答錯時。

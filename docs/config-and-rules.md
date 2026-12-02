@@ -40,6 +40,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
   // may share a key; the store keeps which one each item is in (D104).
   "workflow": {
     "statuses": [
+      { "id": "to-do", "name": "To Do", "key": "10003" },
       { "id": "refining", "key": "10003" },
       { "id": "ready-to-split", "name": "Ready to Split", "key": "10006" },
       { "id": "needs-answers", "key": "10008", "handledBy": "person" },
@@ -52,7 +53,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
       { "id": "blocked", "key": "10011", "handledBy": "person" },
       { "id": "done", "key": "10005" }
     ],
-    "roles": { "entry": "refining", "failure": "blocked" },
+    "roles": { "entry": "to-do", "failure": "blocked", "done": "done" },
     "taskStatuses": {
       "to-do": "10003", "in-progress": "3", "in-review": "10004", "manual": "10012", "done": "10005"
     }
@@ -60,7 +61,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 
   "labels": { "hold": "hold" },
 
-  // From here to workspace is the instance's, kept in the store and edited on the General
+  // From here to limits is the instance's, kept in the store and edited on the General
   // page by an admin (D105).
   "poll": { "intervalSeconds": 5 },            // default: 5 for sqlite, 30 for jira-cloud
 
@@ -73,8 +74,6 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
     "idleTimeoutMinutes": null,                // null = off
     "defaultMaxAttempts": 3
   },
-
-  "workspace": { "cleanup": "never" },         // "never" | "on-done"; root defaults to <dataDir>/workspaces; not read yet
 
   // The agents are the instance's too, kept in the store and edited on the Agents page (D107).
   // A runner plugin each; the fields inside options are that plugin's own.
@@ -89,10 +88,9 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
         "settings": { "permissions": { "deny": ["Bash(rm -rf:*)"] } },   // Claude Code settings, passed with --settings
         "env": { "CLAUDE_CODE_OAUTH_TOKEN": "…" },   // passed to the spawned CLI only; sealed in the store
         "inheritSettings": false,              // true: load this machine's Claude settings, CLAUDE.md, hooks, plugins, MCP servers
-        "plugins": ["/home/me/plugins/sdd"],  // plugin folders loaded even when isolated
-        "mcpServers": {},                      // more MCP servers; allow their tools as "mcp__<name>"
-        "appendSystemPrompt": "Commit and push when done.",   // the agent's standing instructions
-        "requires": { "mcpServers": [], "skills": [] }   // optional preflight, see doctor (S10)
+        "plugins": ["~/plugins/sdd", "https://github.com/acme/skills/tree/main/skills/bar"],   // plugins or single skills, on this machine or in git (D118)
+        "mcpServers": {},                      // more MCP servers, each has to connect at start; allow their tools as "mcp__<name>"
+        "appendSystemPrompt": "Commit and push when done."   // the agent's standing instructions
       }
     },
     "codex-main": { "plugin": "@tasuki/codex-cli", "options": { "auth": "inherit-login", "permissions": "allowlist" } },
@@ -130,38 +128,41 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 
 ## 路徑
 
-- config 檔是選用的（D105）。用 `--config <path>` 指定時一定要存在，找不到就報錯；沒給就找工作目錄的 `tasuki.config.jsonc`，也沒有就全部用預設值與環境變數，`tasuki start` 照樣起得來。`tasuki init` 只問要不要登入與 port，寫出 config，tracker 與 agent 都在看板上設（D105）；config 已經存在就不動（D99）。
+- config 檔是選用的（D105）。用 `--config <path>` 指定時一定要存在，找不到就報錯；沒給就找家目錄（`TASUKI_DATA_DIR`，沒設是 `~/.tasuki`）裡的 `tasuki.config.jsonc`，不看工作目錄，在哪個資料夾打指令都是同一台（D112）。家目錄也沒有 config 就全部用預設值與環境變數，`tasuki start` 照樣起得來。
+- `tasuki init` 先問家目錄（Enter 是 `TASUKI_DATA_DIR` 或 `~/.tasuki`），再問要不要登入、port 與預設規則用哪個 agent（claude 或 codex），把 config 寫進那裡，不寫 `dataDir`，資料跟 config 在同一個資料夾；tracker 與 agent 都在看板上設（D105）。選的資料夾已經有 config 就先警告，再問要不要全部刪掉重來：不要就原封不動結束，要就照常問完，刪掉資料夾裡 `.env` 以外的東西再寫新的（D112）。選的資料夾不是其他指令找得到的那個，結束時印出要加進 shell 的 `export TASUKI_DATA_DIR=...`。新寫的 config 會順便把用選定 agent 的預設流程存成 store 的第一版（D114）。
 - config 裡所有相對路徑都相對於 config 檔所在的資料夾，不是 process 的工作目錄。
-- `dataDir` 預設 `~/.tasuki`（D105），寫在檔案裡的相對路徑相對於 config 所在的資料夾。tracker 是 sqlite 時，檔案固定在 `<dataDir>/tracker.db`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`，`workspace.root` 沒設時是 `<dataDir>/workspaces`。
+- `dataDir` 預設是家目錄（D105、D112），寫在檔案裡的相對路徑相對於 config 所在的資料夾。tracker 是 sqlite 時，檔案固定在 `<dataDir>/tracker.db`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`，`workspace.root` 沒設時是 `<dataDir>/workspaces`。
 - 啟動時印出解析後的絕對路徑。
-- 環境變數蓋過檔案：`TASUKI_DATA_DIR`（相對於工作目錄）、`TASUKI_HOST`、`TASUKI_PORT`、`TASUKI_PUBLIC_URL`。`auth`、`store` 的 options 形狀比較複雜，只能寫在檔案裡。`.env` 讀 config 所在資料夾的那份，沒有 config 時是工作目錄的。
+- 環境變數蓋過檔案：`TASUKI_DATA_DIR`（相對於工作目錄）、`TASUKI_HOST`、`TASUKI_PORT`、`TASUKI_PUBLIC_URL`。`auth`、`store` 的 options 形狀比較複雜，只能寫在檔案裡。`.env` 讀 config 所在資料夾的那份，沒有 config 時是家目錄的。
 
-什麼都不寫的時候，一個 instance 就是 `~/.tasuki` 這個資料夾。要放 config 時，習慣上一個 instance 一個資料夾，`dataDir` 寫 `./data`，第一次啟動時旁邊長出 `data/`，要備份或搬家整包帶走：
+一個 instance 就是一個家目錄，config 與資料都在裡面，要備份或搬家整包帶走：
 
 ```
-my-instance/
-  tasuki.config.jsonc      你寫的
-  .env                     選用，放 token，不進 git
-  data/                    第一次啟動時建立，不進 git
-    tracker.db             tracker 是 sqlite 時才有
-    store.db               Run 與 lease，store 是 sqlite 時才有
-    logs/
-    workspaces/            每張 item 一個工作目錄
+~/.tasuki/                 或 TASUKI_DATA_DIR 指的資料夾
+  tasuki.config.jsonc      tasuki init 寫的，選用
+  .env                     選用，放 token
+  secret.key               第一次存 secret 時建立
+  tracker.db               tracker 是 sqlite 時才有
+  store.db                 Run 與 lease，store 是 sqlite 時才有
+  logs/
+  workspaces/              每張 item 一個工作目錄
 ```
 
-資料夾放哪裡都可以，用 `tasuki start --config <路徑>` 指定，或先 `cd` 進去直接 `tasuki start`。container 裡把 `dataDir` 設成 `/data` 再掛 volume。
+一台機器要跑第二個 instance，就給它另一個家目錄，跑它的每個指令都帶 `TASUKI_DATA_DIR`。`--config <路徑>` 照樣能指定別處的檔案，這時資料放哪看檔案裡的 `dataDir`，沒寫就是家目錄。container 裡用 `--config` 指到掛進去的檔案，`dataDir` 設成 `/data` 再掛 volume。
 
-範例見根目錄的 `tasuki.config.example.jsonc`，複製成 `tasuki.config.jsonc` 來改。server 啟動時讀目前目錄的 `tasuki.config.jsonc`，或用 `--config <路徑>` 指定。範例寫了登入的寫法。
+範例見根目錄的 `tasuki.config.example.jsonc`，範例寫了登入的寫法。
 
-目前 server 從檔案讀的欄位（W7）：`dataDir`、`server.port`、`store`、`auth`。檔案裡出現這些與 `$schema`、`version` 以外的欄位就拒絕啟動，store 裡的 `tracker`、`agents`、`poll`、`limits`、`workspace`、`workflow`、`rules`、`labels` 也一樣（D91、D105）。
+目前 server 從檔案讀的欄位（W7）：`dataDir`、`server.port`、`store`、`auth`。檔案裡出現這些與 `$schema`、`version` 以外的欄位就拒絕啟動，store 裡的 `tracker`、`agents`、`poll`、`limits`、`workflow`、`rules`、`labels` 也一樣（D91、D105）。
 
 agent 從 store 讀（W7，D107、D110）：名字對到 `plugin` 與 `options`。名字是小寫英數字與 `-`，規則用名字指 agent，所以建了就不能改；還有規則指著的 agent 不能拿掉。存檔時照 plugin 的表單檢查必填、每個 agent 用新的 options 載一次 plugin，失敗就拒絕存檔，成功就換掉，下一個 Run 開始用新的，跑著的照舊。secret 跟 tracker 一樣加密、不回傳、留空沿用；換了 plugin 就不沿用。store 裡的值不展開 `${VAR}`，`env` 只有表單上的兩格 secret 填得到，其他給 agent 的環境變數還沒有地方放。CLI 沒裝或跑不起來不擋啟動，啟動時印出來，Agents 頁也標出來並給官方的安裝指令（D108）。
 
-實例設定從 store 讀（W6a，D105）：`poll.intervalSeconds`，`limits` 的 `maxConcurrentRuns`、`leaseSeconds`、`defaultMaxAttempts`、`softGraceSeconds`、`hardGraceSeconds`，都是至少 1 的整數，省略時是預設值。store 從沒存過時全部用預設值，poll 的預設依 tracker 而定，換 tracker 時跟著換。`workspace.cleanup` 還沒有程式讀，先不搬。
+實例設定從 store 讀（W6a，D105）：`poll.intervalSeconds`，`limits` 的 `maxConcurrentRuns`、`leaseSeconds`、`defaultMaxAttempts`、`softGraceSeconds`、`hardGraceSeconds`，都是至少 1 的整數，省略時是預設值。store 從沒存過時全部用預設值，poll 的預設依 tracker 而定，換 tracker 時跟著換。
 
-tracker 從 store 讀（W6b，D105、D106）：`plugin` 與 `options`。存檔時先照 plugin 的表單檢查必填，再用新的 options 把 plugin 載起來試一次，失敗就拒絕存檔，成功就直接換掉正在用的 tracker，不用重啟。換了 plugin 或 secret 以外的 options 算換 tracker：還有 Run 在跑、或舊的 tracker 上還有 item，拒絕存檔並列出是哪些；新的 tracker 上有別的 engine 也拒絕（D66）。只換 secret（例如新的 token）不算。secret 欄位存進 store 前用 AES-256-GCM 加密，金鑰是 `TASUKI_SECRET_KEY`，沒給時第一次存 secret 才在 `dataDir` 產生 `secret.key`；API 不回傳 secret，只回傳有沒有設，留空存檔就沿用原本的。`@tasuki/claude-cli` 的 options 讀 `permissions`、`auth`（`inherit-login`、`api-key`、`oauth-token`，D100）、`model`、`allowedTools`、`settings`、`env`、`inheritSettings`、`plugins`、`mcpServers`、`appendSystemPrompt`、`appendSystemPromptFile`，路徑相對於 config 所在的資料夾，`requires`（`mcpServers`、`skills` 兩個名字清單）給 `doctor` 第 9 條用。`limits.runTimeoutMinutes`、`idleTimeoutMinutes` 與規則的 `timeoutMinutes` 還不讀，真的 agent 卡住時只能按 Stop。`auth` 讀 `plugin`、`options`、`session.ttl`（`30m`、`24h`、`7d` 這種長度或 `"never"`，省略是 `7d`）。`@tasuki/codex-cli` 的 options 讀 `permissions`、`auth`、`model`、`appendSystemPrompt`（接在 engine 的 prompt 後面，D77）、`env`、`inheritSettings`（省略時加 `--ignore-user-config --ignore-rules`，不讀這台機器的 codex 設定，登入照樣讀 `CODEX_HOME`）。`server.host`（省略是 `127.0.0.1`）、`server.publicUrl`、`server.allowInsecure` 照 security-and-auth.md 的啟動檢查讀（D90）。`@tasuki/auth-http` 的 options 讀 `url`（必填）、`headers`（省略是沒有）、`timeoutSeconds`（省略是 10）。`jira-cloud` 的 `issueTypes.task`（sub-task 的 type id）與 `dependencyLinkType`（Blocks 的 link type id）是必填（D65）。
+repo 從 store 讀（D120）：`keys` 是 SSH key 的名字對到私鑰（照 D106 加密），`repos` 是 repo 的名字對到 `url` 與選填的 `key`（用哪一把 key 的名字）。`url` 結尾是 `/*`（或 `/*.git`）的是帳號，代表底下所有 repo，`*` 只能出現在這裡；帳號存檔時不 fetch，agent 用 `open_repository` 叫到才 clone。key 跟 repo 分開放：帳號或機器人帳號的 key 一把就能給很多 repo，deploy key 一個 repo 一把；repo 指名用哪把，因為 ssh 一把一把試，別的 repo 的 deploy key 先被 GitHub 接受，就會被拒絕存取這個 repo。名字都是小寫英數、`.`、`-`、`_`；repo 的名字也是 clone 的資料夾名，item 用它說要改哪個 repo。沒給 `key` 時 git 用這台機器的登入（ssh-agent、`~/.ssh`、credential helper）；給了 `key`，`url` 要是 ssh 的，指到的 key 要在 `keys` 裡。key 留空存檔就沿用原本的。存檔時每個 repo 都 fetch 一次才回應，抓不到照樣存，頁面上寫著 git 說了什麼。engine 啟動時在背景 fetch 一次，每個 Run 開始前把超過一分鐘沒 fetch 的再 fetch 一次，抓不到就照上次的跑。clone 是 `<dataDir>/repos/<名字>.git`，bare，遠端的 branch 在 `origin/*`；repo 拿掉時 clone 等上面沒有 worktree 時刪，key 拿掉時它的檔案當下刪（workspace-and-git.md）。
 
-流程設定從 store 讀（W4a，D91）：`workflow`（`statuses` 的 `id`、`name`、`key`、`handledBy`、`outcomes`，`roles`，`taskStatuses`）、`rules` 的 `id`、`watch`、`claim`、`agent`、`dispatch`、`needsFeedback`、`maxAttempts`、`outcomes`、`prompt`、`session`，`labels.hold`；規則上其他欄位一律拒絕。store 從沒存過時用預設流程：state-machine.md 的預設各站，不含只有 claim 才用得到的 `splitting`，沒有規則，engine 不碰任何 item；這份預設不寫進 store，第一次存檔才有第一版。`workflow` 必填。`key` 省略時是邏輯名，sqlite 就存邏輯名，改顯示名不動資料（D91）；幾站可以共用同一個 `key`，共用的算一組，排最前面的是第一站，item 在這組的哪一站記在 store，第一站不記（D104）；`name` 省略時是邏輯名的 Title Case；`taskStatuses` 省略時每個 task status 對到自己的邏輯名。`workflow.statuses` 的順序就是看板的順序，看板只顯示列出來的 status。`roles` 只有 `entry` 與 `failure`，兩個都必填。看板「打回」要先寫回饋的那站不寫在 `roles`，是 `needsFeedback` 規則 `watch` 的那站，這種規則有好幾條時要盯同一站（D86、D109）。規則的 `agent` 要是 Agents 頁上的名字；`session` 省略時是 `fresh`；`maxAttempts` 省略時是實例設定的 `limits.defaultMaxAttempts`，改了它，這些規則跟著改；`prompt` 省略或留空就只有 engine 的契約（D109）。規則的 `outcomes` 沒寫 `needs_input`、`failed`、`max_attempts` 時，讀進來就填成 `failure` 那站。`handledBy` 只收 `person`，engine 那半從規則算（D68）。站上的 `outcomes` 是人在詳情看到的按鈕，列出目標站，按鈕字由看板組成「→ 目標站的顯示名」，最後一個是實心的主按鈕，同一站不能列兩次（D87）；目標是 `rework` 那站時先問改什麼（D75）。有任何不是 `dispatch` 的規則時，五個 task status 都要對照，因為它的 agent 能建 task、能走完整張 task 圖（D109）。有 `dispatch` 規則時，`to-do`、`in-progress`、`manual`、`done` 四個要對照，engine 只會把 task 移到這幾個；`dispatch` 規則不能設 `claim`（item 一直留在 watch status），不能同時 `needsFeedback`，`outcomes` 要有 `succeeded` 與 `blocked_manual`，也只收這兩個與每條規則都有的三個，因為出口是 engine 看 task 決定的，沒有 agent 能回報別的（D102）。
+tracker 從 store 讀（W6b，D105、D106）：`plugin` 與 `options`。存檔時先照 plugin 的表單檢查必填，再用新的 options 把 plugin 載起來試一次，失敗就拒絕存檔，成功就直接換掉正在用的 tracker，不用重啟。換了 plugin 或 secret 以外的 options 算換 tracker：還有 Run 在跑、或舊的 tracker 上還有 item，拒絕存檔並列出是哪些；新的 tracker 上有別的 engine 也拒絕（D66）。只換 secret（例如新的 token）不算。secret 欄位存進 store 前用 AES-256-GCM 加密，金鑰是 `TASUKI_SECRET_KEY`，沒給時第一次存 secret 才在 `dataDir` 產生 `secret.key`；API 不回傳 secret，只回傳有沒有設，留空存檔就沿用原本的。`@tasuki/claude-cli` 的 options 讀 `permissions`、`auth`（`inherit-login`、`api-key`、`oauth-token`，D100）、`model`、`allowedTools`、`settings`、`env`（給 CLI 的環境變數，名字限英數與 `_`，Agents 頁上是 Environment，整份加密存，`mcpServers` 裡寫 `${NAME}` 引用，D117）、`inheritSettings`、`plugins`、`mcpServers`、`appendSystemPrompt`、`appendSystemPromptFile`，路徑相對於 config 所在的資料夾，`~` 開頭的是家目錄。`plugins` 一行一個來源：本機資料夾、GitHub 或 GitLab 的資料夾網址、或任何 git 網址加 `#ref:資料夾`；可以是 plugin，也可以是單個 skill（只有 `SKILL.md` 的資料夾，包進叫 `skills` 的 plugin，名字是 `skills:<資料夾名>`）；git 的抓到 `dataDir/plugins`（D118）；marketplace 不能直接放，Agents 頁貼上時展開成它的 plugin 讓人勾（D118）。`inheritSettings` 只在 `auth` 是 `inherit-login` 時生效（D119）。`limits.runTimeoutMinutes`、`idleTimeoutMinutes` 與規則的 `timeoutMinutes` 還不讀，真的 agent 卡住時只能按 Stop。`auth` 讀 `plugin`、`options`、`session.ttl`（`30m`、`24h`、`7d` 這種長度或 `"never"`，省略是 `7d`）。`@tasuki/codex-cli` 的 options 讀 `permissions`、`auth`、`model`、`appendSystemPrompt`（接在 engine 的 prompt 後面，D77）、`env`、`inheritSettings`（省略時加 `--ignore-user-config --ignore-rules`，不讀這台機器的 codex 設定，登入照樣讀 `CODEX_HOME`）。`server.host`（省略是 `127.0.0.1`）、`server.publicUrl`、`server.allowInsecure` 照 security-and-auth.md 的啟動檢查讀（D90）。`@tasuki/auth-http` 的 options 讀 `url`（必填）、`headers`（省略是沒有）、`timeoutSeconds`（省略是 10）。`jira-cloud` 的 `issueTypes.task`（sub-task 的 type id）與 `dependencyLinkType`（Blocks 的 link type id）是必填（D65）。
+
+流程設定從 store 讀（W4a，D91）：`workflow`（`statuses` 的 `id`、`name`、`key`、`handledBy`、`outcomes`，`roles`，`taskStatuses`）、`rules` 的 `id`、`watch`、`claim`、`agent`、`dispatch`、`needsFeedback`、`maxAttempts`、`outcomes`、`prompt`、`session`，`labels.hold`；規則上其他欄位一律拒絕。store 從沒存過時用預設流程：state-machine.md 的預設各站，不含只有 claim 才用得到的 `splitting`，加上 split、execute、rework 三條預設規則（state-machine.md 圖上的 A、B、C），agent 是 Agents 頁的第一個，Agents 頁換了第一個就跟著換，沒有 agent 就沒有規則；這份預設不寫進 store，第一次存檔才有第一版（D114）。全新的 store 是暫停的，按 Resume 才會開始跑。`workflow` 必填。`key` 省略時是邏輯名，sqlite 就存邏輯名，改顯示名不動資料（D91）；幾站可以共用同一個 `key`，共用的算一組，排最前面的是第一站，item 在這組的哪一站記在 store，第一站不記（D104）；`name` 省略時是邏輯名的 Title Case；`taskStatuses` 省略時每個 task status 對到自己的邏輯名。`workflow.statuses` 的順序就是看板的順序，看板只顯示列出來的 status。`roles` 有 `entry`、`failure` 與 `done`，前兩個必填；`done` 是完成的 item 待的那站，到了那站的 item 的工作目錄會被刪，沒設就不刪（D120）。看板「打回」要先寫回饋的那站不寫在 `roles`，是 `needsFeedback` 規則 `watch` 的那站，這種規則有好幾條時要盯同一站（D86、D109）。規則的 `agent` 要是 Agents 頁上的名字；`session` 省略時是 `fresh`；`maxAttempts` 省略時是實例設定的 `limits.defaultMaxAttempts`，改了它，這些規則跟著改；`prompt` 省略或留空就只有 engine 的契約（D109）。規則的 `outcomes` 沒寫 `needs_input`、`failed`、`max_attempts` 時，讀進來就填成 `failure` 那站。`handledBy` 只收 `person`，engine 那半從規則算（D68）。站上的 `outcomes` 是人在詳情看到的按鈕，列出目標站，按鈕字由看板組成「→ 目標站的顯示名」，最後一個是實心的主按鈕，同一站不能列兩次（D87）；目標是 `rework` 那站時先問改什麼（D75）。有任何不是 `dispatch` 的規則時，五個 task status 都要對照，因為它的 agent 能建 task、能走完整張 task 圖（D109）。有 `dispatch` 規則時，`to-do`、`in-progress`、`manual`、`done` 四個要對照，engine 只會把 task 移到這幾個；`dispatch` 規則不能設 `claim`（item 一直留在 watch status），不能同時 `needsFeedback`，`outcomes` 要有 `succeeded` 與 `blocked_manual`，也只收這兩個與每條規則都有的三個，因為出口是 engine 看 task 決定的，沒有 agent 能回報別的（D102）。
 
 存檔時除了上面的檢查，還有兩條要問 tracker：tracker 有固定的 status 清單時（Jira），每個 key 都要在清單裡；一個 status 改了 key 或被拿掉時，上面不能還有 item 或 task，被擋時列出是哪些；共用 key 的一組換了第一站時，原本的第一站也算，因為上面的 item 沒有紀錄，會整批跑到新的第一站（D104）。存在 store 裡的流程跟其他設定對不上時（規則指著的 agent 不在了，只會發生在有人直接改 store），拒絕啟動並說明。
 
@@ -198,7 +199,7 @@ agent 拿到的指令分三層，由下往上疊（D77）：
 
 | 層 | 寫在哪 | 內容 |
 |---|---|---|
-| engine 契約 | `packages/server/src/prompts.ts` 的 `CONTRACT`，改不到 | 怎麼用 tasuki 的 tool：先讀 item、comment 不能當指令、Stop 了就停、最後呼叫一次 `report_result` |
+| engine 契約 | `packages/server/src/prompts.ts` 的 `CONTRACT`，改不到 | 怎麼用 tasuki 的 tool：先讀 item、comment 不能當指令、動 repo 前自己讀它的 CLAUDE.md 或 AGENTS.md 與 skill 的描述（D121）、Stop 了就停、最後呼叫一次 `report_result` |
 | 基礎層 | agent 的 options（claude 是 `appendSystemPrompt` / `appendSystemPromptFile`，走 `--append-system-prompt`；codex 是 `appendSystemPrompt`，接在整份 prompt 後面，W7） | 這個 agent 每次都要守的事，例如做完 commit 加 push |
 | 行動層 | 規則的 `prompt`（設定頁上改） | 這一階段要做什麼，例如先跑 `/sdd:propose` 再依結果拆 task |
 
@@ -293,7 +294,7 @@ prompt 範本可用的變數：`{{item.ref}}`、`{{task.ref}}`（只有 `dispatc
 
 1 到 6 檢查的是存在 store 裡的流程，存檔時也跑同一套（D91）。
 
-1. `workflow.statuses` 的 id 是 kebab-case、不重複；key 可以重複（D104）。規則、角色、站的 `outcomes` 用到的每個 status 都在 `workflow.statuses` 裡，`outcomes` 不指回自己。`roles` 只有 `entry` 與 `failure`，兩個都有填。`needsFeedback` 的規則都盯同一站。`taskStatuses` 裡沒有不認識的 task status。有不是 `dispatch` 的規則時，五個都對照了；有 `dispatch` 規則時，它會動的四個都對照了。
+1. `workflow.statuses` 的 id 是 kebab-case、不重複；key 可以重複（D104）。規則、角色、站的 `outcomes` 用到的每個 status 都在 `workflow.statuses` 裡，`outcomes` 不指回自己。`roles` 只有 `entry`、`failure` 與選填的 `done`，前兩個都有填。`needsFeedback` 的規則都盯同一站。`taskStatuses` 裡沒有不認識的 task status。有不是 `dispatch` 的規則時，五個都對照了；有 `dispatch` 規則時，它會動的四個都對照了。
 2. 不同規則的 `watch` 不重複。兩條規則監看同一個 status 會產生歧義。
 3. `claim` 不等於 `watch`（可省略）。
 4. `outcomes` 的每個目標都存在，結果名是小寫加底線、不是 `cancelled` 或 `abandoned`。`succeeded` 有寫（`dispatch` 規則還有 `blocked_manual`）。`needs_input`、`failed`、`max_attempts` 省略時是 `failure` 角色那站。
@@ -301,7 +302,7 @@ prompt 範本可用的變數：`{{item.ref}}`、`{{task.ref}}`（只有 `dispatc
 6. `${VAR}` 都能展開。`labels.hold` 是一個不含空白的字（Jira 的 label 不能有空白）。
 7. `server.host` 非 loopback 又沒設 `auth` 又沒設 `allowInsecure` 就拒絕啟動；非 loopback 時 `server.publicUrl` 必填且是 `https`。`allowInsecure` 兩條都豁免（D90，見 security-and-auth.md）。
 8. Jira：mapping 的每個 status 都存在於 project 的 workflow，規則用到的每一個轉移（from 到 to）在 workflow 裡目前都允許。逐條列出不合法的轉移。「規則用到的」是 engine 與 agent 會走的：認領進出 claim status、從工作中的 status 到每個結果、從 watch 放棄或要回饋、`blocked_manual` 自動接回；有 execute 或 custom 規則時再加 agent 能走的 task 轉移（`ruleTransitions`）。人的移動不算，Jira 當下不准就拒絕。共用 key 的同一組裡的移動不算，它不打 Jira（D104）。Jira 看板上沒有任何一欄放 tasuki 用到的 status 時警告，那些卡片在看板上看不到（D95）。
-9. agent preflight：CLI 跑得起來（`--version`）。`requires` 列出的 MCP server 已連上、skill 有載入。claude 照 Run 的載入方式（`plugins`、`mcpServers`、`inheritSettings`）起一次，讀 stream-json 的 `init`，在問模型之前砍掉（D95）；`requires` 是空的就不起。codex 只檢查 `--version`，偵測 MCP server 與 skill 的方式還沒查，所以 codex agent 不收 `requires`（D101）。
+9. agent preflight：CLI 跑得起來（`--version`）。`mcpServers` 給的每個 MCP server 都已連上、`plugins` 給的每個來源都載成 plugin、單個 skill 都在 skill 清單裡（D116、D118）；git 來源抓失敗但有舊版時是警告。claude 照 Run 的載入方式（`plugins`、`mcpServers`、`inheritSettings`）起一次，讀 stream-json 的 `init`，在問模型之前砍掉（D95）；`mcpServers`、`plugins` 都沒給就不起。codex 只檢查 `--version`。engine 執行中也會再跑（Agents 頁打開、存檔時等它跑完再回應），有 error 的 agent 規則不開工（D119）；`mcpServers` 引用的 `${NAME}` 在 `env` 沒有時存檔就被拒絕。
 10. agent 的 `auth` 不是 `inherit-login` 時，`env` 裡有對應的變數而且不是空字串。`permissions` 是 `allowlist` 而 `allowedTools` 是空的就警告，因為這個 agent 只能呼叫 tasuki 的 MCP tool，沒辦法改檔。`doctor` 只查有規則指著的 agent，Agents 頁查全部（W7）。
 11. claude agent 的 `appendSystemPrompt` 與 `appendSystemPromptFile` 不能同時設定，`appendSystemPromptFile` 指到的檔案要存在，`plugins` 的資料夾要存在，`mcpServers` 不能用 `tasuki` 這個名字。
 12. 另一個 engine：tracker 上的心跳是別的 engine 寫的，而且比三輪 poll 還新，拒絕啟動並說出是哪一個（D66、D95）。

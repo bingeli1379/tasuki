@@ -45,4 +45,8 @@ export const TRACKER_MIGRATIONS: readonly string[] = [
   // row out again; a counter never goes back.
   `CREATE TABLE ref_counter (last INTEGER NOT NULL);
   INSERT INTO ref_counter SELECT COALESCE(MAX(rowid), 0) FROM work_unit;`,
+  // D115: the order items are listed in, set by a person; a new one goes last. Existing ones
+  // keep the order they were created in.
+  `ALTER TABLE work_unit ADD COLUMN rank REAL;
+  UPDATE work_unit SET rank = rowid WHERE kind = 'item';`,
 ]

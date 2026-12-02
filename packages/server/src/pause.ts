@@ -1,5 +1,6 @@
 import { pauseEngine, resumeEngine, type Clock } from '@tasuki/core'
 import { loadConfig } from './config'
+import { defaultFlow } from './flow'
 import { loadStore, NO_STATUSES } from './plugin-loader'
 
 async function storeOf(configPath: string | undefined, clock: Clock) {
@@ -22,6 +23,19 @@ export async function pauseCommand(
   const stopped = await pauseEngine(await storeOf(configPath, clock), kill)
   console.log('paused: no new Run starts until tasuki resume')
   if (kill) console.log(`stopping ${stopped.length} running Runs: ${stopped.join(', ') || 'none'}`)
+}
+
+// `tasuki init`: the first saved flow is the default one on the agent picked (D114), unless
+// the store already has a flow. Returns whether it saved.
+export async function seedFlow(
+  configPath: string | undefined,
+  clock: Clock,
+  agent: string,
+): Promise<boolean> {
+  const store = await storeOf(configPath, clock)
+  if ((await store.latestSettings('flow')) !== undefined) return false
+  await store.saveSettings('flow', undefined, defaultFlow(agent), 'tasuki init')
+  return true
 }
 
 export async function resumeCommand(configPath: string | undefined, clock: Clock): Promise<void> {

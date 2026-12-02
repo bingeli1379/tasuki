@@ -297,7 +297,15 @@ async function reset(): Promise<void> {
           >
             <h3 class="font-semibold">Add people</h3>
             <UFormField label="Usernames" hint="One per line, as they sign in to the company">
-              <UTextarea v-model="pasted" :rows="5" autoresize autofocus class="w-full" />
+              <UTextarea
+                v-model="pasted"
+                :rows="5"
+                autoresize
+                :ui="{ base: 'resize-y' }"
+                :maxrows="10"
+                autofocus
+                class="w-full"
+              />
             </UFormField>
             <UFormField label="Access">
               <USelect v-model="pastedAccess" :items="ACCESS" class="w-full" />

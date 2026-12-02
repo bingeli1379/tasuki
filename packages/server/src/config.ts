@@ -50,7 +50,7 @@ const isObject = (value: unknown): value is Raw =>
 
 function pluginRef(value: unknown, path: string): PluginRef {
   if (!isObject(value) || typeof value['plugin'] !== 'string')
-    throw new Error(`config ${path}.plugin must be a package name`)
+    throw new Error(`config ${path}.plugin must be a package name or a folder`)
   return { plugin: value['plugin'], options: value['options'] ?? {} }
 }
 
@@ -118,10 +118,23 @@ function expandEnv(value: unknown, path: string): unknown {
   return value
 }
 
-// path: the --config given, which has to exist. Without one, tasuki.config.jsonc in the
-// working directory when there is one, and nothing but defaults and the environment when not.
+// The folder an instance lives in: its config and, unless the file says otherwise, its data.
+// The same one wherever a command is typed (D112).
+export function tasukiHome(): string {
+  const v = process.env[ENV.dataDir]
+  return v === undefined || v === '' ? join(homedir(), '.tasuki') : resolve(v)
+}
+
+export const configFileIn = (home: string): string => join(home, FILE)
+
+// A path typed on a page or at a prompt never went through a shell, so ~ is still literal.
+export const expandHome = (path: string): string =>
+  path === '~' || path.startsWith('~/') ? homedir() + path.slice(1) : path
+
+// path: the --config given, which has to exist. Without one, tasuki.config.jsonc in
+// tasukiHome() when there is one, and nothing but defaults and the environment when not.
 export function loadConfig(path?: string, workingDir: string = process.cwd()): Config {
-  const file = resolve(workingDir, path ?? FILE)
+  const file = path === undefined ? configFileIn(tasukiHome()) : resolve(workingDir, path)
   const hasFile = existsSync(file)
   if (path !== undefined && !hasFile) throw new Error(`config file not found: ${file}`)
   const configDir = dirname(file)
@@ -149,13 +162,10 @@ export function loadConfig(path?: string, workingDir: string = process.cwd()): C
       `${envPort === undefined ? 'config server.port' : ENV.port} must be a port number`,
     )
   const store = pluginRef(raw['store'] ?? { plugin: '@tasuki/sqlite' }, 'store')
-  const envDataDir = fromEnv(ENV.dataDir)
   const dataDir =
-    envDataDir !== undefined
-      ? resolve(envDataDir)
-      : typeof raw['dataDir'] === 'string'
-        ? resolve(configDir, raw['dataDir'])
-        : join(homedir(), '.tasuki')
+    fromEnv(ENV.dataDir) === undefined && typeof raw['dataDir'] === 'string'
+      ? resolve(configDir, raw['dataDir'])
+      : tasukiHome()
 
   return {
     configDir,

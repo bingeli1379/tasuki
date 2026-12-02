@@ -61,6 +61,7 @@ describe('getItem', () => {
         liveRuns: () => Promise.resolve([onTask, { ...onTask, target: 'Y-2', item: 'Y-1' }]),
       }),
       'X-1',
+      [],
     )
     expect(detail).toEqual({
       item,
@@ -81,6 +82,7 @@ describe('getItem', () => {
         trackerStub({ get: () => Promise.reject(new NotFound('X-9 does not exist')) }),
         storeStub({}),
         'X-9',
+        [],
       ),
     ).rejects.toBeInstanceOf(NotFound)
   })

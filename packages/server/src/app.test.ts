@@ -20,10 +20,10 @@ import type { LiveTracker } from './tracker-settings'
 
 // The Tracker page is tested on its own; these pin the tracker they are handed.
 const PINNED = {} as LiveTracker
-const AGENTS = {} as LiveAgents
+const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 const APPROVALS = createApprovals({ now: () => new Date() }, async () => {})
 import { createApp } from './app'
-import { createLiveFlow, DEFAULT_FLOW, loadFlow } from './flow'
+import { createLiveFlow, DEFAULT_FLOW, defaultFlow, loadFlow } from './flow'
 import { TEMPLATES } from './prompts'
 import { createRunTokens } from './run-tokens'
 
@@ -426,7 +426,9 @@ describe("MCP for the user's AI client", () => {
       'list_board',
       'create_item',
       'move_item',
+      'rank_item',
       'request_rework',
+      'answer_item',
       'hold_item',
       'release_item',
       'stop_run',
@@ -516,6 +518,48 @@ describe("MCP for the user's AI client", () => {
     expect(text(stale)).toContain(`${item.ref} is in ready-to-split, not refining`)
   })
 
+  it('orders the cards in a column, the same through the tool and the board (D115)', async () => {
+    // One app for both, so the board's call and the tool's reach the same tracker.
+    const app = appWith()
+    const client = new Client({ name: 'test', version: '0' })
+    await client.connect(
+      new StreamableHTTPClientTransport(new URL('http://localhost/mcp'), {
+        fetch: (url, init) => Promise.resolve(app.request(String(url), init)),
+      }),
+    )
+    const create = async (title: string) =>
+      (
+        JSON.parse(
+          text(await client.callTool({ name: 'create_item', arguments: { title } })),
+        ) as WorkUnit
+      ).ref
+    const [a, b, c] = [await create('a'), await create('b'), await create('c')]
+    const order = async (): Promise<string[]> =>
+      (
+        JSON.parse(text(await client.callTool({ name: 'list_board', arguments: {} }))) as {
+          columns: { items: { ref: string }[] }[]
+        }
+      ).columns
+        .flatMap((col) => col.items.map((i) => i.ref))
+        .filter((r) => [a, b, c].includes(r))
+    expect(await order()).toEqual([a, b, c])
+    await client.callTool({ name: 'rank_item', arguments: { ref: c, before: a } })
+    expect(await order()).toEqual([c, a, b])
+    const res = await app.request(`/api/items/${a}/rank`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ after: b }),
+    })
+    expect(res.status).toBe(200)
+    expect(await order()).toEqual([c, b, a])
+    const both = await client.callTool({
+      name: 'rank_item',
+      arguments: { ref: a, before: b, after: c },
+    })
+    expect(both.isError).toBe(true)
+    expect(text(both)).toContain('give exactly one of before and after')
+  })
+
   it('reads, edits and comments on an item, and hands an image back as an image', async () => {
     const client = await connect()
     const item = JSON.parse(
@@ -596,15 +640,16 @@ describe('the flow settings (D91)', () => {
       body: JSON.stringify({ ...(version === undefined ? {} : { version }), flow }),
     })
   const stations = DEFAULT_FLOW['workflow'] as { statuses: { id: string; name: string }[] }
-  const withStations = (statuses: unknown[], entry = 'refining') => ({
+  const withStations = (statuses: unknown[], entry = 'to-do') => ({
     ...DEFAULT_FLOW,
-    workflow: { ...stations, statuses, roles: { entry, failure: 'blocked' } },
+    workflow: { ...stations, statuses, roles: { entry, failure: 'blocked', done: 'done' } },
   })
 
   it('starts on the default, never saved, with what the form picks from', async () => {
     const { app } = await setup()
     expect(await (await app.request('/api/flow')).json()).toEqual({
-      flow: DEFAULT_FLOW,
+      // The default rules run on the first agent (D114).
+      flow: defaultFlow('fake'),
       agents: ['fake'],
       defaultMaxAttempts: 3,
       // What a new rule starts from on the page (D109).

@@ -351,7 +351,14 @@ const authorOf = (c: Comment): string =>
             <h3 id="task-comments-heading" class="text-sm font-medium">Comments</h3>
             <form class="flex flex-col gap-2" @submit.prevent="addComment">
               <UFormField label="Add a comment">
-                <UTextarea v-model="commentDraft" :rows="2" autoresize class="w-full" />
+                <UTextarea
+                  v-model="commentDraft"
+                  :rows="2"
+                  autoresize
+                  :ui="{ base: 'resize-y' }"
+                  :maxrows="10"
+                  class="w-full"
+                />
               </UFormField>
               <UButton
                 type="submit"

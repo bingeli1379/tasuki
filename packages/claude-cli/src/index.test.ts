@@ -14,7 +14,7 @@ import {
   realpathSync,
   writeFileSync,
 } from 'node:fs'
-import { tmpdir } from 'node:os'
+import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
 import { describeRunnerContract } from '@tasuki/testkit'
@@ -35,6 +35,16 @@ if (process.env.FAKE === 'no-session' && args.includes('--resume')) {
   console.error('No conversation found with session ID: ' + args[args.indexOf('--resume') + 1])
   process.exit(1)
 }
+if (process.env.FAKE === 'bad-model' && args.includes('--model')) {
+  console.log(JSON.stringify({ type: 'assistant', message: { model: '<synthetic>', content: [{ type: 'text',
+    text: "There's an issue with the selected model (" + args[args.indexOf('--model') + 1] + '). It may not exist or you may not have access to it.' }] } }))
+  process.exit(1)
+}
+if (process.env.FAKE === 'quotes-bad-model') {
+  console.log(JSON.stringify({ type: 'user', message: { content: [{ type: 'tool_result', tool_use_id: 't1',
+    content: "an old comment: There's an issue with the selected model (hiku)." }] } }))
+}
+const dirs = args.flatMap((a, i) => (args[i - 1] === '--plugin-dir' ? [a] : []))
 if (process.env.FAKE === 'init' && !args.includes('--version')) {
   console.log(JSON.stringify({ type: 'system', subtype: 'ui_status' }))
   console.log(JSON.stringify({
@@ -42,6 +52,10 @@ if (process.env.FAKE === 'init' && !args.includes('--version')) {
     subtype: 'init',
     mcp_servers: [{ name: 'gitlab', status: 'connected' }, { name: 'jira', status: 'needs-auth' }],
     skills: ['sdd:apply'],
+    // As the CLI says it: a plugin loaded, one whose manifest broke, and a folder with no plugin
+    // in it, which it passes over without a word.
+    plugins: dirs.filter((d) => /sdd$/.test(d)).map((path) => ({ name: 'sdd', path })),
+    plugin_errors: dirs.filter((d) => /broken$/.test(d)).map((path) => ({ path, message: 'Failed to load plugin: corrupt manifest' })),
   }))
   setInterval(() => {}, 1000)
 } else if (process.env.FAKE === 'refused') {
@@ -73,7 +87,7 @@ function setup(fake = '', extra: Record<string, unknown> = {}) {
   writeFileSync(command, STAND_IN.replace('/usr/bin/env node', process.execPath))
   chmodSync(command, 0o755)
   // A plugin folder and a base prompt for the options that point at files.
-  mkdirSync(join(dir, 'sdd'))
+  for (const plugin of ['sdd', 'broken', 'empty']) mkdirSync(join(dir, plugin))
   writeFileSync(join(dir, 'base.md'), 'Commit and push when done.')
   const out = join(dir, 'out.jsonl')
   const runner = plugin.runner?.(
@@ -251,6 +265,35 @@ describe('claude-cli runner', () => {
     const args = t.calls()[0]?.args ?? []
     expect(args).not.toContain('--strict-mcp-config')
     expect(args).not.toContain('--setting-sources')
+    // The machine's setup goes with its login: under a token it stays off.
+    const token = setup('', {
+      inheritSettings: true,
+      auth: 'oauth-token',
+      env: { CLAUDE_CODE_OAUTH_TOKEN: 't' },
+    })
+    await token.runner.start(token.spec()).exit
+    expect(token.calls()[0]?.args).toContain('--strict-mcp-config')
+    expect(() => setup('', { inheritSettings: 'true' })).toThrow(
+      'options.inheritSettings must be true or false',
+    )
+  })
+
+  it("lets the agent write in tasuki's clones and sign in to git with this machine's ssh-agent (D120)", async () => {
+    process.env['SSH_AUTH_SOCK'] = '/tmp/agent.sock'
+    try {
+      const t = setup()
+      await t.runner.start(t.spec({ repos: '/data/repos' })).exit
+      const [call] = t.calls()
+      expect(call?.args.join(' ')).toContain('--add-dir /data/repos')
+      expect(call?.env).toMatchObject({
+        TASUKI_REPOS: '/data/repos',
+        SSH_AUTH_SOCK: '/tmp/agent.sock',
+      })
+      await t.runner.start(t.spec()).exit
+      expect(t.calls()[1]?.args).not.toContain('--add-dir')
+    } finally {
+      delete process.env['SSH_AUTH_SOCK']
+    }
   })
 
   it("hands the agent its Run and options.env, never the engine's own secrets", async () => {
@@ -290,6 +333,42 @@ describe('claude-cli runner', () => {
     const fresh = t.arg(second?.args ?? [], '--session-id')
     expect(fresh).toBeDefined()
     expect(t.sessions).toEqual(['gone', fresh])
+  })
+
+  it('runs on the CLI default when it does not know the model, and says so in the log', async () => {
+    const t = setup('bad-model', { model: 'hiku' })
+    const spec = t.spec()
+    const exit = await t.runner.start(spec).exit
+    expect(exit.code).toBe(0)
+    const [first, second] = t.calls()
+    expect(t.arg(first?.args ?? [], '--model')).toBe('hiku')
+    expect(second?.args).not.toContain('--model')
+    expect(readFileSync(spec.logPath, 'utf8')).toContain(
+      'model hiku was not accepted; running on the CLI default',
+    )
+    // Handed back for the Run's comment, so the person sees the name was wrong.
+    expect(exit.notes?.[0]).toContain('"hiku" is not one the CLI knows')
+  })
+
+  it('keeps the model when the work only reads about a model the CLI turned down', async () => {
+    const t = setup('quotes-bad-model', { model: 'haiku' })
+    const exit = await t.runner.start(t.spec()).exit
+    expect(exit.code).toBe(0)
+    expect(t.calls()).toHaveLength(1)
+    expect(exit.notes).toBeUndefined()
+  })
+
+  it('is not built on a plugin source it cannot fetch and never fetched', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tasuki-claude-'))
+    const ctx = {
+      clock: { now: () => new Date() },
+      configDir: dir,
+      dataDir: dir,
+      statuses: createStatusMap({}),
+    }
+    await expect(
+      Promise.resolve(plugin.runner?.(ctx, { plugins: [`file://${dir}/nowhere#main:skills/bar`] })),
+    ).rejects.toThrow('could not be fetched')
   })
 
   it('ends the whole process tree on terminate', async () => {
@@ -344,8 +423,14 @@ describe('claude-cli runner', () => {
     expect(make({ permissions: 'all' })).toThrow('options.permissions must be')
     expect(make({ settings: [] })).toThrow('options.settings must be an object')
     expect(make({ env: { A: 1 } })).toThrow('options.env must map names to strings')
+    expect(make({ env: { 'GH TOKEN': 'x' } })).toThrow('GH TOKEN is not a variable name')
     expect(make({ plugins: ['/nowhere/sdd'] })).toThrow('/nowhere/sdd does not exist')
+    expect(make({ plugins: ['~/nowhere-sdd'] })).toThrow(`${homedir()}/nowhere-sdd does not exist`)
     expect(make({ mcpServers: { tasuki: {} } })).toThrow('the name tasuki is taken')
+    const gh = { github: { type: 'http', url: 'u', headers: { A: 'Bearer ${GH}' } } }
+    expect(make({ mcpServers: gh })).toThrow('${GH} is not set: add GH under Environment')
+    expect(make({ mcpServers: gh, env: { GH: 't' } })).not.toThrow()
+    expect(make({ mcpServers: { x: { env: { A: '${NONE:-fallback}' } } } })).not.toThrow()
     expect(make({ appendSystemPrompt: 'a', appendSystemPromptFile: 'b.md' })).toThrow('not both')
     expect(make({ appendSystemPromptFile: '/nowhere.md' })).toThrow('/nowhere.md does not exist')
   })
@@ -369,21 +454,50 @@ describe('claude-cli doctor', () => {
     expect(calls().map((c) => c.args)).toEqual([['--version']])
   })
 
-  it('reads the init line for what requires names, then ends the CLI', async () => {
-    const { runner, calls } = setup('init', {
+  it('stops the start on a plugin that did not load, saying why when the CLI says', async () => {
+    const { runner } = setup('init', {
       allowedTools: ['Read'],
-      mcpServers: { gitlab: { type: 'stdio', command: 'x' } },
-      requires: { mcpServers: ['gitlab', 'jira', 'slack'], skills: ['sdd:apply', 'sdd:propose'] },
+      plugins: ['sdd', 'broken', 'empty'],
     })
     expect(await runner.doctor?.()).toEqual([
-      { level: 'error', message: 'requires.mcpServers: jira is needs-auth' },
-      { level: 'error', message: 'requires.mcpServers: slack is not configured' },
-      { level: 'error', message: 'requires.skills: sdd:propose is not loaded' },
+      { level: 'error', message: expect.stringMatching(/broken did not load: .*corrupt manifest/) },
+      {
+        level: 'error',
+        message: expect.stringMatching(/empty did not load: no Claude Code plugin/),
+      },
     ])
+  })
+
+  it('reads the init line for its MCP servers, then ends the CLI', async () => {
+    const servers = {
+      gitlab: { type: 'stdio', command: 'x' },
+      jira: { type: 'http', url: 'https://jira.example/mcp' },
+    }
+    const { runner, calls } = setup('init', {
+      allowedTools: ['Read'],
+      mcpServers: servers,
+      env: { CLAUDE_CONFIG_DIR: '/clean' },
+    })
+    // The sign-in has to land where this agent's CLI looks: its own config folder.
+    expect(await runner.doctor?.()).toEqual([
+      {
+        level: 'error',
+        message: expect.stringContaining('mcpServers: jira needs a sign-in'),
+        fix: 'CLAUDE_CONFIG_DIR=/clean claude mcp add --transport http jira https://jira.example/mcp && CLAUDE_CONFIG_DIR=/clean claude mcp login jira',
+      },
+    ])
+    // Each server as it stood, for the Agents page.
+    expect(runner.connections?.()).toEqual({
+      gitlab: { status: 'connected' },
+      jira: {
+        status: 'needs-auth',
+        fix: 'CLAUDE_CONFIG_DIR=/clean claude mcp add --transport http jira https://jira.example/mcp && CLAUDE_CONFIG_DIR=/clean claude mcp login jira',
+      },
+    })
     const probe = calls()[1]?.args ?? []
     expect(probe).toContain('--strict-mcp-config')
     expect(JSON.parse(probe[probe.indexOf('--mcp-config') + 1] ?? '{}')).toEqual({
-      mcpServers: { gitlab: { type: 'stdio', command: 'x' } },
+      mcpServers: servers,
     })
   })
 })

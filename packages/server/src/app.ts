@@ -34,10 +34,12 @@ import {
   listBoard,
   MAX_ATTACHMENT_BYTES,
   moveItem,
+  rankItem,
   moveTask,
   NotFound,
   pauseEngine,
   releaseItem,
+  answerItem,
   requestRework,
   resumeEngine,
   StatusConflict,
@@ -57,6 +59,7 @@ import { DEFAULT_FLOW, type LiveFlow } from './flow'
 import type { LiveInstance } from './instance'
 import type { LiveTracker } from './tracker-settings'
 import type { LiveAgents } from './agent-settings'
+import type { LiveRepos } from './repos'
 import type { Approvals, Decision } from './approvals'
 import { describeChanges } from './flow-changes'
 import { createMcpServer } from './mcp'
@@ -92,6 +95,8 @@ export interface AppDeps {
   trackerSettings: LiveTracker
   // The agents rules pick from, edited by an admin on the Agents page (D107).
   agentSettings: LiveAgents
+  // The repositories agents work in, edited by an admin on the Repositories page (D120).
+  repos?: LiveRepos
   // Calls agents wait on a person for (D107).
   approvals: Approvals
   tokens: RunTokens
@@ -152,6 +157,7 @@ export function createApp({
   instance,
   trackerSettings,
   agentSettings,
+  repos,
   approvals,
   tokens,
   auth,
@@ -459,12 +465,56 @@ export function createApp({
   // Each agent's CLI probed, which may take a while, so the page asks for it on its own.
   app.get('/api/agents/check', async (c) => {
     assertEditsInstance(c.var.actor)
-    return c.json(await agentSettings.check())
+    const findings = await agentSettings.check()
+    return c.json({ findings, connections: agentSettings.connections() })
+  })
+  // The Repositories page (D120), for an admin only. A deploy key is never sent back, only
+  // whether there is one. Like the agents, not in the user MCP.
+  app.get('/api/repos', (c) => {
+    assertEditsInstance(c.var.actor)
+    return c.json(repos?.view() ?? { keys: [], repos: [] })
+  })
+  app.put('/api/repos', async (c) => {
+    if (repos === undefined) throw new InvalidInput('this engine keeps no repositories')
+    const body = await c.req.json<{ version?: unknown; keys?: unknown; repos?: unknown }>()
+    const version = typeof body.version === 'number' ? body.version : undefined
+    // Answered once every repository is fetched, so the page shows which one is not reachable.
+    await repos.save(c.var.actor, version, { keys: body.keys, repos: body.repos })
+    return c.json(repos.view())
+  })
+  app.post('/api/repos/fetch', async (c) => {
+    assertEditsInstance(c.var.actor)
+    await repos?.sync(0)
+    return c.json(repos?.view() ?? { keys: [], repos: [] })
+  })
+  // A row the page asks to open, e.g. a marketplace under Plugins: null when it is an ordinary
+  // one (D118).
+  app.post('/api/agents/expand', async (c) => {
+    const body = await c.req.json<{ plugin?: unknown; key?: unknown; value?: unknown }>()
+    const text = (v: unknown): string => (typeof v === 'string' ? v : '')
+    const rows = await agentSettings.expand(
+      c.var.actor,
+      text(body.plugin),
+      text(body.key),
+      text(body.value).trim(),
+    )
+    return c.json({ rows: rows ?? null })
+  })
+  // Fetches an agent's plugins again now instead of at the next hourly look (D118).
+  app.post('/api/agents/:name/plugins/update', async (c) => {
+    const body = await c.req.json<{ source?: unknown }>().catch(() => ({}) as { source?: unknown })
+    const source = typeof body.source === 'string' ? body.source : undefined
+    return c.json({
+      fetched: await agentSettings.updatePlugins(c.var.actor, c.req.param('name'), source),
+    })
   })
   app.put('/api/agents', async (c) => {
     const body = await c.req.json<{ version?: unknown; agents?: unknown }>()
     const version = typeof body.version === 'number' ? body.version : undefined
-    return c.json({ version: await agentSettings.save(c.var.actor, version, body.agents) })
+    const saved = await agentSettings.save(c.var.actor, version, body.agents)
+    // Checked before answering, so the page shows what is wrong with what was just saved.
+    const findings = await agentSettings.check()
+    return c.json({ version: saved, findings, connections: agentSettings.connections() })
   })
   app.get('/api/board', async (c) => {
     const { workflow, rules, holdLabel } = flow.current()
@@ -476,7 +526,12 @@ export function createApp({
       rules,
       holdLabel,
     )
-    return c.json({ ...board, unmatched: flow.unmatched, approvals: approvals.pending() })
+    return c.json({
+      ...board,
+      unmatched: flow.unmatched,
+      approvals: approvals.pending(),
+      blockedAgents: [...agentSettings.blocked()],
+    })
   })
   // A call an agent waits on (D107): anyone who moves items answers it; allowing it for good
   // changes the agent, which is an admin's.
@@ -506,6 +561,16 @@ export function createApp({
       }),
     )
   })
+  app.post('/api/items/:ref/rank', async (c) => {
+    const body = await c.req.json<{ before?: unknown; after?: unknown }>()
+    const ref = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
+    await rankItem(tracker, {
+      ref: c.req.param('ref'),
+      before: ref(body.before),
+      after: ref(body.after),
+    })
+    return c.json({ ok: true })
+  })
   app.post('/api/items/:ref/rework', async (c) => {
     const body = await c.req.json<{ from?: unknown; feedback?: unknown }>()
     if (typeof body.from !== 'string') throw new InvalidInput('from is required')
@@ -514,6 +579,17 @@ export function createApp({
         ref: c.req.param('ref'),
         from: body.from,
         feedback: typeof body.feedback === 'string' ? body.feedback : '',
+      }),
+    )
+  })
+  app.post('/api/items/:ref/answer', async (c) => {
+    const body = await c.req.json<{ from?: unknown; answer?: unknown }>()
+    if (typeof body.from !== 'string') throw new InvalidInput('from is required')
+    return c.json(
+      await answerItem(tracker, store, flow.current(), {
+        ref: c.req.param('ref'),
+        from: body.from,
+        answer: typeof body.answer === 'string' ? body.answer : '',
       }),
     )
   })
@@ -542,7 +618,9 @@ export function createApp({
     await deleteItem({ tracker, store }, c.req.param('ref'))
     return c.json({ ok: true })
   })
-  app.get('/api/items/:ref', async (c) => c.json(await getItem(tracker, store, c.req.param('ref'))))
+  app.get('/api/items/:ref', async (c) =>
+    c.json(await getItem(tracker, store, c.req.param('ref'), flow.current().rules)),
+  )
   app.patch('/api/items/:ref', async (c) => {
     const body = await c.req.json<{ expectedVersion?: unknown; title?: unknown; body?: unknown }>()
     if (typeof body.expectedVersion !== 'string')
@@ -660,6 +738,7 @@ export function createApp({
       rule,
       ask: (call, signal) =>
         approvals.ask({ runId: run.id, item: run.item, agent: run.agent, ...call }, signal),
+      ...(repos === undefined ? {} : { repos }),
     }).connect(transport)
     return transport.handleRequest(c.req.raw)
   })

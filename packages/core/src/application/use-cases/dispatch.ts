@@ -1,5 +1,11 @@
 import { exitFor, outcomeOf, type Rule, type RunExit } from '../../domain/rule'
-import { nextTaskAttempt, type CancelReason, type Outcome, type Run } from '../../domain/run'
+import {
+  nextTaskAttempt,
+  runReport,
+  type CancelReason,
+  type Outcome,
+  type Run,
+} from '../../domain/run'
 import { DISPATCH_MOVES, isDispatchable } from '../../domain/task'
 import { taskStatusName, type StatusNames } from '../../domain/workflow'
 import type { Ref, WorkUnit } from '../../domain/work-unit'
@@ -167,8 +173,9 @@ export async function finishTaskRun(
   if (run.cancelRequestedAt !== undefined) {
     await store.finishRun(run.id, 'cancelled')
     const lines = [
-      `Rule \`${rule.id}\`, attempt ${run.attempt}: \`cancelled\`, ${WHY[run.cancelRequestedBy ?? 'stop']}. The engine moved nothing.`,
+      `${runReport(rule.id, run.attempt)} \`cancelled\`, ${WHY[run.cancelRequestedBy ?? 'stop']}. The engine moved nothing.`,
     ]
+    for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
     if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
     await engineSays(tracker, run.target, lines.join('\n'))
     return 'cancelled'
@@ -181,9 +188,10 @@ export async function finishTaskRun(
   }
   await store.finishRun(run.id, outcome, to)
   const lines = [
-    `Rule \`${rule.id}\`, attempt ${run.attempt}: \`${outcome}\`. ${taskStatusName('in-progress')} → ${taskStatusName(to)}.`,
+    `${runReport(rule.id, run.attempt)} \`${outcome}\`. ${taskStatusName('in-progress')} → ${taskStatusName(to)}.`,
   ]
   if (reason !== undefined) lines.push(`Why: ${reason}.`)
+  for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
   if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
   if ((exit.code !== 0 || run.verdict === undefined) && logTail.trim() !== '')
     lines.push('', 'The end of the log:', '', '```', logTail.trimEnd(), '```')
@@ -208,7 +216,7 @@ export async function recoverTaskRun(
     await engineSays(
       tracker,
       run.target,
-      `Rule \`${rule.id}\`, attempt ${run.attempt}: the agent stopped answering. Moved ${taskStatusName('in-progress')} → ${taskStatusName('to-do')} to try again.`,
+      `${runReport(rule.id, run.attempt)} the agent stopped answering. Moved ${taskStatusName('in-progress')} → ${taskStatusName('to-do')} to try again.`,
     )
 }
 

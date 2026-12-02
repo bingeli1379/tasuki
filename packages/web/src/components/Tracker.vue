@@ -19,8 +19,8 @@ interface TrackerView {
 }
 
 const BUILT_IN = [
-  { label: 'sqlite, kept by tasuki', value: '@tasuki/sqlite' },
-  { label: 'Jira Cloud', value: '@tasuki/jira-cloud' },
+  { label: 'Local', value: '@tasuki/sqlite' },
+  { label: 'Jira', value: '@tasuki/jira-cloud' },
 ]
 const OTHER = '_other'
 
@@ -43,7 +43,11 @@ const isSet = (key: string) => !switched.value && (loaded.value?.secretsSet.incl
 function fill(view: { fields: Field[]; lookup: boolean }, options: Record<string, unknown>): void {
   fields.value = view.fields
   lookup.value = view.lookup
-  values.value = toValues(view.fields, options)
+  values.value = toValues(
+    view.fields,
+    options,
+    switched.value ? [] : (loaded.value?.secretsSet ?? []),
+  )
   // What is saved shows as a choice of its own until a lookup brings the real list.
   choices.value = Object.fromEntries(
     view.fields
@@ -161,7 +165,11 @@ async function save(): Promise<void> {
             @update:model-value="pickPlugin"
           />
         </UFormField>
-        <UFormField v-if="kind === OTHER" label="Package name">
+        <UFormField
+          v-if="kind === OTHER"
+          label="Package or folder"
+          description="An npm package installed next to the config, or the path to a built plugin's folder; ~ works, and a relative one starts from the config's folder."
+        >
           <UInput
             v-model="otherPlugin"
             placeholder="@acme/tasuki-linear"

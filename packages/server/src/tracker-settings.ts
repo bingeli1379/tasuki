@@ -4,6 +4,7 @@ import {
   InvalidInput,
   saveInstance,
   unmatchedStatuses,
+  withRanking,
   withSharedStatuses,
   type Account,
   type OptionChoice,
@@ -89,7 +90,7 @@ export async function readTrackerSettings(
   return {
     settings: {
       plugin: value.plugin,
-      options: mapSecrets(value.options, secretKeys(form), (v) => secrets.open(v)),
+      options: mapSecrets(value.options, secretKeys(form, value.options), (v) => secrets.open(v)),
     },
     version: latest.version,
   }
@@ -101,13 +102,15 @@ export async function createLiveTracker(
 ): Promise<LiveTracker> {
   const { store, flow, instance, secrets, ctx } = deps
   const build = async (settings: TrackerSettings): Promise<TrackerPort> =>
-    withSharedStatuses(
-      await loadTracker(settings.plugin, settings.options, ctx.configDir, {
-        ...ctx,
-        statuses: flow.statuses,
-      }),
-      store,
-      flow.statuses,
+    withRanking(
+      withSharedStatuses(
+        await loadTracker(settings.plugin, settings.options, ctx.configDir, {
+          ...ctx,
+          statuses: flow.statuses,
+        }),
+        store,
+        flow.statuses,
+      ),
     )
   let settings = initial.settings
   let version = initial.version
@@ -130,7 +133,7 @@ export async function createLiveTracker(
   const filled = (plugin: string, options: Raw, form: OptionsForm | undefined): Raw =>
     keepSecrets(
       options,
-      secretKeys(form),
+      secretKeys(form, options),
       plugin === settings.plugin ? settings.options : undefined,
     )
   return {
@@ -138,7 +141,7 @@ export async function createLiveTracker(
     current: () => settings,
     async view() {
       const form = await loadTrackerForm(settings.plugin, ctx.configDir)
-      const secret = secretKeys(form)
+      const secret = secretKeys(form, settings.options)
       return {
         ...(version === undefined ? {} : { version }),
         plugin: settings.plugin,
@@ -165,15 +168,15 @@ export async function createLiveTracker(
     async save(actor, expected, rawPlugin, rawOptions) {
       assertEditsInstance(actor)
       if (typeof rawPlugin !== 'string' || rawPlugin === '')
-        throw new InvalidInput('plugin must be a package name')
+        throw new InvalidInput('plugin must be a package name or a folder')
       if (rawOptions !== undefined && !isObject(rawOptions))
         throw new InvalidInput('options must be an object')
       const form = await formOf(rawPlugin)
-      const secret = secretKeys(form)
       const next: TrackerSettings = {
         plugin: rawPlugin,
         options: filled(rawPlugin, rawOptions ?? {}, form),
       }
+      const secret = secretKeys(form, next.options, settings.options)
       const missing = checkRequired(next.options, form)
       if (missing !== undefined) throw new InvalidInput(missing)
       // Only the secrets changed: the same tracker with a new token, nothing to move off it.
@@ -189,9 +192,12 @@ export async function createLiveTracker(
           .workflow.statuses.map((s) => s.id)
           .filter((id) => !flow.unmatched.includes(id))
         const left = await port.list('item', ids)
+        const refs = left.map((i) => i.ref).join(', ')
         if (left.length > 0)
           throw new InvalidInput(
-            `move these off the tracker in use before changing it: ${left.map((i) => i.ref).join(', ')}`,
+            next.plugin === settings.plugin
+              ? `the board still has items, and these settings change only on an empty board: ${refs}`
+              : `empty the board before switching trackers; its items do not move over: ${refs}`,
           )
       }
       let built: TrackerPort

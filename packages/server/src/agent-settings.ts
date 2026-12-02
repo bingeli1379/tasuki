@@ -4,9 +4,12 @@ import {
   saveInstance,
   NotFound,
   type Account,
+  type Connection,
+  type FetchedPlugin,
   type OptionField,
   type OptionsForm,
   type PluginContext,
+  type RowChoice,
   type RunnerPort,
   type StorePort,
 } from '@tasuki/core'
@@ -36,17 +39,11 @@ export interface AgentSettings {
 
 export type AgentsSettings = Record<string, AgentSettings>
 
-// What a store never saved to runs on (D110). Both CLIs with this machine's login; the claude
-// one may read and edit files and run git and node, and is asked before anything else.
-export const DEFAULT_AGENTS: AgentsSettings = {
-  claude: {
-    plugin: '@tasuki/claude-cli',
-    options: {
-      permissions: 'allowlist',
-      allowedTools: ['Read', 'Edit', 'Write', 'Glob', 'Grep', 'Bash(git:*)', 'Bash(node:*)'],
-    },
-  },
-  codex: { plugin: '@tasuki/codex-cli', options: { permissions: 'allowlist' } },
+// What a store never saved to runs on (D110): both CLIs with this machine's login, each on
+// its plugin's own defaults.
+export const DEFAULT_AGENTS: Readonly<Record<string, string>> = {
+  claude: '@tasuki/claude-cli',
+  codex: '@tasuki/codex-cli',
 }
 
 // A rule names its agent by this, so it never changes once made.
@@ -58,6 +55,8 @@ export interface AgentView {
   options: Raw
   secretsSet: string[]
   fields: OptionField[]
+  // The plugins its runner fetched, and the commit each is on (D118).
+  fetched?: FetchedPlugin[]
 }
 
 export interface LiveAgents {
@@ -66,12 +65,27 @@ export interface LiveAgents {
   current(): AgentsSettings
   view(): Promise<{ version?: number; agents: AgentView[] }>
   // The form of any runner plugin, for adding an agent on it.
-  form(plugin: string): Promise<{ fields: OptionField[] }>
+  form(plugin: string): Promise<{ fields: OptionField[]; defaults: Record<string, unknown> }>
   // Each agent's own preflight: the CLI is there, signed in, has what it needs (D108).
   check(): Promise<Finding[]>
+  // The agents the last check found an error in: their rules start nothing until a check
+  // passes again (D119). Checked at start, on the Agents page, and after each change: the
+  // page's save waits for it, the others run it behind.
+  blocked(): ReadonlySet<string>
+  // Each agent's MCP servers as the last check found them (D119).
+  connections(): Record<string, Record<string, Connection>>
   save(actor: Account, expected: number | undefined, raw: unknown): Promise<number>
   // Adds a call a person allowed for good to the agent's own list (D107).
   allow(actor: Account, name: string, call: { tool: string; input: unknown }): Promise<void>
+  // What a row of a runner's list opens into, e.g. a claude marketplace's plugins (D118).
+  expand(
+    actor: Account,
+    plugin: string,
+    key: string,
+    value: string,
+  ): Promise<RowChoice[] | undefined>
+  // Fetches the agent's plugins again now, for the next Run (D118).
+  updatePlugins(actor: Account, name: string, source?: string): Promise<FetchedPlugin[]>
 }
 
 export interface AgentsDeps {
@@ -96,14 +110,22 @@ export async function readAgentSettings(
   configDir: string,
 ): Promise<{ settings: AgentsSettings; version?: number }> {
   const latest = await store.latestSettings('agents')
-  if (latest === undefined) return { settings: DEFAULT_AGENTS }
+  if (latest === undefined) {
+    const settings: AgentsSettings = {}
+    for (const [name, plugin] of Object.entries(DEFAULT_AGENTS))
+      settings[name] = {
+        plugin,
+        options: (await loadRunnerForm(plugin, configDir))?.defaults ?? {},
+      }
+    return { settings }
+  }
   const saved = latest.value as AgentsSettings
   const settings: AgentsSettings = {}
   for (const [name, agent] of Object.entries(saved)) {
     const form = await loadRunnerForm(agent.plugin, configDir)
     settings[name] = {
       plugin: agent.plugin,
-      options: mapSecrets(agent.options, secretKeys(form), (v) => secrets.open(v)),
+      options: mapSecrets(agent.options, secretKeys(form, agent.options), (v) => secrets.open(v)),
     }
   }
   return { settings, version: latest.version }
@@ -118,7 +140,15 @@ async function buildAll(
     try {
       runners[name] = await loadRunner(agent.plugin, agent.options, ctx.configDir, ctx)
     } catch (e) {
-      throw new InvalidInput(`agent ${name}: ${e instanceof Error ? e.message : String(e)}`)
+      // Options the plugin turned down: its own words are the whole story for the page that
+      // edits them; a plugin that did not load keeps its name in front.
+      const own =
+        e instanceof Error && e.message.includes(': create runner: ') && e.cause instanceof Error
+          ? e.cause.message
+          : undefined
+      throw new InvalidInput(
+        `agent ${name}: ${own ?? (e instanceof Error ? e.message : String(e))}`,
+      )
     }
   }
   return runners
@@ -132,6 +162,7 @@ export async function createLiveAgents(
   let settings = initial.settings
   let version = initial.version
   let runners = await buildAll(settings, ctx)
+  let blocked: ReadonlySet<string> = new Set()
   const live: LiveAgents = {
     runners: () => runners,
     current: () => settings,
@@ -139,21 +170,37 @@ export async function createLiveAgents(
       const agents: AgentView[] = []
       for (const [name, agent] of Object.entries(settings)) {
         const form = await loadRunnerForm(agent.plugin, ctx.configDir)
-        const secret = secretKeys(form)
+        const secret = secretKeys(form, agent.options)
         agents.push({
           name,
           plugin: agent.plugin,
           options: withoutSecrets(agent.options, secret),
           secretsSet: secret.filter((k) => getPath(agent.options, k) !== undefined),
           fields: form?.fields ?? [],
+          ...(runners[name]?.plugins === undefined ? {} : { fetched: runners[name].plugins() }),
         })
       }
       return { ...(version === undefined ? {} : { version }), agents }
     },
     async form(plugin) {
-      return { fields: (await formOf(plugin, ctx.configDir))?.fields ?? [] }
+      const form = await formOf(plugin, ctx.configDir)
+      return { fields: form?.fields ?? [], defaults: form?.defaults ?? {} }
     },
-    check: () => agentChecks(runners),
+    async check() {
+      const checked = runners
+      const findings = await agentChecks(checked)
+      // A save while it ran is checked on its own.
+      if (checked === runners)
+        blocked = new Set(
+          findings.filter((f) => f.level === 'error').map((f) => f.where.replace(/^agent /, '')),
+        )
+      return findings
+    },
+    blocked: () => blocked,
+    connections: () =>
+      Object.fromEntries(
+        Object.entries(runners).map(([name, runner]) => [name, runner.connections?.() ?? {}]),
+      ),
     async save(actor, expected, raw) {
       assertEditsInstance(actor)
       if (!isObject(raw)) throw new InvalidInput('agents must map names to agents')
@@ -165,25 +212,30 @@ export async function createLiveAgents(
             `agent name ${name}: lowercase letters, digits and dashes, starting with a letter or digit`,
           )
         if (!isObject(agent) || typeof agent['plugin'] !== 'string' || agent['plugin'] === '')
-          throw new InvalidInput(`agent ${name}: plugin must be a package name`)
+          throw new InvalidInput(`agent ${name}: plugin must be a package name or a folder`)
         const plugin = agent['plugin']
         const options = agent['options'] ?? {}
         if (!isObject(options)) throw new InvalidInput(`agent ${name}: options must be an object`)
         const form = await formOf(plugin, ctx.configDir)
-        const secret = secretKeys(form)
         const before = settings[name]
+        // A name taken off a secrets field goes with its value: only the names sent are kept.
         const filled = keepSecrets(
           options,
-          secret,
+          secretKeys(form, options),
           before?.plugin === plugin ? before.options : undefined,
         )
+        const secret = secretKeys(form, filled)
         const missing = checkRequired(filled, form)
         if (missing !== undefined) throw new InvalidInput(`agent ${name}: ${missing}`)
         next[name] = { plugin, options: filled }
         sealed[name] = { plugin, options: mapSecrets(filled, secret, (v) => secrets.seal(v)) }
       }
       const names = Object.keys(next)
-      const orphaned = flow.current().rules.filter((r) => !names.includes(r.agent))
+      // A flow never saved has the default rules, which move to the first agent (D114).
+      const orphaned =
+        flow.saved().version === undefined
+          ? []
+          : flow.current().rules.filter((r) => !names.includes(r.agent))
       if (orphaned.length > 0)
         throw new InvalidInput(
           `rules still use these agents; point them elsewhere on the Workflow page first: ${orphaned
@@ -197,6 +249,24 @@ export async function createLiveAgents(
       version = saved.version
       flow.rebase({ ...flow.context, agents: names })
       return saved.version
+    },
+    async expand(actor, plugin, key, value) {
+      assertEditsInstance(actor)
+      const form = await formOf(plugin, ctx.configDir)
+      if (form?.expand === undefined) return undefined
+      try {
+        return await form.expand(key, value, ctx)
+      } catch (e) {
+        throw new InvalidInput(e instanceof Error ? e.message : String(e))
+      }
+    },
+    async updatePlugins(actor, name, source) {
+      assertEditsInstance(actor)
+      const runner = runners[name]
+      if (runner === undefined) throw new NotFound(`no agent ${name}`)
+      const fetched = (await runner.updatePlugins?.(source)) ?? []
+      void live.check().catch(() => {})
+      return fetched
     },
     async allow(actor, name, call) {
       assertEditsInstance(actor)
@@ -213,6 +283,7 @@ export async function createLiveAgents(
         ...settings,
         [name]: { plugin: agent.plugin, options: setPath(agent.options, key, [...entries, entry]) },
       })
+      void live.check().catch(() => {})
     },
   }
   return live

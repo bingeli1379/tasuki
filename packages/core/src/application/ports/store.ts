@@ -42,9 +42,9 @@ export interface Session {
 }
 
 // The settings kept in the store, each with versions of its own: the flow (D91), edited by
-// an admin or a maintainer; the instance's, the tracker's (D105) and the agents (D107), by an
-// admin only.
-export type SettingsDoc = 'flow' | 'instance' | 'tracker' | 'agents'
+// an admin or a maintainer; the instance's, the tracker's (D105), the agents (D107) and the
+// repositories (D120), by an admin only.
+export type SettingsDoc = 'flow' | 'instance' | 'tracker' | 'agents' | 'repos'
 
 // One save of a settings document. The store keeps it as given; the engine checks it.
 export interface SettingsVersion {
@@ -89,7 +89,8 @@ export interface StorePort {
   liveRuns(): Promise<Run[]>
   // Newest first.
   runsFor(target: Ref): Promise<Run[]>
-  // The global pause (stop-and-recovery.md). Survives a restart.
+  // The global pause (stop-and-recovery.md). Survives a restart; a new store starts paused,
+  // so nothing runs until someone turns the engine on (D114).
   isPaused(): Promise<boolean>
   setPaused(paused: boolean): Promise<void>
   // The newest Run of each target, where that Run ended in outcome.

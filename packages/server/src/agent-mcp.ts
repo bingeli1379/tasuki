@@ -17,6 +17,7 @@ import {
 } from '@tasuki/core'
 import { z } from 'zod'
 import type { Answer } from './approvals'
+import type { LiveRepos } from './repos'
 
 export interface AgentMcpDeps {
   tracker: TrackerPort
@@ -27,7 +28,12 @@ export interface AgentMcpDeps {
   rule: Rule
   // Asks a person whether the agent may make a call, on the board (D107).
   ask: (call: { tool: string; input: unknown }, signal: AbortSignal) => Promise<Answer>
+  // The repositories on the Repositories page, opened by name for the agent (D120).
+  repos?: Pick<LiveRepos, 'open'>
 }
+
+// A clone opened this recently is fresh enough: an agent opening it twice fetches once.
+const OPEN_MAX_AGE_MS = 60 * 1000
 
 // What a model takes as an image; any other file goes out as a resource.
 const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/gif', 'image/webp']
@@ -42,7 +48,14 @@ const json = (value: unknown): { content: { type: 'text'; text: string }[] } => 
 // The MCP facade for an agent the engine started. Bound to one Run by its token, so every
 // tool works on that Run's item and nothing else; there is no tool that moves the item
 // (agent-contract.md).
-export function createAgentMcpServer({ tracker, store, run, rule, ask }: AgentMcpDeps): McpServer {
+export function createAgentMcpServer({
+  tracker,
+  store,
+  run,
+  rule,
+  ask,
+  repos,
+}: AgentMcpDeps): McpServer {
   const { dispatch } = rule
   // A dispatch worker's run.target is its task, the default it comments on (D102).
   const targetHint = dispatch
@@ -206,6 +219,20 @@ export function createAgentMcpServer({ tracker, store, run, rule, ask }: AgentMc
         writable()
         return json(await setTaskStatus(tracker, run, input))
       },
+    )
+  if (repos !== undefined)
+    server.registerTool(
+      'open_repository',
+      {
+        description:
+          'Get the clone tasuki keeps of a repository listed in your prompt, fetched just now: ' +
+          'its path and default branch. For a repository under an account, name it ' +
+          '<account>/<repository>; it is cloned the first time. Add your worktree from that path.',
+        inputSchema: {
+          name: z.string().describe('e.g. web, or acme/web for one under the account acme'),
+        },
+      },
+      async ({ name }) => json(await repos.open(name, OPEN_MAX_AGE_MS)),
     )
   // The CLI's --permission-prompt-tool, not the model's: the shape is Claude Code's (D107).
   server.registerTool(

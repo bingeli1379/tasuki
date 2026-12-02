@@ -48,6 +48,10 @@ const LIMITS: { key: LimitKey; label: string; description: string }[] = [
   },
 ]
 
+// Two fields side by side can have descriptions of different lengths; the inputs sit at the
+// bottom of the row so they stay level.
+const FIELD_UI = { root: 'flex flex-col', container: 'mt-auto pt-1' }
+
 const loaded = ref<InstanceResponse>()
 const poll = ref<number | null>(null)
 const limits = ref<Record<LimitKey, number | null>>({
@@ -126,10 +130,17 @@ async function save(): Promise<void> {
         <UFormField
           label="Poll every (seconds)"
           description="How often the engine looks at the tracker."
+          :ui="FIELD_UI"
         >
           <UInputNumber v-model="poll" :min="1" class="w-full" />
         </UFormField>
-        <UFormField v-for="l in LIMITS" :key="l.key" :label="l.label" :description="l.description">
+        <UFormField
+          v-for="l in LIMITS"
+          :key="l.key"
+          :label="l.label"
+          :description="l.description"
+          :ui="FIELD_UI"
+        >
           <UInputNumber v-model="limits[l.key]" :min="1" class="w-full" />
         </UFormField>
       </form>

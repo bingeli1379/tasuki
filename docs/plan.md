@@ -71,6 +71,7 @@
 | W7 | Agents 頁：agent 進 store、權限三段、settings JSON、認證三選一、偵測 CLI 給安裝指令、預設 claude 與 codex（已完成，D107、D108、D110） | 不碰檔案，在 Agents 頁把 claude 切成 auto，派一次 Run |
 | W8 | 被擋與核准：`--permission-prompt-tool` 接 tasuki MCP、看板的 Approve 與「以後都允許」、不會問人的被擋數到 3 次就停、`permission_denials` 掛在 Run 上、契約多一條（已完成，D107；只有 claude，codex 白名單外照舊拒絕） | 白名單外的指令讓卡片亮「等你核准」，按 Approve 後 agent 接著跑 |
 | W9 | 拿掉 mode：規則全部等於 `custom`、`dispatch` 變開關、預設 prompt 變範本（已完成，D109；rework 的行為變成 `needsFeedback` 開關） | 新增規則時從範本選 split，存完的規則沒有 mode 欄位，照樣跑完 |
+| T1 | 作者自測的回饋：`init` 問家目錄、指令不看工作目錄（D112）；預設流程最前面多一站 To Do（D113）；預設流程帶 split、execute、rework，`init` 選 agent，全新的 engine 先暫停（D114）；表單欄位的 `showWhen`（D111 後續）；General 頁對齊、textarea 封頂可拉、卡片換欄時飛過去而且舊位置不留殘影、新 agent 從 plugin 的 `defaults` 開始、同一欄可以拖拉排序而換欄的卡排到最下面（D115）、Tracker 與權限的選項改用大家熟的名字、plugin 可以填資料夾路徑與 `~`、換 tracker 被擋時講清楚原因、lease 續約跟著 General 頁改的值（進行中） | 新卡落在 To Do；Agents 頁只看到選中的登入方式要填的那格 |
 | S14 | 對外發佈：license、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97） | 在一台乾淨的機器上從 npm 與 registry 裝起來，照 README 跑得起來 |
 
 S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整。調整照 S7e 的方式插成切片，全部定了才進 S14（D97）。所有對外發佈的事只放在 S14，前面的切片做到本機裝得起來為止。
@@ -132,6 +133,8 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 - Claude Code 的 Channels（MCP server 主動推事件進正在跑的 session）能不能給 `execute` 當比較快的 soft stop（D102）：它是 stdio、要 `--channels` 指名、還在 research preview，2.1.323 的 `--help` 裡沒有這個旗標，`claude -p` 底下收不收得到沒查。tasuki 的 facade 是 stateless 的 http，現在推不了。就算推到了，停不停 subagent 還是 orchestrator 自己決定，仍然是 soft。codex 有沒有類似的沒查。
 - `dispatch` 在 Jira 上（D102）：KAN 的 task workflow 允不允許 engine 走的 `to-do → in-progress`、`in-progress → done`、`in-progress → manual`、`to-do → manual`，用 `doctor` 對一份有 dispatch 規則的流程查；KAN 要多一個給 dispatch 盯的 item status，E2E 的 Jira 流程才能跑那一條。
 - agent 讀附件（D103）：真的 claude 收到 `read_attachment` 回的 image content 看不看得到圖、resource blob（PDF 這類）會不會讀；codex 兩種都沒查。
+- 通知（D122）：Chrome 與 Safari 在背景分頁照樣發桌面通知、點了會帶回分頁並開卡；背景每 30 秒讀看板對 Jira 的 rate limit 有沒有影響。
+- agent 照契約自己讀 repo 的說明（D121）：真的 Run 在 midas 這種有 CLAUDE.md 與 local skill 的 repo 上，會不會先讀、會不會在對的時候讀 skill 全文、寫出來的有沒有照著做。
 - 長時間工具呼叫（例如跑測試）期間 CLI 有沒有輸出，決定 `idleTimeoutMinutes` 的預設值（D34）。
 - agent preflight：怎麼偵測某個 CLI 裝了哪些 MCP server 與 skill。claude 已在 S10 做成 `doctor` 第 9 條（D95）：stream-json 的 `init` 列出 `skills` 與帶 `status` 的 `mcp_servers`，不一定是第一行。codex 還沒查，codex agent 目前不收 `requires`（D101）。
 - 使用者 MCP 接 Codex（D57）：2026-11-16 用 codex-cli 0.169.0 驗過 `initialize` 與 `tools/list`（中間放 proxy 記錄請求），`tools/call` 沒驗，因為手上沒有 Codex 帳號，模型叫不起來。Claude Code 2.1.311 已實際呼叫 `create_item` 與 `list_board` 成功。
@@ -141,4 +144,5 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 - `--permission-prompt-tool`（D107）：claude 2.1.323 的 `--help` 只在 `--permission-prompts` 的說明裡提到它，沒列出來。要實際接一支 MCP tool 跑一次，確認收到什麼、要回什麼格式，以及人半小時沒回時 MCP 的呼叫會不會 timeout、CLI 會不會自己放棄。
 - auto 的 classifier 擋下的工具會不會寫進 `permission_denials`（D107）。2026-11-23 試了兩輪都沒輪到 classifier 出手：prompt 叫的它全放行，檔案叫的模型自己先拒絕。
 - codex 的 `--approve-for-me` 跟 runner 寫死的 `approval_policy=never` 能不能一起用（D107）。never 不發審核，自動審查可能沒東西可接，八成要改 `on-request`；白名單那段在 codex 要怎麼翻也一起看。
+- Repositories 的 SSH key 實際 push（D120）：設定與 `core.sshCommand` 有單元測試，沒有用貼上去的 key 對 GitHub push 過；`SSH_AUTH_SOCK` 對只放在 agent 的 key（1Password、硬體金鑰）也沒驗到；帳號（`owner/*`）與 plugin 用 Repositories 頁的 key 拉 private repo，也只有假的 ssh 指令的單元測試。codex 的 `--add-dir` 加 `workspace-write` 沙盒能不能在 `<dataDir>/repos` 開 worktree，也沒跑過真的（作者沒有 Codex 帳號），而且沙盒預設不能連網，fetch 與 push 可能本來就不行。
 - Claude 與 Codex 的服務條款（訂閱帳號用於自動化與服務）。S14 寫 README 前要查（D97）。

@@ -146,6 +146,8 @@ CREATE TABLE dependency (
 );
 
 -- S3 added: version INTEGER NOT NULL DEFAULT 1 on work_unit
+-- D115 added: rank REAL on work_unit, items only: list orders by it, a new item takes MAX + 1,
+--   placing one next to another takes the midpoint with its neighbour. Jira uses its own Rank.
 
 CREATE TABLE comment (
   id          INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -244,7 +246,7 @@ CREATE TABLE api_token (
 -- store keeps the JSON as given; the engine checks it. The newest version of each is the one
 -- in use; none yet means the built-in default.
 CREATE TABLE settings_version (
-  doc      TEXT NOT NULL,                       -- 'flow' | 'instance' | 'tracker' | 'agents'
+  doc      TEXT NOT NULL,                       -- 'flow' | 'instance' | 'tracker' | 'agents' | 'repos'
   version  INTEGER NOT NULL,                    -- 1, 2, ... per doc; a save names the one it started from
   value    TEXT NOT NULL,                       -- JSON: workflow, rules, labels | poll, limits | plugin, options (secrets sealed)
   saved_by TEXT NOT NULL,                       -- the saver's display name, copied; '' with no sign-in

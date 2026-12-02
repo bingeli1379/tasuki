@@ -8,12 +8,13 @@
 | 項目 | 內容 |
 |---|---|
 | cwd | `<workspace.root>/<ITEM-KEY>/` |
-| prompt | engine 契約加上 rule 的範本，展開後的文字（三層見 config-and-rules.md） |
+| prompt | engine 契約加上 rule 的範本，展開後的文字（三層見 config-and-rules.md）。Repositories 頁有 repo 時，契約後面多一段，列出每個 repo 的名字、網址、tasuki 那份 clone 的路徑與預設 branch，叫 agent 從那裡開 worktree、不要自己 clone；帳號只列 `<名字>/<repo>` 的寫法，用 `open_repository` 拿路徑（D120） |
 | env `TASUKI_RUN_ID` | Run id |
 | env `TASUKI_TARGET` | item 的 ref。`dispatch` 是被派的那張 task 的 ref |
 | env `TASUKI_WORKSPACE` | 同 cwd |
+| env `TASUKI_REPOS` | tasuki 放 clone 的資料夾（`<dataDir>/repos`），只在有 repo 時給。runner 也用 `--add-dir` 讓 agent 能寫進去，worktree 的紀錄寫在那裡（D120） |
 | MCP | 指向 engine 的 MCP facade（`/agent-mcp`），帶 run token（`Authorization: Bearer <token>`）。runner 從 `RunSpec.mcp` 拿到網址與 token，在 spawn 時注入，做法依 CLI 而定。claude 是 `--mcp-config` 給一個 `type: "http"` 的 server，名字是 `tasuki`，tool 在 CLI 裡叫 `mcp__tasuki__<tool>`。連不上時 claude 不會失敗，只是沒有 tool 可用，最後因為沒有 verdict 而 `failed` |
-| env | 只有 runner 放行的少數變數（claude-cli 是 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG`、`TERM`）、上面的 `TASUKI_*`，以及 agent 的 `options.env`。engine 自己的環境（含 `.env` 載入的 tracker token）不傳下去（D76） |
+| env | 只有 runner 放行的少數變數（claude-cli 是 `PATH`、`HOME`、`USER`、`LOGNAME`、`SHELL`、`TMPDIR`、`LANG`、`TERM`、`SSH_AUTH_SOCK`，最後一個讓 git 用這台機器的 ssh-agent，D120）、上面的 `TASUKI_*`，以及 agent 的 `options.env`。engine 自己的環境（含 `.env` 載入的 tracker token）不傳下去（D76） |
 | session | rule 的 `session` 是 `per-item` 且找得到舊 session 時，runner 用 resume。找不到或 resume 失敗就開新的。runner 透過 `onSession` 回報這次用的 session，記在 Run 上 |
 | log | runner 把 agent 的輸出寫到 `RunSpec.logPath`（`<dataDir>/logs/<runId>.log`），每有輸出就呼叫 `onActivity`，engine 一秒最多寫一次 `lastActivityAt` |
 
@@ -33,6 +34,7 @@
 | `update_task` | 改 task 的 title、body、blockedBy | ✓ | ✗ |
 | `set_task_status` | 改 task 的 status，必須符合 task 狀態機 | ✓ | ✗ |
 | `report_result` | 回報 verdict，每次 Run 最後呼叫一次 | ✓ | ✓ |
+| `open_repository` | Repositories 頁有 repo 時才有。用名字拿 tasuki 那份 clone：頁上的 repo 給名字，帳號底下的給 `<帳號>/<repo>`，第一次會先 clone。一分鐘內沒 fetch 過就先 fetch，回 `name`、`url`、`path`、`defaultBranch`；不在頁上或 clone 不到回錯誤，附 git 說的話（D120） | ✓ | ✓ |
 | `ask_permission` | 給 CLI 的 `--permission-prompt-tool` 用，不是給模型：白名單外的呼叫掛到看板上等人，回 `{"behavior":"allow","updatedInput":…}` 或 `{"behavior":"deny","message":…}`（D107） | ✓ | ✓ |
 
 刻意沒有的：任何改 item status 的 tool、刪除、跨 item 存取。
@@ -68,6 +70,8 @@ engine 照 verdict 搬，不驗（D109）。以前會驗的（split 回 `succeed
 只有 engine 能產生的 outcome：`cancelled`（人按了 Stop、貼了 hold、移走 item，或連同 Run 一起暫停 engine）、`max_attempts`（重試超過上限）、`abandoned`（lease 過期）。
 
 runner 自己把 agent 停掉時（沒有人可以問、被擋到第 3 次，D107），outcome 是 `needs_input`，`Why:` 寫被擋的是哪幾個 tool，不看 agent 回報什麼。Run 結束時 CLI 列出的被擋紀錄（claude 的 `permission_denials`）存在 Run 上，system comment 也列出來。
+
+runner 自己繞過去、但人該去修的事，放在 `RunExit.notes`，system comment 每則一行 `Note:`。例如 claude 不認得 agent 設定的 model 名稱（像打錯字的 `hiku`），runner 拿掉 `--model` 用 CLI 的預設模型重跑一次，留言寫出是哪個名稱沒被接受、去 Agents 頁改；模型名稱由 CLI 自己維護，tasuki 不收一份清單。
 
 沒呼叫 `report_result` 就結束，一律 `failed`，原因記為「沒有 verdict」。非零 exit code 也是 `failed`。逾時被 hard stop 也是 `failed`。這些情況 engine 都會寫一則 `system` comment，附上 exit code 與 log 尾端。
 

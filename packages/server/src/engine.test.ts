@@ -1,3 +1,4 @@
+import type { DatabaseSync } from 'node:sqlite'
 import { Client } from '@modelcontextprotocol/sdk/client/index.js'
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js'
 import {
@@ -22,10 +23,10 @@ import {
   STORE_MIGRATIONS,
   TRACKER_MIGRATIONS,
 } from '@tasuki/sqlite'
-import { appendFileSync, mkdtempSync } from 'node:fs'
+import { appendFileSync, existsSync, mkdirSync, mkdtempSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import { createLiveInstance } from './instance'
 import type { LiveAgents } from './agent-settings'
 import { createApprovals } from './approvals'
@@ -33,9 +34,9 @@ import type { LiveTracker } from './tracker-settings'
 
 // The Tracker page is tested on its own; these pin the tracker they are handed.
 const PINNED = {} as LiveTracker
-const AGENTS = {} as LiveAgents
+const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 import { createApp } from './app'
-import { createEngine } from './engine'
+import { createEngine, type EngineDeps } from './engine'
 import { createLiveFlow, type Flow } from './flow'
 import { createRunTokens } from './run-tokens'
 
@@ -190,10 +191,11 @@ const ask: Script = async (mcp, spec) => {
 // The real sqlite tracker and store, a clock the test moves, and the app serving
 // the facade, so a scripted agent goes through the same HTTP path as the fake runner.
 function setup(
-  storeDb = openDatabase(':memory:'),
+  reopened?: DatabaseSync,
   trackerDb = openDatabase(':memory:'),
   now = { t: Date.parse('2026-11-20T12:00:00Z') },
 ) {
+  const storeDb = reopened ?? openDatabase(':memory:')
   migrate(storeDb, STORE_MIGRATIONS)
   migrate(trackerDb, TRACKER_MIGRATIONS)
   const clock = { now: () => new Date(now.t) }
@@ -203,6 +205,8 @@ function setup(
     'T',
   )
   const store = createSqliteStore(storeDb, clock)
+  // A new store starts paused (D114); these tests turn the engine on, a restart keeps its state.
+  if (reopened === undefined) void store.setPaused(false)
   const logDir = mkdtempSync(join(tmpdir(), 'tasuki-logs-'))
   const tokens = createRunTokens()
   const approvals = createApprovals(clock, async () => {})
@@ -248,6 +252,13 @@ function setup(
   }
   const logs: string[] = []
   const beats: Heartbeat[] = []
+  // Agents whose check found an error (D119).
+  const blocked = new Set<string>()
+  // Saved on the General page while the engine runs.
+  const lease = { seconds: 120 }
+  // The repositories tasuki keeps, when a test sets them (D120).
+  const kept: { repos?: EngineDeps['repos'] } = {}
+  const workspaceRoot = mkdtempSync(join(tmpdir(), 'tasuki-ws-'))
   const engine = (rules: Rule[] | ReturnType<typeof liveFlow> = [split], maxConcurrentRuns = 2) =>
     createEngine({
       tracker: {
@@ -261,14 +272,16 @@ function setup(
       flow: Array.isArray(rules) ? liveFlow(rules) : rules,
       limits: () => ({
         maxConcurrentRuns,
-        leaseSeconds: 120,
+        leaseSeconds: lease.seconds,
         defaultMaxAttempts: 3,
         softGraceSeconds: 300,
         hardGraceSeconds: 10,
       }),
-      workspaceRoot: mkdtempSync(join(tmpdir(), 'tasuki-ws-')),
+      workspaceRoot,
+      ...(kept.repos === undefined ? {} : { repos: kept.repos }),
       logDir,
       runners: () => ({ fake: runner }),
+      blockedAgents: () => blocked,
       approvals,
       tokens,
       mcpUrl: 'http://localhost/agent-mcp',
@@ -304,6 +317,9 @@ function setup(
     return made
   }
   return {
+    blocked,
+    kept,
+    workspaceRoot,
     tracker,
     store,
     app,
@@ -318,6 +334,7 @@ function setup(
     now,
     logs,
     beats,
+    lease,
     logDir,
     storeDb,
     trackerDb,
@@ -1238,6 +1255,20 @@ describe('lease expiry (stop-and-recovery.md, D38)', () => {
     )
   })
 
+  it('renews on a lease shortened while the Run goes, before the old interval comes round', async () => {
+    const t = setup()
+    t.lease.seconds = 3
+    t.scripts.push(hang)
+    await t.readyItem()
+    const renewed = vi.spyOn(t.store, 'renewLease')
+    await t.engine().tick()
+    // The first renewal was due in a second; the one after reads the new lease.
+    t.lease.seconds = 0.3
+    await new Promise((r) => setTimeout(r, 1350))
+    expect(renewed.mock.calls.length).toBeGreaterThanOrEqual(3)
+    expect(renewed.mock.calls.at(-1)?.[1]).toBe(0.3)
+  })
+
   it('past maxAttempts it goes to blocked; pulled back by a person it starts over at 1', async () => {
     let t = setup()
     t.scripts.push(hang)
@@ -1520,6 +1551,20 @@ describe('global pause (stop-and-recovery.md)', () => {
     expect((await again.tracker.get(item.ref)).status).toBe('split-review')
   })
 
+  it('starts nothing for an agent whose check found an error, and starts once it passes (D119)', async () => {
+    const t = setup()
+    const item = await t.readyItem()
+    t.blocked.add('fake')
+    const engine = t.engine()
+    await engine.tick()
+    expect(t.started).toHaveLength(0)
+    expect((await t.tracker.get(item.ref)).status).toBe('ready-to-split')
+    t.blocked.delete('fake')
+    await engine.tick()
+    await engine.settled()
+    expect((await t.tracker.get(item.ref)).status).toBe('split-review')
+  })
+
   it('lets a Run already working finish', async () => {
     const t = setup()
     let go: () => void = () => {}
@@ -1670,6 +1715,21 @@ describe('asking a person before a call (D107)', () => {
     const comment = (await t.tracker.comments(item.ref)).find((c) => c.author === 'engine')
     expect(comment?.body).toContain('Why: its CLI refused it 3 times')
     expect(comment?.body).toContain('- Bash: `git push --force`')
+  })
+
+  it("puts a runner's notes in the Run's comment, so a person can fix what it worked around", async () => {
+    const t = setup()
+    t.scripts.push(async () => ({
+      code: 1,
+      signal: null,
+      notes: ['the model "hiku" is not one the CLI knows, so this ran on its default model.'],
+    }))
+    const item = await t.readyItem()
+    const engine = t.engine()
+    await engine.tick()
+    await engine.settled()
+    const comment = (await t.tracker.comments(item.ref)).find((c) => c.author === 'engine')
+    expect(comment?.body).toContain('Note: the model "hiku" is not one the CLI knows')
   })
 
   it('a call the CLI stopped waiting on leaves the board', async () => {
@@ -1886,6 +1946,72 @@ describe('what the engine hands a runner (S8)', () => {
       true,
     )
     expect(t.started[0]?.logPath).toBe(join(t.logDir, `${run?.id}.log`))
+  })
+
+  it('fetches the repositories tasuki keeps first, and tells the agent where they are (D120)', async () => {
+    const t = setup()
+    const fetched: number[] = []
+    t.kept.repos = {
+      dir: '/data/repos',
+      list: () => [
+        { name: 'web', url: 'git@x:web.git', path: '/data/repos/web.git', defaultBranch: 'main' },
+      ],
+      sync: async (maxAgeMs) => void fetched.push(maxAgeMs),
+      release: async () => {},
+    }
+    await t.readyItem()
+    const engine = t.engine()
+    await engine.tick()
+    await engine.settled()
+    expect(fetched).toEqual([60_000])
+    expect(t.started[0]?.repos).toBe('/data/repos')
+    const prompt = t.started[0]?.prompt ?? ''
+    // After the contract, before the rule's own prompt.
+    expect(prompt.indexOf('- web (git@x:web.git): /data/repos/web.git')).toBeGreaterThan(
+      prompt.indexOf('report_result exactly once'),
+    )
+    expect(prompt).toContain('origin/main')
+
+    // None kept: no section, and the runner is told no folder.
+    const plain = setup()
+    plain.kept.repos = {
+      dir: '/data/repos',
+      list: () => [],
+      sync: async () => {},
+      release: async () => {},
+    }
+    await plain.readyItem()
+    const again = plain.engine()
+    await again.tick()
+    await again.settled()
+    expect(plain.started[0]?.repos).toBeUndefined()
+    expect(plain.started[0]?.prompt).not.toContain('Repositories tasuki keeps')
+  })
+
+  it('removes the workspace of a finished or deleted item, keeps the rest, and releases its worktrees (D120)', async () => {
+    const t = setup()
+    const released: string[] = []
+    t.kept.repos = {
+      dir: '/data/repos',
+      list: () => [],
+      sync: async () => {},
+      release: async (dirs) => void released.push(...dirs),
+    }
+    const finished = await t.tracker.createItem({ title: 'Shipped', body: '', status: 'done' })
+    const going = await t.tracker.createItem({ title: 'Going', body: '', status: 'in-review' })
+    const deleted = await t.tracker.createItem({ title: 'Dropped', body: '', status: 'to-do' })
+    for (const ref of [finished.ref, going.ref, deleted.ref])
+      mkdirSync(join(t.workspaceRoot, ref, 'web'), { recursive: true })
+    await t.tracker.deleteItem(deleted.ref)
+    // The first round already looks.
+    await t.engine().tick()
+    expect(existsSync(join(t.workspaceRoot, finished.ref))).toBe(false)
+    // An item no longer in the tracker is done with too.
+    expect(existsSync(join(t.workspaceRoot, deleted.ref))).toBe(false)
+    expect(existsSync(join(t.workspaceRoot, going.ref))).toBe(true)
+    expect(released.sort()).toEqual(
+      [finished.ref, deleted.ref].map((r) => join(t.workspaceRoot, r)).sort(),
+    )
   })
 
   it('per-item resumes the session this agent last had on the item; fresh never does', async () => {

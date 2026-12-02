@@ -68,11 +68,11 @@ TrackerPort 的每個方法各自生效，兩次呼叫之間沒有 transaction�
 
 `list` 可能比寫入晚幾秒才反映出來。Jira 的 `list` 走搜尋索引，實測建完 338ms 搜不到、1740ms 搜得到；`get` 與寫入本身是即時的。剛寫完的呼叫端要用寫入回傳的結果，不要馬上重新 `list`。Poller 下一輪自然會讀到，認領用的 compare-and-set 直接讀那張 issue，不受影響（D54）。
 
-幾站共用一個 tracker status 時（D104），core 在 tracker plugin 外面包一層：讀回來的第一站換成 store 記的站，同一組裡的移動只寫 store。engine、REST、使用者 MCP 拿到的都是包過的那個，tracker plugin 看不到這件事。
+幾站共用一個 tracker status 時（D104），core 在 tracker plugin 外面包一層：讀回來的第一站換成 store 記的站，同一組裡的移動只寫 store。engine、REST、使用者 MCP 拿到的都是包過的那個，tracker plugin 看不到這件事。外面再包一層排序（D115）：item 換站成功後，排到新站最後一張的後面。
 
 ```ts
 interface TrackerPort {
-  list(kind: Kind, statuses: readonly string[]): Promise<WorkUnit[]>  // one query for all of them
+  list(kind: Kind, statuses: readonly string[]): Promise<WorkUnit[]>  // one query for all of them; items in rank order (D115)
   get(ref: Ref): Promise<WorkUnit>            // throws NotFound
   children(item: Ref): Promise<WorkUnit[]>
   dependencies(item: Ref): Promise<Dependency[]>
@@ -80,6 +80,7 @@ interface TrackerPort {
   createItem(i: NewItem): Promise<WorkUnit>
   // compare-and-set: throws StatusConflict (with the unit as it is now) if current status != expectedFrom
   transition(ref: Ref, expectedFrom: string, to: string): Promise<WorkUnit>
+  rank(ref: Ref, place: { before: Ref } | { after: Ref }): Promise<void>  // the item's place in the order, version untouched (D115)
   addComment(c: NewComment): Promise<Comment>
   // compare-and-set on version: throws EditConflict (with the unit as it is now)
   updateItem(ref: Ref, expectedVersion: string, patch: ItemPatch): Promise<WorkUnit>
@@ -121,7 +122,7 @@ interface StorePort {
   requestCancel(id: string, mode: CancelMode, by: CancelReason): Promise<void>  // first time stays; a hard one upgrades soft and its reason wins (D73)
   isPaused(): Promise<boolean>                // the global pause, kept in engine_state (D73)
   setPaused(paused: boolean): Promise<void>
-  // The settings documents ('flow' D91, 'instance' and 'tracker' D105, 'agents' D107) as opaque JSON, each save a new
+  // The settings documents ('flow' D91, 'instance' and 'tracker' D105, 'agents' D107, 'repos' D120) as opaque JSON, each save a new
   // version of that document; the engine checks them.
   latestSettings(doc: SettingsDoc): Promise<SettingsVersion | undefined>   // undefined before the first save
   saveSettings(doc: SettingsDoc, expected: number | undefined, value: unknown, savedBy: string): Promise<SettingsVersion>  // throws SettingsConflict if not the latest
@@ -133,6 +134,10 @@ interface StorePort {
 
 interface RunnerPort {
   start(spec: RunSpec): RunHandle    // spawn headless CLI, returns handle
+  doctor?(): Promise<DoctorFinding[]>   // the agent preflight
+  plugins?(): FetchedPlugin[]        // plugins fetched from a git repository and the commit each is on (D118)
+  updatePlugins?(source?: string): Promise<FetchedPlugin[]>   // fetch one, or all, again now
+  connections?(): Record<string, Connection>   // each MCP server as the last doctor found it (D119)
 }
 interface RunSpec {
   runId: string

@@ -19,6 +19,8 @@ interface Stored {
   // The tracker's own status key; the port only ever speaks logical statuses.
   statusKey: string
   seq: number
+  // Items only: the order list gives them, a new one last.
+  rank: number
 }
 
 export function createMemoryTracker(ctx: PluginContext, refPrefix: string): TrackerPort {
@@ -49,7 +51,8 @@ export function createMemoryTracker(ctx: PluginContext, refPrefix: string): Trac
     const s: Stored = {
       unit: { ...unit, ref, status, version: String(nextVersion++) },
       statusKey: ctx.statuses.toTracker(unit.kind, status),
-      seq: nextSeq++,
+      seq: nextSeq,
+      rank: nextSeq++,
     }
     units.set(ref, s)
     return s
@@ -75,9 +78,27 @@ export function createMemoryTracker(ctx: PluginContext, refPrefix: string): Trac
   return {
     async list(kind, statuses) {
       const keys = new Set(statuses.map((s) => ctx.statuses.toTracker(kind, s)))
-      return oldestFirst(
-        [...units.values()].filter((s) => s.unit.kind === kind && keys.has(s.statusKey)),
-      )
+      return [...units.values()]
+        .filter((s) => s.unit.kind === kind && keys.has(s.statusKey))
+        .sort((a, b) => a.rank - b.rank)
+        .map(view)
+    },
+    // Halfway between the anchor and its neighbour on that side, past it when there is none.
+    async rank(ref, place) {
+      const anchorRef = 'before' in place ? place.before : place.after
+      const moved = find(ref, 'item')
+      const anchor = find(anchorRef, 'item')
+      if (moved === anchor) return
+      const others = [...units.values()]
+        .filter((s) => s.unit.kind === 'item' && s !== moved)
+        .map((s) => s.rank)
+      if ('before' in place) {
+        const prev = Math.max(...others.filter((r) => r < anchor.rank))
+        moved.rank = prev === -Infinity ? anchor.rank - 1 : (prev + anchor.rank) / 2
+      } else {
+        const next = Math.min(...others.filter((r) => r > anchor.rank))
+        moved.rank = next === Infinity ? anchor.rank + 1 : (anchor.rank + next) / 2
+      }
     },
     async get(ref) {
       return view(find(ref))

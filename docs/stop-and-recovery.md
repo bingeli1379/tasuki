@@ -67,12 +67,12 @@
 - `pause`（預設）：讓執行中的 Run 自然跑完。
 - `pause --kill`：對所有存活的 Run 送 hard cancel（`by = 'pause'`）。不貼 `hold`，恢復之後自己接著跑：停在 watch status 的直接被撿起，停在 claim status 的由 `resumeReleased` 送回 watch status（暫停中就先送回去等著）。
 
-暫停只擋認領。lease 復原、偵測 hold 與移走、自動接回、取消與寬限都照跑，它們不會開新的 Run，停掉反而讓 item 卡在半路。旗標存在 store，server 重開還是暫停的。看板上方有 Pause（含 Pause and stop all agents）與 Resume，暫停中顯示一條提示；使用者 MCP 是 `pause_engine`（`kill` 可選）與 `resume_engine`。CLI 是 `tasuki pause [--kill]` 與 `tasuki resume`，直接開 store 呼叫同一個 use case，不用連到 engine（D73、D98）。
+暫停只擋認領。lease 復原、偵測 hold 與移走、自動接回、取消與寬限都照跑，它們不會開新的 Run，停掉反而讓 item 卡在半路。旗標存在 store，server 重開還是暫停的。全新的 store 一開始就是暫停的，人看過規則按 Resume 才開始跑，所以連上一個已經有卡的 Jira project 時不會馬上動到它們（D114）。看板上方有 Pause（含 Pause and stop all agents）與 Resume，暫停中顯示一條提示；使用者 MCP 是 `pause_engine`（`kill` 可選）與 `resume_engine`。CLI 是 `tasuki pause [--kill]` 與 `tasuki resume`，直接開 store 呼叫同一個 use case，不用連到 engine（D73、D98）。
 
 ## Lease 與當機復原
 
 - Run 建立時帶 `leaseUntil = now + leaseSeconds`（草稿：120 秒）。
-- 執行中每 `leaseSeconds / 3` 續約一次。
+- 執行中每 `leaseSeconds / 3` 續約一次。每次續約都重讀 `leaseSeconds`，在 General 頁改短之後，跑著的 Run 下一次就照新的間隔續，不會在 agent 還活著時過期。
 - 每次 Poller tick 掃描：`state = running` 且 `leaseUntil < now` 的 Run，標成 `abandoned` 並結束，同一台機器上殘留的 process 一併終止。
 - 啟動時先跑同一輪掃描。
 
@@ -86,7 +86,7 @@ item 在 Run 被 `abandoned` 之後怎麼處理：
 | task 還停在 `in-progress` | 送回 `to-do`，每張留一則原因（不變量 3，D69）。Run 正常結束時也一樣，只有 `cancelled` 不動（不變量 6） |
 | `dispatch` 的 task Run | 那張 task 送回 `to-do`，`attempt + 1`。到了 `maxAttempts` 就轉 `manual`，留一則原因。item 不動 |
 
-被中斷的 workspace 會留著改到一半的檔案。engine 不清理，只有 `workspace.cleanup = on-done` 時在 item 完成後才刪。agent 續跑時要能接受這個狀態。
+被中斷的 workspace 會留著改到一半的檔案。engine 不清理 Run 中斷留下的東西；item 到了流程的 `done` 角色那站、沒有存活的 Run，整個資料夾才刪（D120）。agent 續跑時要能接受這個狀態。
 
 ## 迴圈控制
 

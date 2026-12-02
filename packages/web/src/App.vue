@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { Roles } from '@tasuki/core'
-import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
   call,
@@ -15,12 +15,13 @@ import AccountMenu from './components/AccountMenu.vue'
 import Accounts from './components/Accounts.vue'
 import Agents from './components/Agents.vue'
 import General from './components/General.vue'
+import Repositories from './components/Repositories.vue'
 import Tracker from './components/Tracker.vue'
 import ItemDetail from './components/ItemDetail.vue'
 import Settings from './components/Settings.vue'
 import SignIn from './components/SignIn.vue'
 import { EDITOR_PROPS, EDITOR_TOOLBAR, MARKDOWN_OPTIONS, toStoredMarkdown } from './editor'
-import { previewText } from './markdown'
+import { copyCode, previewText } from './markdown'
 
 interface Column {
   status: string
@@ -53,11 +54,14 @@ const waitingOn = (ref: string): Approval[] => approvals.value.filter((a) => a.i
 const loaded = ref(false)
 const holdLabel = ref('hold')
 const paused = ref(false)
+// Agents whose last check found an error: their rules start nothing (D119).
+const blockedAgents = ref<string[]>([])
 // Statuses keyed to something the tracker lacks: the engine starts nothing until they are
 // mapped on the settings page (D91).
 const unmatched = ref<string[]>([])
 const settingsOpen = ref(false)
 const generalOpen = ref(false)
+const reposOpen = ref(false)
 const trackerOpen = ref(false)
 const agentsOpen = ref(false)
 const accountsOpen = ref(false)
@@ -75,6 +79,7 @@ const settingsItems = computed(() => [
     ? [
         { label: 'Tracker', onSelect: () => (trackerOpen.value = true) },
         { label: 'Agents', onSelect: () => (agentsOpen.value = true) },
+        { label: 'Repositories', onSelect: () => (reposOpen.value = true) },
         { label: 'General', onSelect: () => (generalOpen.value = true) },
       ]
     : []),
@@ -98,6 +103,13 @@ const dragging = ref<Item>()
 // the person caused themselves, so the card is locked until the first one answers.
 const pending = ref<string[]>([])
 const over = ref<string>()
+// The card a drop would go next to, and on which side of it: the pointer's half (D115).
+const slot = ref<{ ref: string; side: 'before' | 'after' }>()
+function slotAt(e: DragEvent, item: Item): void {
+  if (!dragging.value || dragging.value.ref === item.ref) return void (slot.value = undefined)
+  const box = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  slot.value = { ref: item.ref, side: e.clientY < box.top + box.height / 2 ? 'before' : 'after' }
+}
 // The column a drop would actually move the card to; its own column is not one.
 const target = computed(() =>
   dragging.value && over.value !== dragging.value.status ? over.value : undefined,
@@ -106,7 +118,8 @@ const toast = useToast()
 // A constant, not a literal in the template: a new object each render rebuilds the editor.
 // Height and padding go on the editable element, so all of the box takes a click.
 const newItemEditorUi = {
-  content: 'markdown [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+  content:
+    'markdown numbered [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
 }
 const detailOpen = ref(false)
 const detailRef = ref('')
@@ -142,9 +155,36 @@ function openDetail(item: Item): void {
 const statusName = (status: string): string =>
   columns.value.find((c) => c.status === status)?.displayName ?? status
 
+const canAnimate = (): boolean =>
+  typeof document.startViewTransition === 'function' &&
+  !matchMedia('(prefers-reduced-motion: reduce)').matches
+
+// A card that changed column flies there (View Transitions). Not one a person is dragging:
+// it is already where they dropped it. Not under an open dialog either: the flight is drawn
+// above every layer of the page, so no z-index keeps it behind the dialog.
+function columnsChange(moved: boolean, update: () => void): void {
+  if (!moved || dragging.value || !canAnimate() || document.querySelector('[role="dialog"]'))
+    return update()
+  document.startViewTransition(async () => {
+    update()
+    await nextTick()
+  })
+}
+
+const columnOf = (columns: readonly Column[]): Map<string, string> =>
+  new Map(columns.flatMap((c) => c.items.map((i) => [i.ref, c.status] as const)))
+
+// A view-transition-name is an identifier: anything else in a ref becomes _.
+const flightName = (ref: string): string => `card-${ref.replace(/[^A-Za-z0-9_-]/g, '_')}`
+
 // Puts the card in the column its status names: in place when it is already there (an
 // edit), at the end when it moved.
 function place(item: Item): void {
+  const was = columnOf(columns.value).get(item.ref)
+  columnsChange(was !== undefined && was !== item.status, () => put(item))
+}
+
+function put(item: Item): void {
   const target = columns.value.find((c) => c.status === item.status)
   const at = target?.items.findIndex((i) => i.ref === item.ref) ?? -1
   if (target && at >= 0) {
@@ -153,6 +193,70 @@ function place(item: Item): void {
   }
   for (const column of columns.value) column.items = column.items.filter((i) => i.ref !== item.ref)
   target?.items.push(item)
+  // The mark only holds while it stays where the failed Run sent it (D93), so it goes with the
+  // move instead of waiting for the next read of the board.
+  delete failed.value[item.ref]
+}
+
+// Desktop notifications for this viewer when something waits on a person: an item landing in a
+// station a person handles, or a call an agent asks to make. Only while the tab is hidden; on
+// screen the board shows it. Off unless the viewer turned it on, which also asks the browser.
+const NOTIFY_KEY = 'tasuki-notify'
+const canNotify = typeof Notification !== 'undefined'
+const notifying = ref(
+  canNotify &&
+    Notification.permission === 'granted' &&
+    (() => {
+      try {
+        return localStorage.getItem(NOTIFY_KEY) === 'true'
+      } catch {
+        return false
+      }
+    })(),
+)
+async function toggleNotify(): Promise<void> {
+  const on =
+    !notifying.value &&
+    (Notification.permission === 'granted' ||
+      (await Notification.requestPermission()) === 'granted')
+  if (!notifying.value && !on)
+    toast.add({
+      title: 'The browser does not allow notifications here',
+      description: "Allow them in the site's settings, then turn them on again.",
+      color: 'warning',
+    })
+  notifying.value = on
+  try {
+    localStorage.setItem(NOTIFY_KEY, String(on))
+  } catch {
+    // Blocked storage: it lasts until the page reloads.
+  }
+}
+function notify(title: string, body: string, item: Item | undefined): void {
+  if (!notifying.value || !document.hidden) return
+  const n = new Notification(title, { body, tag: title })
+  n.onclick = () => {
+    window.focus()
+    if (item) openDetail(item)
+    n.close()
+  }
+}
+function notifyChanges(before: Map<string, string>, board: Column[], asked: Approval[]): void {
+  // The first read has nothing to compare with.
+  if (!loaded.value) return
+  for (const column of board)
+    if (column.handledBy === 'person')
+      for (const item of column.items) {
+        const was = before.get(item.ref)
+        if (was !== column.status)
+          notify(`${item.ref} waits for you`, `${item.title}: ${column.displayName}`, item)
+      }
+  const known = new Set(approvals.value.map((a) => a.id))
+  for (const a of asked)
+    if (!known.has(a.id)) {
+      const item = board.flatMap((c) => c.items).find((i) => i.ref === a.item)
+      notify(`${a.item}: an agent asks to run ${a.tool}`, item?.title ?? '', item)
+    }
 }
 
 async function load(): Promise<void> {
@@ -168,24 +272,33 @@ async function load(): Promise<void> {
       unmatched: string[]
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
       approvals: Approval[]
+      blockedAgents: string[]
     }>('/api/board')
-    columns.value = board.columns
-    for (const [ref, mine] of recent) {
-      const listed = stateOf(board.columns.flatMap((c) => c.items).find((i) => i.ref === ref))
-      if (Date.now() - mine.at > 60_000 || listed !== mine.before) {
-        recent.delete(ref)
-        continue
+    const before = columnOf(columns.value)
+    notifyChanges(before, board.columns, board.approvals)
+    const after = columnOf(board.columns)
+    const moved = [...after].some(([ref, status]) => (before.get(ref) ?? status) !== status)
+    columnsChange(moved, () => {
+      columns.value = board.columns
+      for (const [ref, mine] of recent) {
+        const listed = stateOf(board.columns.flatMap((c) => c.items).find((i) => i.ref === ref))
+        if (Date.now() - mine.at > 60_000 || listed !== mine.before) {
+          recent.delete(ref)
+          continue
+        }
+        if (mine.item) put(mine.item)
+        else
+          for (const column of columns.value)
+            column.items = column.items.filter((i) => i.ref !== ref)
       }
-      if (mine.item) place(mine.item)
-      else
-        for (const column of columns.value) column.items = column.items.filter((i) => i.ref !== ref)
-    }
+    })
     loaded.value = true
     running.value = board.running
     stopping.value = board.stopping
     approvals.value = board.approvals
     holdLabel.value = board.holdLabel
     paused.value = board.paused
+    blockedAgents.value = board.blockedAgents
     unmatched.value = board.unmatched
     failed.value = board.failed
     roles.value = board.roles
@@ -200,23 +313,29 @@ async function load(): Promise<void> {
 // Not while a card is in someone's hand, and not right after a write of ours: the board can
 // lag behind writes (D54) and would put the card back where it was for a moment.
 // Not while the tab is hidden either, since each read is a search against the tracker;
-// coming back reads at once.
+// coming back reads at once. With notifications on it keeps reading, less often.
 const REFRESH_MS = 5000
+const HIDDEN_REFRESH_MS = 30_000
+let lastRead = 0
 let lastWrite = 0
 const wrote = (): void => {
   lastWrite = Date.now()
 }
 function reload(): void {
   if (!signedIn.value) return
-  if (document.hidden || dragging.value || pending.value.length > 0) return
+  if (document.hidden && (!notifying.value || Date.now() - lastRead < HIDDEN_REFRESH_MS)) return
+  if (dragging.value || pending.value.length > 0) return
   if (Date.now() - lastWrite < REFRESH_MS) return
+  lastRead = Date.now()
   void load()
 }
 const refresh = setInterval(reload, REFRESH_MS)
 document.addEventListener('visibilitychange', reload)
+document.addEventListener('click', copyCode)
 onUnmounted(() => {
   clearInterval(refresh)
   document.removeEventListener('visibilitychange', reload)
+  document.removeEventListener('click', copyCode)
 })
 
 // The global pause (stop-and-recovery.md); kill also stops every agent working now.
@@ -323,9 +442,44 @@ async function move(item: Item, to: string, feedback?: string): Promise<void> {
 }
 
 function drop(to: string): void {
-  if (dragging.value) void move(dragging.value, to)
+  const item = dragging.value
+  const at = slot.value
+  const place = at && { [at.side]: at.ref }
+  if (item && item.status === to && place) void rank(item, place)
+  else if (item && item.status !== to)
+    // Started before dragging is cleared: move places the card before its first await, and a
+    // card still in hand does not fly.
+    void (async () => {
+      await move(item, to)
+      // Moved, it went to the bottom of the column; then where it was dropped.
+      if (place && columnOf(columns.value).get(item.ref) === to) await rank(item, place)
+    })()
   dragging.value = undefined
   over.value = undefined
+  slot.value = undefined
+}
+
+// The card goes there on the board at once, then the tracker is told (D115).
+async function rank(item: Item, place: { before?: string; after?: string }): Promise<void> {
+  const anchor = place.before ?? place.after
+  const column = columns.value.find((c) => c.items.some((i) => i.ref === item.ref))
+  if (!column || anchor === undefined || anchor === item.ref) return
+  const card = column.items.find((i) => i.ref === item.ref)
+  const rest = column.items.filter((i) => i.ref !== item.ref)
+  const at = rest.findIndex((i) => i.ref === anchor)
+  if (!card || at < 0) return
+  rest.splice(place.before !== undefined ? at : at + 1, 0, card)
+  column.items = rest
+  pending.value.push(item.ref)
+  try {
+    await call(`/api/items/${item.ref}/rank`, sendJson('POST', place))
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+    void load()
+  } finally {
+    pending.value = pending.value.filter((r) => r !== item.ref)
+    wrote()
+  }
 }
 
 // Near either edge while dragging, the board scrolls, so a column out of view can be reached.
@@ -360,8 +514,10 @@ function deleted(ref: string): void {
 // dragleave also fires when the pointer moves onto a card inside the column.
 function leave(e: DragEvent, status: string): void {
   const column = e.currentTarget as Node
-  if (over.value === status && !column.contains(e.relatedTarget as Node | null))
+  if (over.value === status && !column.contains(e.relatedTarget as Node | null)) {
     over.value = undefined
+    slot.value = undefined
+  }
 }
 
 // Same storage key and values as Nuxt UI's color-mode plugin (VueUse useDark), which reads
@@ -392,12 +548,13 @@ function toggleTheme(e: MouseEvent): void {
   const root = document.documentElement.style
   root.setProperty('--reveal-x', `${e.clientX}px`)
   root.setProperty('--reveal-y', `${e.clientY}px`)
-  if (
-    typeof document.startViewTransition !== 'function' ||
-    matchMedia('(prefers-reduced-motion: reduce)').matches
-  )
-    apply()
-  else document.startViewTransition(apply)
+  if (!canAnimate()) return apply()
+  // Marks the reveal as this switch's, so a card's flight never plays it.
+  const html = document.documentElement
+  html.classList.add('theme-switch')
+  void document
+    .startViewTransition(apply)
+    .finished.finally(() => html.classList.remove('theme-switch'))
 }
 
 async function start(): Promise<void> {
@@ -505,6 +662,24 @@ onMounted(start)
               </template>
             </UModal>
             <UTooltip
+              v-if="canNotify"
+              :text="
+                notifying
+                  ? 'Notifying you when something waits on you: turn off'
+                  : 'Notify me when something waits on me'
+              "
+              :delay-duration="100"
+            >
+              <UButton
+                :icon="notifying ? 'i-lucide-bell-ring' : 'i-lucide-bell-off'"
+                :aria-label="notifying ? 'Turn notifications off' : 'Turn notifications on'"
+                :aria-pressed="notifying"
+                color="neutral"
+                variant="ghost"
+                @click="toggleNotify"
+              />
+            </UTooltip>
+            <UTooltip
               :text="dark ? 'Switch to light mode' : 'Switch to dark mode'"
               :delay-duration="100"
             >
@@ -527,6 +702,7 @@ onMounted(start)
             <Settings v-if="editsFlow" v-model:open="settingsOpen" @saved="load" />
             <Tracker v-if="isAdmin" v-model:open="trackerOpen" @saved="load" />
             <Agents v-if="isAdmin" v-model:open="agentsOpen" />
+            <Repositories v-if="isAdmin" v-model:open="reposOpen" />
             <General v-if="isAdmin" v-model:open="generalOpen" />
             <Accounts
               v-if="isAdmin && auth.me"
@@ -538,13 +714,21 @@ onMounted(start)
           </span>
         </header>
 
-        <main class="flex flex-1 flex-col px-6 pt-2 pb-6">
+        <main class="flex flex-1 flex-col px-6 pt-2 pb-2">
           <UAlert v-if="error" color="error" variant="subtle" :title="error" class="mb-4" />
           <UAlert
             v-if="paused"
             color="warning"
             variant="subtle"
             title="The engine is paused: no agent starts on any item until you resume it."
+            class="mb-4"
+          />
+          <UAlert
+            v-if="blockedAgents.length > 0"
+            color="error"
+            variant="subtle"
+            :title="`${blockedAgents.length === 1 ? 'Agent' : 'Agents'} ${blockedAgents.join(', ')} ${blockedAgents.length === 1 ? 'has' : 'have'} a setup error, so ${blockedAgents.length === 1 ? 'its' : 'their'} rules start nothing until it is fixed.`"
+            :actions="isAdmin ? [{ label: 'Open Agents', onClick: () => (agentsOpen = true) }] : []"
             class="mb-4"
           />
           <UAlert
@@ -564,7 +748,7 @@ onMounted(start)
           </p>
           <div
             ref="boardEl"
-            class="scrollbar-always flex flex-1 items-stretch gap-4 overflow-x-auto p-1 pb-4"
+            class="scrollbar-always flex flex-1 items-stretch gap-4 overflow-x-auto pb-3"
             @dragover="edgeScroll"
           >
             <section
@@ -573,7 +757,9 @@ onMounted(start)
               :aria-labelledby="`column-${column.status}`"
               class="flex w-72 shrink-0 flex-col gap-2 rounded-2xl p-2.5 transition-[background-color,box-shadow] duration-200"
               :class="
-                target === column.status ? 'bg-primary/10 ring-2 ring-primary' : 'bg-(--lane)'
+                target === column.status
+                  ? 'bg-primary/10 ring-2 ring-primary ring-inset'
+                  : 'bg-(--lane)'
               "
               @dragenter.prevent="over = column.status"
               @dragleave="leave($event, column.status)"
@@ -610,22 +796,26 @@ onMounted(start)
                   v-for="item in column.items"
                   :key="item.ref"
                   :aria-label="item.title"
+                  :style="{ viewTransitionName: flightName(item.ref) }"
                   :draggable="!pending.includes(item.ref)"
                   class="card-frame rounded-[calc(var(--radius-xl)+1.5px)] p-[1.5px] transition-colors duration-150"
                   :class="{
                     'opacity-60': pending.includes(item.ref),
+                    'drop-before': slot?.ref === item.ref && slot.side === 'before',
+                    'drop-after': slot?.ref === item.ref && slot.side === 'after',
                     'agent-ring': running.includes(item.ref),
                     'agent-ring-stopping': stopping.includes(item.ref),
                     'agent-failed': failed[item.ref] && !running.includes(item.ref),
                   }"
                   @dragstart="dragging = item"
-                  @dragend="((dragging = undefined), (over = undefined))"
+                  @dragover="slotAt($event, item)"
+                  @dragend="((dragging = undefined), (over = undefined), (slot = undefined))"
                 >
                   <div
                     class="relative rounded-xl bg-default p-3 shadow-[0_1px_2px_rgb(22_26_46/0.06)]"
                   >
                     <div class="flex items-center justify-between">
-                      <p class="flex items-center gap-2 text-xs text-muted">
+                      <p class="flex min-h-5 items-center gap-2 text-xs text-muted">
                         <span class="font-medium text-dimmed">{{ item.ref }}</span>
                         <UBadge
                           v-if="waitingOn(item.ref).length > 0"
@@ -686,8 +876,13 @@ onMounted(start)
                     >
                       {{ item.title }}
                     </button>
-                    <p v-if="item.body" class="mt-1 line-clamp-3 text-sm text-muted">
+                    <!-- One line each, an empty body included, so cards line up. -->
+                    <p class="mt-1 line-clamp-1 text-sm text-muted">
                       {{ previewText(item.body) }}
+                      <template v-if="!previewText(item.body)">
+                        <span class="text-dimmed" aria-hidden="true">—</span>
+                        <span class="sr-only">No description</span>
+                      </template>
                     </p>
                   </div>
                 </article>
@@ -730,7 +925,15 @@ onMounted(start)
         <template #body>
           <form class="flex flex-col gap-3" @submit.prevent="sendRework">
             <UFormField label="What to rework">
-              <UTextarea v-model="reworkNote" :rows="4" autoresize autofocus class="w-full" />
+              <UTextarea
+                v-model="reworkNote"
+                :rows="4"
+                autoresize
+                :ui="{ base: 'resize-y' }"
+                :maxrows="10"
+                autofocus
+                class="w-full"
+              />
             </UFormField>
             <span class="flex justify-end gap-2">
               <UButton

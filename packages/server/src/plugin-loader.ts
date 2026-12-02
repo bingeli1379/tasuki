@@ -13,6 +13,7 @@ import {
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { expandHome } from './config'
 
 // What a store is handed for ctx.statuses: the mapping lives in the flow, which the store holds,
 // so the store is loaded before there is one, and it never needs one.
@@ -36,8 +37,10 @@ async function step<T>(plugin: string, what: string, run: () => T | Promise<T>):
 
 // Plugins resolve from the config's folder, the way a project resolves its own dependencies,
 // then from where the engine is installed, which is where the built-in ones come along with a
-// global install (D98). Any failure refuses to start (D48).
-function resolvePlugin(name: string, configDir: string): string {
+// global install (D98). A folder works too, from ~ or the config's folder. Any failure refuses
+// to start (D48).
+function resolvePlugin(rawName: string, configDir: string): string {
+  const name = expandHome(rawName)
   try {
     return createRequire(join(configDir, 'package.json')).resolve(name)
   } catch (e) {

@@ -93,7 +93,12 @@ describe('the tracker settings (D105, D106)', () => {
     const item = await live.port.createItem({ title: 'first', body: '', status: 'refining' })
     expect(item.ref).toBe('LAB-1')
     await expect(live.save(admin, 1, '@tasuki/sqlite', { refPrefix: 'NEW' })).rejects.toThrow(
-      'move these off the tracker in use before changing it: LAB-1',
+      'the board still has items, and these settings change only on an empty board: LAB-1',
+    )
+    await expect(
+      live.save(admin, 1, './secret-tracker.mjs', { site: 'a', auth: { token: 'secret-token-1' } }),
+    ).rejects.toThrow(
+      'empty the board before switching trackers; its items do not move over: LAB-1',
     )
     expect(live.current().options).toEqual({ refPrefix: 'LAB' })
   })
@@ -102,7 +107,7 @@ describe('the tracker settings (D105, D106)', () => {
     const { live } = await setup()
     await live.save(admin, undefined, './secret-tracker.mjs', {
       site: 'a',
-      auth: { token: 't1' },
+      auth: { token: 'secret-token-1' },
       x: 1,
     })
     ;(globalThis as { onTracker?: unknown }).onTracker = [{ ref: 'S-1', status: 'refining' }]
@@ -112,7 +117,9 @@ describe('the tracker settings (D105, D106)', () => {
       ).resolves.toBe(2)
       await expect(
         live.save(admin, 2, './secret-tracker.mjs', { site: 'b', auth: { token: '' } }),
-      ).rejects.toThrow('move these off the tracker in use before changing it: S-1')
+      ).rejects.toThrow(
+        'the board still has items, and these settings change only on an empty board: S-1',
+      )
     } finally {
       delete (globalThis as { onTracker?: unknown }).onTracker
     }
@@ -120,21 +127,24 @@ describe('the tracker settings (D105, D106)', () => {
 
   it('keeps a secret sealed in the store and never shows it; left blank, the one in use stays', async () => {
     const { dir, store, live } = await setup()
-    await live.save(admin, undefined, './secret-tracker.mjs', { site: 'a', auth: { token: 't1' } })
+    await live.save(admin, undefined, './secret-tracker.mjs', {
+      site: 'a',
+      auth: { token: 'secret-token-1' },
+    })
     const stored = JSON.stringify((await store.latestSettings('tracker'))?.value)
-    expect(stored).not.toContain('t1')
+    expect(stored).not.toContain('secret-token-1')
     expect(stored).toContain('enc:v1:')
     expect(await live.view()).toMatchObject({
       options: { site: 'a', auth: {} },
       secretsSet: ['auth.token'],
     })
-    expect(JSON.stringify(await live.view())).not.toContain('t1')
+    expect(JSON.stringify(await live.view())).not.toContain('secret-token-1')
 
     await live.save(admin, 1, './secret-tracker.mjs', { site: 'a', auth: { token: '' } })
-    expect(builtWith()).toEqual({ site: 'a', auth: { token: 't1' } })
+    expect(builtWith()).toEqual({ site: 'a', auth: { token: 'secret-token-1' } })
     expect((await readTrackerSettings(store, loadSecrets(dir), dir)).settings.options).toEqual({
       site: 'a',
-      auth: { token: 't1' },
+      auth: { token: 'secret-token-1' },
     })
     process.env['TASUKI_SECRET_KEY'] = 'another key'
     await expect(readTrackerSettings(store, loadSecrets(dir), dir)).rejects.toThrow(
@@ -144,12 +154,15 @@ describe('the tracker settings (D105, D106)', () => {
 
   it('a new token alone is the same tracker: no other engine to ask about, nothing to move', async () => {
     const { live, block } = await setup()
-    await live.save(admin, undefined, './secret-tracker.mjs', { site: 'a', auth: { token: 't1' } })
+    await live.save(admin, undefined, './secret-tracker.mjs', {
+      site: 'a',
+      auth: { token: 'secret-token-1' },
+    })
     block('another engine runs the rules on this project')
     await expect(
-      live.save(admin, 1, './secret-tracker.mjs', { site: 'a', auth: { token: 't2' } }),
+      live.save(admin, 1, './secret-tracker.mjs', { site: 'a', auth: { token: 'secret-token-2' } }),
     ).resolves.toBe(2)
-    expect(builtWith()).toEqual({ site: 'a', auth: { token: 't2' } })
+    expect(builtWith()).toEqual({ site: 'a', auth: { token: 'secret-token-2' } })
     await expect(
       live.save(admin, 2, './secret-tracker.mjs', { site: 'b', auth: { token: '' } }),
     ).rejects.toThrow('another engine runs the rules on this project')
@@ -167,7 +180,10 @@ describe('the tracker settings (D105, D106)', () => {
       InvalidInput,
     )
     await expect(
-      live.save(admin, undefined, './secret-tracker.mjs', { site: 'a', auth: { token: 't1' } }),
+      live.save(admin, undefined, './secret-tracker.mjs', {
+        site: 'a',
+        auth: { token: 'secret-token-1' },
+      }),
     ).rejects.toThrow('another engine runs the rules on this project')
     expect(live.current()).toEqual(DEFAULT_TRACKER)
   })
