@@ -20,8 +20,6 @@ export interface Limits {
 export interface Instance {
   pollSeconds: number
   limits: Limits
-  // on-done: a finished item's workspace is removed; never keeps every one (D120).
-  cleanup: 'never' | 'on-done'
 }
 
 // What the defaults depend on from the file.
@@ -44,7 +42,7 @@ const LIMIT_DEFAULTS: Limits = {
   hardGraceSeconds: 10,
 }
 
-const FIELDS = ['poll', 'limits', 'workspace']
+const FIELDS = ['poll', 'limits']
 
 const isObject = (value: unknown): value is Raw =>
   value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -71,15 +69,7 @@ export function parseInstance(raw: unknown, ctx: InstanceContext): Instance {
   if (!isObject(limits)) return fail('limits must be an object')
   for (const key of Object.keys(limits))
     if (!(key in LIMIT_DEFAULTS)) fail(`limits.${key}: not a limit`)
-  const workspace = raw['workspace'] ?? {}
-  if (!isObject(workspace)) return fail('workspace must be an object')
-  for (const key of Object.keys(workspace))
-    if (key !== 'cleanup') fail(`workspace.${key}: not a workspace setting (cleanup)`)
-  const cleanup = workspace['cleanup'] ?? 'on-done'
-  if (cleanup !== 'never' && cleanup !== 'on-done')
-    fail('workspace.cleanup must be never or on-done')
   return {
-    cleanup: cleanup as Instance['cleanup'],
     pollSeconds: positive(poll, 'intervalSeconds', ctx.pollSeconds, 'poll'),
     limits: Object.fromEntries(
       Object.entries(LIMIT_DEFAULTS).map(([key, fallback]) => [

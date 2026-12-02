@@ -147,4 +147,25 @@ describe('the repositories agents work in (D120)', () => {
       live.save(admin, undefined, { a: { url: 'git@x:y.git', auth: 'key' } }),
     ).rejects.toThrow('paste the deploy key')
   })
+
+  it('takes the worktrees under a folder off the clone with their branches, and a clone taken off the page once nothing is on it', async () => {
+    const repo = remote()
+    const { live, dataDir } = setup()
+    await live.save(admin, undefined, { web: { url: repo.url } })
+    const clone = join(dataDir, 'repos', 'web.git')
+    const item = mkdtempSync(join(tmpdir(), 'tasuki-ws-'))
+    const other = mkdtempSync(join(tmpdir(), 'tasuki-ws-'))
+    gitIn(clone, 'worktree', 'add', '-q', join(item, 'web'), '-b', 'feature/T-1', 'origin/trunk')
+    gitIn(clone, 'worktree', 'add', '-q', join(item, 'web.task'), '-b', 'task/T-2', 'origin/trunk')
+    gitIn(clone, 'worktree', 'add', '-q', join(other, 'web'), '-b', 'feature/T-3', 'origin/trunk')
+    await live.release([item])
+    expect(existsSync(join(item, 'web'))).toBe(false)
+    expect(gitIn(clone, 'branch', '--format=%(refname:short)')).toBe('feature/T-3')
+
+    // Taken off the page, the clone stays while T-3 is on it, and goes once it is not.
+    await live.save(admin, 1, {})
+    expect(existsSync(clone)).toBe(true)
+    await live.release([other])
+    expect(existsSync(clone)).toBe(false)
+  })
 })

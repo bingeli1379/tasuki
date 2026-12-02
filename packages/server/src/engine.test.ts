@@ -257,7 +257,7 @@ function setup(
   // Saved on the General page while the engine runs.
   const lease = { seconds: 120 }
   // The repositories tasuki keeps, when a test sets them (D120).
-  const kept: { repos?: EngineDeps['repos']; cleanup?: 'never' | 'on-done' } = {}
+  const kept: { repos?: EngineDeps['repos'] } = {}
   const workspaceRoot = mkdtempSync(join(tmpdir(), 'tasuki-ws-'))
   const engine = (rules: Rule[] | ReturnType<typeof liveFlow> = [split], maxConcurrentRuns = 2) =>
     createEngine({
@@ -279,7 +279,6 @@ function setup(
       }),
       workspaceRoot,
       ...(kept.repos === undefined ? {} : { repos: kept.repos }),
-      ...(kept.cleanup === undefined ? {} : { cleanup: () => kept.cleanup ?? 'never' }),
       logDir,
       runners: () => ({ fake: runner }),
       blockedAgents: () => blocked,
@@ -1958,7 +1957,7 @@ describe('what the engine hands a runner (S8)', () => {
         { name: 'web', url: 'git@x:web.git', path: '/data/repos/web.git', defaultBranch: 'main' },
       ],
       sync: async (maxAgeMs) => void fetched.push(maxAgeMs),
-      prune: async () => {},
+      release: async () => {},
     }
     await t.readyItem()
     const engine = t.engine()
@@ -1979,7 +1978,7 @@ describe('what the engine hands a runner (S8)', () => {
       dir: '/data/repos',
       list: () => [],
       sync: async () => {},
-      prune: async () => {},
+      release: async () => {},
     }
     await plain.readyItem()
     const again = plain.engine()
@@ -1989,29 +1988,30 @@ describe('what the engine hands a runner (S8)', () => {
     expect(plain.started[0]?.prompt).not.toContain('Repositories tasuki keeps')
   })
 
-  it('removes the workspace of a finished item, keeps the rest, and forgets its worktrees (D120)', async () => {
+  it('removes the workspace of a finished or deleted item, keeps the rest, and releases its worktrees (D120)', async () => {
     const t = setup()
-    let pruned = 0
+    const released: string[] = []
     t.kept.repos = {
       dir: '/data/repos',
       list: () => [],
       sync: async () => {},
-      prune: async () => void pruned++,
+      release: async (dirs) => void released.push(...dirs),
     }
     const finished = await t.tracker.createItem({ title: 'Shipped', body: '', status: 'done' })
     const going = await t.tracker.createItem({ title: 'Going', body: '', status: 'in-review' })
-    for (const ref of [finished.ref, going.ref])
+    const deleted = await t.tracker.createItem({ title: 'Dropped', body: '', status: 'to-do' })
+    for (const ref of [finished.ref, going.ref, deleted.ref])
       mkdirSync(join(t.workspaceRoot, ref, 'web'), { recursive: true })
-    // never keeps every one, the first round already looking.
-    t.kept.cleanup = 'never'
-    await t.engine().tick()
-    expect(existsSync(join(t.workspaceRoot, finished.ref))).toBe(true)
-
-    t.kept.cleanup = 'on-done'
+    await t.tracker.deleteItem(deleted.ref)
+    // The first round already looks.
     await t.engine().tick()
     expect(existsSync(join(t.workspaceRoot, finished.ref))).toBe(false)
+    // An item no longer in the tracker is done with too.
+    expect(existsSync(join(t.workspaceRoot, deleted.ref))).toBe(false)
     expect(existsSync(join(t.workspaceRoot, going.ref))).toBe(true)
-    expect(pruned).toBe(1)
+    expect(released.sort()).toEqual(
+      [finished.ref, deleted.ref].map((r) => join(t.workspaceRoot, r)).sort(),
+    )
   })
 
   it('per-item resumes the session this agent last had on the item; fresh never does', async () => {

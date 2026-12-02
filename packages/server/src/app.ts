@@ -413,10 +413,10 @@ export function createApp({
   app.get('/api/instance', async (c) => {
     assertEditsInstance(c.var.actor)
     const { version } = instance.saved()
-    const { pollSeconds, limits, cleanup } = instance.current()
+    const { pollSeconds, limits } = instance.current()
     return c.json({
       ...(version === undefined ? {} : { version }),
-      instance: { poll: { intervalSeconds: pollSeconds }, limits, workspace: { cleanup } },
+      instance: { poll: { intervalSeconds: pollSeconds }, limits },
     })
   })
   app.put('/api/instance', async (c) => {

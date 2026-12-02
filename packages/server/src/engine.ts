@@ -5,6 +5,7 @@ import {
   expandPrompt,
   finishRun,
   itemStatusNames,
+  NotFound,
   recoverRuns,
   resumeBlocked,
   resumeReleased,
@@ -49,11 +50,9 @@ export interface EngineDeps {
     dir: string
     list(): RepoEntry[]
     sync(maxAgeMs: number): Promise<void>
-    // Forgets the worktrees whose folders are gone.
-    prune(): Promise<void>
+    // Takes the worktrees under these folders off the clones before the folders go.
+    release(dirs: readonly string[]): Promise<void>
   }
-  // Read at each sweep: on-done removes the workspaces of finished items (D120).
-  cleanup?: () => 'never' | 'on-done'
   // Each Run's log is <logDir>/<run id>.log, on this machine whichever store holds the Run.
   logDir: string
   // One per agent name, read at each Run's start: a save on the Agents page applies from the
@@ -91,21 +90,32 @@ export function createEngine(deps: EngineDeps): Engine {
   let enforcing = false
   let swept: number | undefined
 
-  // Removes the workspace of each item in the done station with no Run going on it: a person
-  // took the work as finished, so what the agent left there is pushed or not wanted (D120).
+  // Removes the workspace of an item with no Run going on it once a person took it as finished
+  // (in the done station), or it no longer exists in the tracker: what the agent left there is
+  // pushed or not wanted. Its worktrees and their local branches go with it (D120).
   async function sweep(done: string | undefined): Promise<void> {
     const now = clock.now().getTime()
     if (swept !== undefined && now - swept < SWEEP_EVERY_MS) return
     swept = now
-    if (done === undefined || deps.cleanup?.() !== 'on-done') return
     const folders = await readdir(deps.workspaceRoot).catch(() => [] as string[])
     if (folders.length === 0) return
-    const finished = new Set((await tracker.list('item', [done])).map((i) => i.ref))
+    const finished = new Set(
+      done === undefined ? [] : (await tracker.list('item', [done])).map((i) => i.ref),
+    )
     const busy = new Set((await store.liveRuns()).map((r) => r.item))
-    const gone = folders.filter((f) => finished.has(f) && !busy.has(f))
-    for (const ref of gone)
-      await rm(join(deps.workspaceRoot, ref), { recursive: true, force: true })
-    if (gone.length > 0) await deps.repos?.prune()
+    const gone: string[] = []
+    for (const ref of folders.filter((f) => !busy.has(f))) {
+      if (finished.has(ref)) gone.push(ref)
+      // Only a tracker saying it is not there: a failed request is not a deleted item.
+      else
+        await tracker.get(ref).catch((e: unknown) => {
+          if (e instanceof NotFound) gone.push(ref)
+        })
+    }
+    if (gone.length === 0) return
+    const dirs = gone.map((ref) => join(deps.workspaceRoot, ref))
+    await deps.repos?.release(dirs)
+    for (const d of dirs) await rm(d, { recursive: true, force: true })
   }
 
   // Returns once the agent is running. `done` is the rest of its life, settling when its Run

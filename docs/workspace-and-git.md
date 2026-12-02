@@ -11,7 +11,7 @@ git 策略算實作，會因人而異，所以 engine 不管 git 策略：branch
 | 建立 `<workspace.root>/<ITEM-KEY>/` | ✓ | |
 | 當成 Run 的 cwd，並用 `TASUKI_WORKSPACE` 傳給 agent | ✓ | |
 | 記錄在 `Run.workspace` | ✓ | |
-| item 到了 `done` 角色那站，依 `workspace.cleanup` 刪掉工作目錄 | ✓ | |
+| item 到了 `done` 角色那站或已經不在 tracker，刪掉工作目錄與它的 worktree、本地 branch | ✓ | |
 | Repositories 頁上的 repo：留一份 clone、Run 前 fetch、在 prompt 列出來 | ✓ | |
 | 決定要改哪些 repo | | ✓（item 內容寫 repo 的名字） |
 | 開 worktree、開 branch、commit、merge、push | | ✓ |
@@ -30,7 +30,12 @@ git 策略算實作，會因人而異，所以 engine 不管 git 策略：branch
 
 ## 清掉工作目錄（D120）
 
-`workspace.cleanup` 在 General 頁上，預設 `on-done`。engine 每十分鐘（啟動後第一輪就看）找一次：工作目錄底下的資料夾，對應的 item 在流程 `done` 角色那站，而且沒有存活的 Run，就整個刪掉，再對每份 clone 跑 `git worktree prune`。人收進 done 代表東西已經 push 或不要了；rework 還要接著用，所以 Run 結束時不刪。流程沒設 `done` 角色，或設成 `never`，就都留著。worktree 上的 branch 留在 clone 裡，不刪。
+不給選，一律刪：agent commit 過的在遠端或 clone 的 branch 上，Run 的 log 另外留著，跟著資料夾消失的只有沒 commit 的半成品，人收進 done 就是不要了。engine 每十分鐘（啟動後第一輪就看）找一次工作目錄底下的資料夾，沒有存活 Run 的，符合其中一個就刪：
+
+- item 在流程 `done` 角色那站。流程沒設 `done` 就不看這條。
+- tracker 說這張 item 不存在（`NotFound`）：被刪了、Jira 上移出 project、或換了 tracker。request 失敗不算，網路斷一下不會刪掉人的東西。
+
+刪之前先把資料夾裡的 worktree 從每份 clone 拆掉（`git worktree remove`），它們的本地 branch 一起刪，遠端的 branch 不動，所以 clone 不會越積越多 `feature/*`。Repositories 頁拿掉的 repo，key 當下刪，clone 等上面沒有 worktree 時刪（存檔當下沒有就當下刪）。rework 還要接著用，所以 Run 結束時不刪；刪過之後 item 又被拉回來，下一個 Run 從遠端的 branch 重開 worktree。
 
 這樣能撐住兩件事：一張 item 會動到多個專案，以及多張 item 平行跑時不會在同一份 checkout 上互相踩到。
 

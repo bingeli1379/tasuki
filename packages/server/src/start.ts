@@ -139,7 +139,6 @@ export async function startEngine(
     limits: () => instance.current().limits,
     workspaceRoot: join(config.dataDir, 'workspaces'),
     repos,
-    cleanup: () => instance.current().cleanup,
     logDir: join(config.dataDir, 'logs'),
     runners: () => agents.runners(),
     blockedAgents: () => agents.blocked(),

@@ -7,8 +7,8 @@ import {
   type StorePort,
 } from '@tasuki/core'
 import { spawn } from 'node:child_process'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join, sep } from 'node:path'
 import type { Secrets } from './secrets'
 
 // The repositories agents work in (D120). tasuki keeps a bare clone of each under
@@ -54,8 +54,10 @@ export interface LiveRepos {
   // Fetches the ones not fetched for maxAgeMs; 0 fetches all. A fetch that fails is kept on
   // the repository for the page; a Run still starts on what was fetched before.
   sync(maxAgeMs?: number): Promise<void>
-  // Forgets the worktrees whose folders are gone, e.g. a finished item's workspace (D120).
-  prune(): Promise<void>
+  // Takes the worktrees under these folders off every clone, with their local branches, before
+  // the folders go: an item finished or deleted (D120). Then removes a clone taken off the page
+  // once no worktree is left on it. Branches on the remote stay.
+  release(dirs: readonly string[]): Promise<void>
 }
 
 // The name an item and a prompt use for it, also its folder: never changes once made.
@@ -261,7 +263,7 @@ export function createLiveRepos(
         ]),
       )
       const saved = await saveInstance(store, 'repos', actor, expected, sealed)
-      // A repository taken off keeps its clone, which worktrees may still be on; its key goes.
+      // A repository taken off loses its key now and its clone once no worktree is on it.
       for (const name of Object.keys(settings))
         if (next[name] === undefined) {
           rmSync(join(dir, `${name}.key`), { force: true })
@@ -271,13 +273,41 @@ export function createLiveRepos(
       version = saved.version
       // A changed url or key is a different fetch: what failed before may work now.
       for (const name of Object.keys(next)) state.delete(name)
+      await live.release([])
       await live.sync(0)
       return saved.version
     },
-    async prune() {
-      for (const name of Object.keys(settings))
-        if (existsSync(pathOf(name)))
-          await git(['-C', pathOf(name), 'worktree', 'prune']).catch(() => {})
+    async release(dirs) {
+      if (!existsSync(dir)) return
+      // git lists a worktree by its real path: /var is /private/var on macOS.
+      const under = dirs.flatMap((d) => [d, existsSync(d) ? realpathSync(d) : d])
+      const inside = (path: string): boolean =>
+        under.some((d) => path === d || path.startsWith(d + sep))
+      for (const clone of readdirSync(dir).filter((f) => f.endsWith('.git'))) {
+        const path = join(dir, clone)
+        const worktrees = async (): Promise<{ path: string; branch?: string }[]> =>
+          (await git(['-C', path, 'worktree', 'list', '--porcelain']).catch(() => ''))
+            .split('\n\n')
+            .flatMap((block) => {
+              const at = /^worktree (.+)$/m.exec(block)?.[1]
+              const branch = /^branch refs\/heads\/(.+)$/m.exec(block)?.[1]
+              // The first is the clone itself, which is bare.
+              return at === undefined || /^bare$/m.test(block)
+                ? []
+                : [{ path: at, ...(branch === undefined ? {} : { branch }) }]
+            })
+        for (const w of (await worktrees()).filter((w) => inside(w.path))) {
+          await git(['-C', path, 'worktree', 'remove', '--force', w.path]).catch(() => {})
+          if (w.branch !== undefined)
+            await git(['-C', path, 'branch', '-D', w.branch]).catch(() => {})
+        }
+        await git(['-C', path, 'worktree', 'prune']).catch(() => {})
+        if (
+          settings[clone.slice(0, -'.git'.length)] === undefined &&
+          (await worktrees()).length === 0
+        )
+          rmSync(path, { recursive: true, force: true })
+      }
     },
     async sync(maxAgeMs = 0) {
       const now = clock.now().getTime()

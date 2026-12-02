@@ -798,7 +798,6 @@ describe('instance settings (D105)', () => {
           softGraceSeconds: 300,
           hardGraceSeconds: 10,
         },
-        workspace: { cleanup: 'on-done' },
       },
     })
   })

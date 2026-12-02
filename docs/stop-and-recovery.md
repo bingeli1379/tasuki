@@ -86,7 +86,7 @@ item 在 Run 被 `abandoned` 之後怎麼處理：
 | task 還停在 `in-progress` | 送回 `to-do`，每張留一則原因（不變量 3，D69）。Run 正常結束時也一樣，只有 `cancelled` 不動（不變量 6） |
 | `dispatch` 的 task Run | 那張 task 送回 `to-do`，`attempt + 1`。到了 `maxAttempts` 就轉 `manual`，留一則原因。item 不動 |
 
-被中斷的 workspace 會留著改到一半的檔案。engine 不清理 Run 中斷留下的東西；`workspace.cleanup` 是 `on-done`（預設）時，item 到了流程的 `done` 角色那站、沒有存活的 Run，整個資料夾才刪（D120）。agent 續跑時要能接受這個狀態。
+被中斷的 workspace 會留著改到一半的檔案。engine 不清理 Run 中斷留下的東西；item 到了流程的 `done` 角色那站、沒有存活的 Run，整個資料夾才刪（D120）。agent 續跑時要能接受這個狀態。
 
 ## 迴圈控制
 
