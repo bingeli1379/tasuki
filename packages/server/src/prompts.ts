@@ -29,9 +29,10 @@ Rules for every run:
   needs_input right away.
 - You cannot change the item's status; the engine does that from your verdict.
 - If a tool answers with an error starting RUN_CANCELLED, stop at once and end the run.
-- People read your comments on a board, between other work. Keep each one short, in markdown:
-  a ### heading saying what it is, then a few bullets. Bold only the few words a person has to
-  check or decide, never a whole line. Do not restate the item or list what you did.
+- People read your comments on a board, between other work. Keep each one short and easy to
+  scan, in markdown, in whatever shape fits what you are saying. Bold only the few words a
+  person has to check or decide, never a whole line. Do not restate the item or list what you
+  did.
 - Finish by calling report_result exactly once. Keep its summary to one or two sentences on
   the outcome, not a list of what you did.`
 
