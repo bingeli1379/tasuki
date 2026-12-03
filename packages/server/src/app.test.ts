@@ -439,6 +439,8 @@ describe("MCP for the user's AI client", () => {
       'resume_engine',
       'get_item',
       'update_item',
+      'list_people',
+      'assign_item',
       'delete_item',
       'get_task',
       'move_task',

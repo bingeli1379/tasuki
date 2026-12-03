@@ -570,15 +570,36 @@ export function describeTrackerContract(name: string, setup: () => Promise<Track
       })
     })
 
+    it('assigns an item to someone it lists and back to nobody, leaving the version (D133)', async () => {
+      const t = fixture.tracker
+      // Optional: sqlite and postgres have no assignees.
+      if (t.assign === undefined || t.people === undefined) return
+      const [someone] = await t.people()
+      if (someone === undefined) throw new Error('the project needs someone to assign items to')
+      const item = await t.createItem({ title: 'contract: assign', body: '', status: 'refining' })
+      expect(item.assignee).toBeUndefined()
+      const assigned = await t.assign(item.ref, someone.id)
+      expect(assigned).toMatchObject({ assignee: someone.id, assigneeName: someone.name })
+      expect(assigned.version).toBe(item.version)
+      expect((await t.get(item.ref)).assignee).toBe(someone.id)
+      const unassigned = await t.assign(item.ref, undefined)
+      expect(unassigned.assignee).toBeUndefined()
+      expect(unassigned.assigneeName).toBeUndefined()
+    })
+
     it('a heartbeat reads back as written, and clearing it leaves none', async () => {
       const t = fixture.tracker
       // Optional: a tracker only one process opens keeps none.
-      if (t.readHeartbeat === undefined || t.writeHeartbeat === undefined) return
-      const beat = { engineId: 'contract', lastSeen: '2026-11-22T10:00:00.000Z' }
+      if (t.readHeartbeats === undefined || t.writeHeartbeat === undefined) return
+      const beat = {
+        engineId: 'contract',
+        lastSeen: '2026-11-22T10:00:00.000Z',
+        ...(t.assignee === undefined ? {} : { assignee: t.assignee }),
+      }
       await t.writeHeartbeat(beat)
-      expect(await t.readHeartbeat()).toEqual(beat)
+      expect(await t.readHeartbeats()).toContainEqual(beat)
       await t.writeHeartbeat(undefined)
-      expect(await t.readHeartbeat()).toBeUndefined()
+      expect((await t.readHeartbeats()).map((b) => b.engineId)).not.toContain('contract')
       // Clearing twice is not an error.
       await t.writeHeartbeat(undefined)
     })

@@ -59,6 +59,9 @@ export interface OptionField {
   // A list, or a json object of named entries, shown one entry to a row with this on the
   // button that adds one, e.g. "Add plugin"; the page can put a line of its own under each.
   add?: string
+  // Only narrows which of the tracker's items the engine takes, e.g. an assignee: changing it
+  // moves no item off the board, so it needs no empty board (D133).
+  narrows?: boolean
 }
 
 export interface OptionChoice {

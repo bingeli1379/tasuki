@@ -19,6 +19,7 @@ import {
   resumeEngine,
   stopRun,
   updateItem,
+  assignItem,
   updateTask,
   type Account,
   type StorePort,
@@ -65,10 +66,28 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
         'that has tasks, how many are done out of how many, and `holdLabel`: an item with it ' +
         'among its labels is on hold, and no agent starts on it; and `paused`: while true the ' +
         'engine starts no agent on any item. ' +
+        "With `assignee` set, the engine takes only that person's items, and the board lists " +
+        'theirs and the unassigned ones; `everyone` lists all. ' +
         'Items created a few seconds ago may not be listed yet when the tracker is Jira.',
+      inputSchema: {
+        everyone: z
+          .boolean()
+          .optional()
+          .describe("List everyone's items, not only the assignee's and the unassigned"),
+      },
     },
-    async () =>
-      json(await listBoard(tracker, store, workflow, statuses.mapped('task'), rules, holdLabel)),
+    async ({ everyone }) =>
+      json(
+        await listBoard(
+          tracker,
+          store,
+          workflow,
+          statuses.mapped('task'),
+          rules,
+          holdLabel,
+          everyone ?? false,
+        ),
+      ),
   )
   server.registerTool(
     'create_item',
@@ -232,6 +251,27 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
           ...(body === undefined ? {} : { body }),
         }),
       ),
+  )
+  server.registerTool(
+    'list_people',
+    {
+      description:
+        'Who items can be assigned to, as { id, name }. Empty when the tracker has no assignees.',
+    },
+    async () => json((await tracker.people?.()) ?? []),
+  )
+  server.registerTool(
+    'assign_item',
+    {
+      description:
+        'Assign an item to someone from list_people, or leave assignee out to unassign it. ' +
+        'Fails when the tracker has no assignees. Returns the item.',
+      inputSchema: {
+        ref: z.string().describe('The item ref'),
+        assignee: z.string().optional().describe('An id from list_people'),
+      },
+    },
+    async ({ ref, assignee }) => json(await assignItem(tracker, ref, assignee)),
   )
   server.registerTool(
     'delete_item',

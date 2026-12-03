@@ -13,6 +13,7 @@
 | UI 的 Stop 按鈕（API） | hard | 針對某張 item 目前存活的 Run |
 | 在 item 上貼 `hold` label | soft | 不需要 engine 專屬操作，Jira 上貼就行 |
 | 把 item 移到別的 status | soft | Run 當初預期的 status 變了，視為人要接手 |
+| 把 item 改指派給別人 | soft | 只有 tracker 設了 assignee 時：item 不再是這個 engine 接的，視為人要接手，原因記成 `moved`（D133） |
 | task 詳情的 Stop 按鈕（API） | hard | 只有 `dispatch`：針對那張 task 的 Run，同時把 task 移到 `manual`（D102） |
 | 把 task 移到別的 status | soft | 只有 `dispatch`：task 的 Run 預期 task 在 `in-progress` |
 

@@ -52,6 +52,14 @@ export interface Heartbeat {
   // The same across restarts of one engine: its machine and data dir.
   engineId: string
   lastSeen: string
+  // Whose items it takes, as the tracker's assignee; unset: everyone's (D133).
+  assignee?: string
+}
+
+// Someone an item can be assigned to.
+export interface Person {
+  id: string
+  name: string
 }
 
 // Each call takes effect on its own; there is no transaction across calls (D47).
@@ -111,8 +119,18 @@ export interface TrackerPort {
   // workflow allows, in logical statuses; one keyed to a status it lacks is left to
   // listStatuses. Left out by a tracker that allows any move.
   doctor?(transitions: readonly Transition[]): Promise<DoctorFinding[]>
-  // Left out, with writeHeartbeat, by a tracker only one process can have open, as sqlite.
-  readHeartbeat?(): Promise<Heartbeat | undefined>
-  // undefined clears it, so the next engine need not wait for it to go stale.
+  // Whose items the engine takes: an assignee id. Unset: everyone's. The board shows the
+  // unassigned ones too, so a person can assign them (D133).
+  readonly assignee?: string
+  // Left out, with people, by a tracker with no assignees. undefined unassigns. Does not
+  // touch the version. Throws NotFound when ref is not an item.
+  assign?(ref: Ref, assignee: string | undefined): Promise<WorkUnit>
+  // Who items can be assigned to.
+  people?(): Promise<Person[]>
+  // Every engine's heartbeat on the project, one per whose items it takes (D133). Left out,
+  // with writeHeartbeat, by a tracker only one process can have open, as sqlite.
+  readHeartbeats?(): Promise<Heartbeat[]>
+  // Written where heartbeats of the same assignee go; undefined clears that one, so the next
+  // engine need not wait for it to go stale.
   writeHeartbeat?(beat: Heartbeat | undefined): Promise<void>
 }

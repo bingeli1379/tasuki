@@ -33,6 +33,7 @@ const SECRET_TRACKER = `export default {
       fields: [
         { key: 'site', label: 'Site', type: 'text', required: true },
         { key: 'auth.token', label: 'Token', type: 'secret', required: true },
+        { key: 'assignee', label: 'Assignee', type: 'select', narrows: true },
       ],
     },
   },
@@ -185,6 +186,35 @@ describe('the tracker settings (D105, D106)', () => {
     await expect(
       live.save(admin, 2, './secret-tracker.mjs', { site: 'b', auth: { token: '' } }),
     ).rejects.toThrow('another engine runs the rules on this project')
+  })
+
+  it('a field that only narrows whose items are taken changes with items on the board, unless another engine takes them (D133)', async () => {
+    const { live, block } = await setup()
+    await live.save(admin, undefined, './secret-tracker.mjs', {
+      site: 'a',
+      auth: { token: 'secret-token-1' },
+    })
+    ;(globalThis as { onTracker?: unknown }).onTracker = [{ ref: 'S-1', status: 'refining' }]
+    try {
+      await expect(
+        live.save(admin, 1, './secret-tracker.mjs', {
+          site: 'a',
+          auth: { token: '' },
+          assignee: 'eli',
+        }),
+      ).resolves.toBe(2)
+      expect(builtWith()).toMatchObject({ assignee: 'eli' })
+      block('another engine runs the rules on this project')
+      await expect(
+        live.save(admin, 2, './secret-tracker.mjs', {
+          site: 'a',
+          auth: { token: '' },
+          assignee: 'amy',
+        }),
+      ).rejects.toThrow('another engine runs the rules on this project')
+    } finally {
+      delete (globalThis as { onTracker?: unknown }).onTracker
+    }
   })
 
   it('refuses what it cannot run on, saying why, and keeps the tracker in use', async () => {

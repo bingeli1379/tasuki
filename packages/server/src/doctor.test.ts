@@ -63,7 +63,7 @@ const tracker = (heartbeat: string) => `{
   apiVersion: 1,
   tracker: () => ({
     doctor: async () => [{ level: 'error', message: 'no transition from 1 to 2' }],
-    readHeartbeat: async () => (${heartbeat}),
+    readHeartbeats: async () => [${heartbeat}],
   }),
 }`
 const RUNNER = `{

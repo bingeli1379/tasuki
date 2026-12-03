@@ -70,6 +70,8 @@ TrackerPort 的每個方法各自生效，兩次呼叫之間沒有 transaction�
 
 幾站共用一個 tracker status 時（D104），core 在 tracker plugin 外面包一層：讀回來的第一站換成 store 記的站，同一組裡的移動只寫 store。engine、REST、使用者 MCP 拿到的都是包過的那個，tracker plugin 看不到這件事。外面再包一層排序（D115）：item 換站成功後，排到新站最後一張的後面。
 
+tracker 設了 assignee 時（D133），engine 認領與接回 item 用的是再包一層的 tracker（`assignedOnly`），每次 `list` 都照當下的 assignee 濾掉不是那個人的 item，task 不濾；看板、REST、使用者 MCP 拿到的是沒濾的那個，自己決定列哪些。
+
 ```ts
 interface TrackerPort {
   list(kind: Kind, statuses: readonly string[]): Promise<WorkUnit[]>  // one query for all of them; items in rank order (D115)

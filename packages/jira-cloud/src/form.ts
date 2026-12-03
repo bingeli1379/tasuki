@@ -37,6 +37,11 @@ async function lookUp(options: unknown): Promise<Record<string, OptionChoice[]>>
     value: t.id,
     label: `${t.name} (${t.id})`,
   })
+  const people = (
+    (await (
+      await get(`/user/assignable/search?project=${encodeURIComponent(project)}&maxResults=1000`)
+    ).json()) as { accountId: string; displayName: string; accountType: string }[]
+  ).filter((u) => u.accountType === 'atlassian')
   // A site that has Blocks means it; only one that renamed it picks among the rest (D129).
   const blocks = links.filter((l) => l.name === 'Blocks')
   return {
@@ -44,6 +49,7 @@ async function lookUp(options: unknown): Promise<Record<string, OptionChoice[]>>
     'issueTypes.item': types.filter((t) => !t.subtask && (t.hierarchyLevel ?? 0) === 0).map(choice),
     'issueTypes.task': types.filter((t) => t.subtask).map(choice),
     dependencyLinkType: (blocks.length > 0 ? blocks : links).map(choice),
+    assignee: people.map((u) => ({ value: u.accountId, label: u.displayName })),
   }
 }
 
@@ -71,6 +77,15 @@ export const JIRA_FORM: OptionsForm = {
       label: 'Link type that means blocks',
       type: 'select',
       required: true,
+    },
+    {
+      key: 'assignee',
+      label: 'Only items assigned to',
+      type: 'select',
+      narrows: true,
+      placeholder: "Everyone's items",
+      description:
+        'The engine takes only their items. The board shows theirs and the unassigned ones, everyone’s when asked.',
     },
   ],
   choices: lookUp,

@@ -110,6 +110,35 @@ if (configured) {
     })
   })
 
+  describe('jira-cloud with an assignee (D133)', () => {
+    it('offers the people to pick, and keeps their engine’s heartbeat apart from everyone’s', async () => {
+      const people = (await JIRA_FORM.choices?.(options))?.['assignee'] ?? []
+      const someone = people[0]?.value
+      if (someone === undefined) throw new Error('the test project needs someone assignable')
+      const theirs = createJiraTracker(ctx, { ...options, assignee: someone }, jira, jiraFetch)
+      const everyone = createJiraTracker(ctx, options, jira, jiraFetch)
+      expect(theirs.assignee).toBe(someone)
+      expect(everyone.assignee).toBeUndefined()
+      const beat = {
+        engineId: 'contract-theirs',
+        lastSeen: '2026-11-22T10:00:00.000Z',
+        assignee: someone,
+      }
+      await theirs.writeHeartbeat?.(beat)
+      try {
+        expect(await everyone.readHeartbeats?.()).toContainEqual(beat)
+        // Clearing everyone's leaves theirs: each sits under its own key.
+        await everyone.writeHeartbeat?.(undefined)
+        expect(await everyone.readHeartbeats?.()).toContainEqual(beat)
+      } finally {
+        await theirs.writeHeartbeat?.(undefined)
+      }
+      expect((await everyone.readHeartbeats?.())?.map((b) => b.engineId)).not.toContain(
+        'contract-theirs',
+      )
+    })
+  })
+
   describeTrackerContract('jira-cloud', () => {
     const inner = createJiraTracker(ctx, options, jira, jiraFetch)
     const created: string[] = []

@@ -46,6 +46,7 @@ import {
   StatusConflict,
   stopRun,
   updateItem,
+  assignItem,
   updateTask,
   type Comment,
   type StorePort,
@@ -546,6 +547,7 @@ export function createApp({
       flow.statuses.mapped('task'),
       rules,
       holdLabel,
+      c.req.query('everyone') === '1',
     )
     return c.json({
       ...board,
@@ -654,6 +656,13 @@ export function createApp({
       }),
     )
   })
+  app.put('/api/items/:ref/assignee', async (c) => {
+    const body = await c.req.json<{ assignee?: unknown }>()
+    if (body.assignee !== null && typeof body.assignee !== 'string')
+      throw new InvalidInput('assignee must be an id or null')
+    return c.json(await assignItem(tracker, c.req.param('ref'), body.assignee ?? undefined))
+  })
+  app.get('/api/people', async (c) => c.json((await tracker.people?.()) ?? []))
   app.post('/api/items/:ref/comments', async (c) => {
     const body = await c.req.json<{ body?: unknown }>()
     const comment = await addComment(tracker, {

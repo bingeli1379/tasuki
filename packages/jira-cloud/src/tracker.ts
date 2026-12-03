@@ -58,6 +58,7 @@ const FIELDS = [
   'parent',
   'subtasks',
   'issuelinks',
+  'assignee',
 ]
 
 interface JiraAttachment {
@@ -84,6 +85,7 @@ interface Issue {
     subtasks?: { key: string }[]
     // As seen from this issue: inwardIssue is the other end of an "is blocked by".
     issuelinks?: { type: { id: string }; inwardIssue?: { key: string } }[]
+    assignee?: { accountId: string; displayName: string } | null
   }
   renderedFields?: { description?: string | null }
   properties?: Record<string, unknown>
@@ -241,6 +243,12 @@ export function createJiraTracker(
       body: adfToMarkdown(description, mediaMap),
       status: ctx.statuses.fromTracker(kind, key) ?? key,
       labels: issue.fields.labels,
+      ...(issue.fields.assignee
+        ? {
+            assignee: issue.fields.assignee.accountId,
+            assigneeName: issue.fields.assignee.displayName,
+          }
+        : {}),
       ...(kind === 'task' ? { origin: origin ?? 'human' } : {}),
       version: versionOf(issue),
     }
@@ -295,7 +303,14 @@ export function createJiraTracker(
     }
   }
 
+  // One project property per assignee, so engines taking different people's items each keep
+  // their own (D133).
+  const heartbeatKey =
+    options.assignee === undefined ? HEARTBEAT : `${HEARTBEAT}.${options.assignee}`
+
   return {
+    ...(options.assignee === undefined ? {} : { assignee: options.assignee }),
+
     async list(kind, statuses) {
       // `status in ()` is not valid JQL.
       if (statuses.length === 0) return []
@@ -643,27 +658,54 @@ export function createJiraTracker(
       return findings
     },
 
-    async readHeartbeat() {
-      try {
-        const { value } = await jira<{ value: Heartbeat }>(
-          'GET',
-          `/project/${options.project}/properties/${HEARTBEAT}`,
-        )
-        return value
-      } catch (e) {
-        if (e instanceof JiraHttpError && e.status === 404) return undefined
-        throw e
+    async readHeartbeats() {
+      const { keys } = await jira<{ keys: { key: string }[] }>(
+        'GET',
+        `/project/${options.project}/properties`,
+      )
+      const beats: Heartbeat[] = []
+      for (const { key } of keys) {
+        if (key !== HEARTBEAT && !key.startsWith(`${HEARTBEAT}.`)) continue
+        try {
+          const { value } = await jira<{ value: Heartbeat }>(
+            'GET',
+            `/project/${options.project}/properties/${key}`,
+          )
+          beats.push(value)
+        } catch (e) {
+          // Cleared between the two reads.
+          if (!(e instanceof JiraHttpError && e.status === 404)) throw e
+        }
       }
+      return beats
     },
 
     async writeHeartbeat(beat) {
-      const path = `/project/${options.project}/properties/${HEARTBEAT}`
+      const path = `/project/${options.project}/properties/${heartbeatKey}`
       if (beat !== undefined) return void (await jira('PUT', path, beat))
       try {
         await jira('DELETE', path)
       } catch (e) {
         if (!(e instanceof JiraHttpError && e.status === 404)) throw e
       }
+    },
+
+    async assign(ref, assignee) {
+      const issue = await getUnit(ref)
+      if (kindOf(issue) !== 'item') throw new NotFound(`${ref} is not an item`)
+      await jira('PUT', `/issue/${ref}/assignee`, { accountId: assignee ?? null })
+      return toWorkUnit(await getUnit(ref))
+    },
+
+    async people() {
+      const users = await jira<{ accountId: string; displayName: string; accountType: string }[]>(
+        'GET',
+        `/user/assignable/search?project=${encodeURIComponent(options.project)}&maxResults=1000`,
+      )
+      // Apps and customers show up too; only people do the work.
+      return users
+        .filter((u) => u.accountType === 'atlassian')
+        .map((u) => ({ id: u.accountId, name: u.displayName }))
     },
 
     async deleteComment(target, id) {

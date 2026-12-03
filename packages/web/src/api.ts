@@ -6,6 +6,9 @@ export interface Item {
   status: string
   labels: string[]
   version: string
+  // The tracker's id and name of who it is assigned to (D133).
+  assignee?: string
+  assigneeName?: string
 }
 
 export interface Comment {

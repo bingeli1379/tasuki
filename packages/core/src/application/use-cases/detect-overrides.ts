@@ -8,8 +8,9 @@ export interface OverrideDeps {
   store: StorePort
 }
 
-// The soft signals (stop-and-recovery.md): a live Run whose item got the hold label, or was
-// moved out of the status the Run works in, is asked to wind down. Set in Jira by hand, they
+// The soft signals (stop-and-recovery.md): a live Run whose item got the hold label, was
+// moved out of the status the Run works in, or was assigned to someone other than the person
+// whose items this engine takes (D133), is asked to wind down. Set in Jira by hand, they
 // only show up here. Reads the tracker once per live Run, and not at all with none.
 // Returns the ids of the Runs it asked.
 export async function detectOverrides(
@@ -40,7 +41,8 @@ export async function detectOverrides(
     const by = parent.labels.includes(holdLabel)
       ? 'hold'
       : parent.status !== runningStatus(rule) ||
-          (run.target !== run.item && item.status !== 'in-progress')
+          (run.target !== run.item && item.status !== 'in-progress') ||
+          (tracker.assignee !== undefined && parent.assignee !== tracker.assignee)
         ? 'moved'
         : undefined
     if (by === undefined) continue
