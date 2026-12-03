@@ -1,6 +1,6 @@
 import { InvalidInput, type Account, type ApiToken, type Clock, type StorePort } from '@tasuki/core'
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
-import { rmSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
 const newToken = (): string => randomBytes(32).toString('base64url')
@@ -116,6 +116,17 @@ export interface SetupToken {
   close(): void
 }
 
+// The one in the data dir, made when there is none: the Store page hands it out before the
+// restart that reads it back (D131).
+export function setupTokenFor(dataDir: string): string {
+  const file = join(dataDir, 'setup-token')
+  const kept = existsSync(file) ? readFileSync(file, 'utf8').trim() : ''
+  if (kept !== '') return kept
+  const token = newToken()
+  writeFileSync(file, `${token}\n`, { mode: 0o600 })
+  return token
+}
+
 export function createSetupToken(
   dataDir: string,
   needed: boolean,
@@ -125,8 +136,7 @@ export function createSetupToken(
     rmSync(file, { force: true })
     return { matches: () => false, open: () => false, close: () => {} }
   }
-  let token: string | undefined = newToken()
-  writeFileSync(file, `${token}\n`, { mode: 0o600 })
+  let token: string | undefined = setupTokenFor(dataDir)
   return {
     token,
     matches(given) {

@@ -66,7 +66,7 @@ auth 是 plugin 的一個角色，config 寫法跟其他角色一樣（`plugin` 
 
 builtin 與 http 用同一招：
 
-1. engine 啟動時發現 store 裡沒有任何啟用中的 `admin`，就產生一次性的 setup token，印在啟動 log，也寫進 `<dataDir>/setup-token`（權限 600）。跟 Jenkins 的 initialAdminPassword 一樣，container 的主人看 log 或讀檔都拿得到。
+1. engine 啟動時發現 store 裡沒有任何啟用中的 `admin`，就產生一次性的 setup token，印在啟動 log，也寫進 `<dataDir>/setup-token`（權限 600）。跟 Jenkins 的 initialAdminPassword 一樣，container 的主人看 log 或讀檔都拿得到。檔案還在時重開沿用同一把，用掉才刪；Store 頁換到沒有 admin 的 store 時，先產生這把再重開，畫面直接帶著它開登入頁，因為在瀏覽器前的人看不到 log（D131）。
 2. 登入頁同時填 setup token、username、密碼。builtin 用它們建第一個帳號；http 把帳密交給外部系統驗，通過就建成 `admin`（D90）。名單一開始是空的，所以 http 沒辦法先登入再升級。
    有設 `publicUrl` 時，log 另外印一條 `<publicUrl>/?setup=<token>`，點開後登入頁自動帶入 token，網址列隨即拿掉它（D90）。沒有 `publicUrl` 時不印，因為看板在 S12 之前跟 engine 分開跑，engine 不知道看板在哪。
 3. 有 `admin` 之後 token 立刻作廢，檔案也刪掉。engine 重啟時如果還是沒有 `admin`，就再產生一個新的；已經有 `admin` 時啟動會把殘留的檔案刪掉。

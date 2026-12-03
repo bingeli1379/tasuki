@@ -15,6 +15,7 @@ import Accounts from './components/Accounts.vue'
 import Agents from './components/Agents.vue'
 import General from './components/General.vue'
 import Repositories from './components/Repositories.vue'
+import Store from './components/Store.vue'
 import Tracker from './components/Tracker.vue'
 import ItemDetail from './components/ItemDetail.vue'
 import Settings from './components/Settings.vue'
@@ -62,6 +63,7 @@ const settingsOpen = ref(false)
 const generalOpen = ref(false)
 const reposOpen = ref(false)
 const trackerOpen = ref(false)
+const storeOpen = ref(false)
 const agentsOpen = ref(false)
 const accountsOpen = ref(false)
 const editsFlow = computed(
@@ -77,6 +79,7 @@ const settingsItems = computed(() => [
   ...(isAdmin.value
     ? [
         { label: 'Tracker', onSelect: () => (trackerOpen.value = true) },
+        { label: 'Store', onSelect: () => (storeOpen.value = true) },
         { label: 'Agents', onSelect: () => (agentsOpen.value = true) },
         { label: 'Repositories', onSelect: () => (reposOpen.value = true) },
         { label: 'General', onSelect: () => (generalOpen.value = true) },
@@ -678,6 +681,7 @@ onMounted(start)
             </UDropdownMenu>
             <Settings v-if="editsFlow" v-model:open="settingsOpen" @saved="load" />
             <Tracker v-if="isAdmin" v-model:open="trackerOpen" @saved="load" />
+            <Store v-if="isAdmin" v-model:open="storeOpen" />
             <Agents v-if="isAdmin" v-model:open="agentsOpen" />
             <Repositories v-if="isAdmin" v-model:open="reposOpen" />
             <General v-if="isAdmin" v-model:open="generalOpen" />

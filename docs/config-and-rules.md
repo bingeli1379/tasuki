@@ -2,7 +2,7 @@
 
 狀態：草稿。欄位與預設值還沒逐項確認。
 
-設定分三份（D91、D105）。啟動設定在檔案或環境變數裡：只放 store 還打不開、或還不能登入時就要知道的 `dataDir`、`server`、`store`、`auth`，由部署的人改，改了要重啟。格式用 JSONC（JSON 加註解），再提供 `$schema` 讓編輯器自動補全，檔案本身是選用的。其他的在 store 裡，每份各有自己的版本號與歷史：tracker 在 Tracker 頁改，agent 在 Agents 頁改，poll 與 limits 在 General 頁改，三份都只給 `admin`（實例設定）；流程設定（`workflow`、`rules`、`labels`）在 Workflow 頁改，給 `admin` 與 `maintainer`。這份文件用 JSON 寫出來只是為了說明形狀，檔案裡寫了 store 裡的欄位會被拒。
+設定分三份（D91、D105）。啟動設定在檔案或環境變數裡：只放 store 還打不開、或還不能登入時就要知道的 `dataDir`、`server`、`store`、`auth`，由部署的人改，改了要重啟。`store` 另外可以在 Store 頁換（只給 `admin`）：選的結果加密寫在 `<dataDir>/store.json`，比檔案的 `store` 優先，所有指令都照它；存檔時有 agent 在跑就擋，開得起來才換，換完 engine 在同一個 process 裡重開（D131）。格式用 JSONC（JSON 加註解），再提供 `$schema` 讓編輯器自動補全，檔案本身是選用的。其他的在 store 裡，每份各有自己的版本號與歷史：tracker 在 Tracker 頁改，agent 在 Agents 頁改，poll 與 limits 在 General 頁改，三份都只給 `admin`（實例設定）；流程設定（`workflow`、`rules`、`labels`）在 Workflow 頁改，給 `admin` 與 `maintainer`。這份文件用 JSON 寫出來只是為了說明形狀，檔案裡寫了 store 裡的欄位會被拒。
 熱重載：存檔時驗證，不過就拒絕存檔。實例設定存進去馬上生效，poll 的下一次等待就用新的間隔；流程設定在 engine 下一輪 poll 讀新的。執行中的 Run 沿用它開跑時的那份規則。
 `${VAR}` 會展開成環境變數，找不到就報錯。config 裡不放明文 token，所以 config 可以進 git。
 config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建的 `process.loadEnvFile`），已經存在的環境變數不被覆蓋。`.env` 不進 git（D49）。

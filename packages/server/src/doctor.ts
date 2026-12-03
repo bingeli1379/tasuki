@@ -138,7 +138,11 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
       statuses: NO_STATUSES,
     })
   } catch (e) {
-    fail(`store ${config.store.plugin}`, e)
+    // One picked on the Store page is not in the config file, so say where it came from.
+    fail(
+      `store ${config.store.plugin}${config.storeSource === 'board' ? ' (picked on the Store page)' : ''}`,
+      e,
+    )
     return report()
   }
   try {

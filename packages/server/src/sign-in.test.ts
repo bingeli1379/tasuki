@@ -23,10 +23,12 @@ import { beforeEach, describe, expect, it } from 'vite-plus/test'
 import { createLiveInstance } from './instance'
 import type { LiveAgents } from './agent-settings'
 import { createApprovals } from './approvals'
+import type { StoreSettings } from './store-settings'
 import type { LiveTracker } from './tracker-settings'
 
 // The Tracker page is tested on its own; these pin the tracker they are handed.
 const PINNED = {} as LiveTracker
+const STORE_PAGE = {} as StoreSettings
 const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 const APPROVALS = createApprovals({ now: () => new Date() }, async () => {})
 import { createApp } from './app'
@@ -77,6 +79,7 @@ function engine(
     ),
     instance: createLiveInstance({ pollSeconds: 5 }),
     trackerSettings: PINNED,
+    storeSettings: STORE_PAGE,
     agentSettings: AGENTS,
     approvals: APPROVALS,
     tokens: createRunTokens(),

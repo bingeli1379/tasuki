@@ -1496,4 +1496,11 @@
 - 重新檢視：有人要換 store 時把資料一起搬過去時。
 - 實作（P3，2026-12-03）：`definePlugin` 的 `forms` 多一個 `store`，postgres 用它描述 `url`（secret、必填）。`init` 的 Store 是 sqlite、postgres、Another plugin（填套件或資料夾，找不到或不是 store 就重問）三選一，接著照 `forms.store` 問：`text`、`textarea`、`secret`、`boolean` 與有固定選項的 `select` 會問，其他種類請人自己寫進 config。問完用那些值開一次 store，開不起來整份重問；沒有欄位的（sqlite）不先開，不然最後一題還沒答就多出 `store.db`。secret 的值寫進 `.env`，名字是 `TASUKI_STORE_` 加欄位的點路徑轉大寫（P1 的 `POSTGRES_URL` 改成 `TASUKI_STORE_URL`，還沒上線，不留舊名）。tracker 沒存過時由 `readTrackerSettings` 看 store 的 plugin 有沒有 tracker 決定預設。
 - 實測（P3）：`pnpm check` 0 error，`pnpm test` 50 個檔案 668 條全過。`init` 多一條：Another plugin 先填不存在的套件會重問名字，token 錯會整份重問，config 寫 `${TASUKI_STORE_AUTH_TOKEN}`、`.env` 只有那個值，store 開的時候拿到真的值；postgres 那條改成 `TASUKI_STORE_URL`。tracker 設定多一條：同時有 store 與 tracker 的 plugin 當 store 時，沒存過的 tracker 預設是它，只有 store 的 plugin 時是 sqlite。手動：config 的 store 是 postgres、tracker 從沒存過，啟動印出 `tracker: @tasuki/postgres`，Tracker 頁顯示 Postgres，新卡 `TSK-1` 寫進 postgres，資料夾裡沒有 `tracker.db` 也沒有 `store.db`。
+- 實作（P4，2026-12-03）：
+  - 指標是 `<dataDir>/store.json`，options 整包用 `secret.key` 封起來（讀它不需要 plugin 的表單），`loadConfig` 讀到就蓋過檔案的 `store`，`Config.storeSource` 記是 `board` 還是 `config`；`start` 印出「picked on the Store page」，`doctor` 的 store 錯誤也這樣標。`pause`、`resume` 這些指令都走 `loadConfig`，所以跟介面看到同一個。
+  - Store 頁（齒輪底下，只給 admin）的表單是 plugin 的 `forms.store`，secret 只寫不讀，同一個 plugin 留空沿用。存檔：有 agent 在跑就擋，用新的 options 開一次 store，開不起來就擋；新 store 要建 admin 時先產生 setup token，寫指標，回應送出後重開。
+  - 重開在同一個 process：收掉 server（連線一起關）、輪詢與 enforce 的 timer、清心跳，再照新的指標從頭 boot。訊號處理只綁一次，指向目前那個 engine。pid 檔、`start -d` 都不受影響。
+  - setup token 改成檔案還在就沿用，重開後印出來的跟 Store 頁拿到的是同一把。
+  - 舊的 session 屬於離開的那個 store，看板在重開後打 API 會拿到 401、自己切到登入頁，連 Store 視窗一起卸掉，所以 setup 連結不顯示在視窗裡，而是等 `/api/health` 回來後直接開它；沒有 setup 就回首頁。
+- 實測（P4）：`pnpm check` 0 error，`pnpm test` 51 個檔案 672 條全過；Store 頁的單元測試四條：只有 admin、開不起來就不換也不重開、換了以後 `loadConfig` 讀到指標而且 secret 不回傳、留空沿用、有 agent 在跑就擋、沒有 admin 的 store 給的 setup 連結跟下次開機用的是同一把。手動（`auth-builtin`）：在 sqlite 建 admin `onsqlite`；Store 頁換 Postgres，engine 重開成 `store: @tasuki/postgres (picked on the Store page)`、tracker 跟著預設成 postgres，畫面自己開到 setup 並帶好 token，建 `onpg` 進 postgres；Store 頁上連線字串只顯示「Saved. The value can't be shown again.」，`store.json` 裡搜不到明文；換回 SQLite，engine 回到 sqlite、不要 setup，用 `onsqlite` 登得進去。第一次手動時視窗被 401 卸掉、看不到 setup 連結，所以改成直接開連結。
 
