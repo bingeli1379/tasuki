@@ -1,4 +1,4 @@
-import type { Clock, FetchedPlugin, PluginContext, RowChoice } from '@tasuki/core'
+import type { AgentSkill, Clock, FetchedPlugin, PluginContext, RowChoice } from '@tasuki/core'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -398,4 +398,50 @@ export async function marketplaceOf(
   return listed(JSON.parse(market) as Marketplace, (folder) =>
     gitLine(source.url, ref, posix.join(source.path, folder)),
   )
+}
+
+// The skills an agent on these plugin folders can call on its own, as plugin:skill (D126).
+// One marked disable-model-invocation is left out: only a prompt that starts with it runs it,
+// and a Run's prompt starts with the engine's contract.
+export function callableSkills(dirs: readonly string[]): AgentSkill[] {
+  const found: AgentSkill[] = []
+  for (const dir of dirs) {
+    const plugin = readJson(join(dir, '.claude-plugin', 'plugin.json'))?.['name']
+    const skillsDir = join(dir, 'skills')
+    if (typeof plugin !== 'string' || !existsSync(skillsDir)) continue
+    for (const folder of readdirSync(skillsDir).sort()) {
+      const file = join(skillsDir, folder, 'SKILL.md')
+      if (!existsSync(file)) continue
+      const head = frontMatter(readFileSync(file, 'utf8'))
+      if (head['disable-model-invocation'] === 'true' || head['description'] === undefined) continue
+      found.push({ name: `${plugin}:${head['name'] ?? folder}`, description: head['description'] })
+    }
+  }
+  return found
+}
+
+const readJson = (file: string): Record<string, unknown> | undefined => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
+// The flat keys of a SKILL.md's YAML header, enough for name, description and flags: a value
+// folded over more lines (>, |) is joined into one.
+function frontMatter(text: string): Record<string, string> {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
+  const out: Record<string, string> = {}
+  let key: string | undefined
+  for (const line of block?.split(/\r?\n/) ?? []) {
+    const pair = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line)
+    if (pair?.[1] !== undefined) {
+      key = pair[1]
+      const value = (pair[2] ?? '').trim()
+      out[key] = /^[>|][-+]?$/.test(value) ? '' : value.replace(/^(["'])(.*)\1$/, '$2')
+    } else if (key !== undefined && /^\s+\S/.test(line))
+      out[key] = `${out[key] ?? ''} ${line.trim()}`.trim()
+  }
+  return out
 }

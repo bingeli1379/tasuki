@@ -1405,3 +1405,15 @@
 - 代價：ownership 靠顯示名稱比對，改了名字的人刪不到自己以前的留言。沒開登入時，別人直接在 Jira 寫的 note 也會有垃圾桶，engine 的 Jira 帳號沒有權限刪時照 Jira 回的錯誤顯示。
 - 重新檢視：有人需要刪別人的留言（管理員）時；Jira 使用者要 task list 時（要先讓 ADF 轉換認得它）。
 
+## D126 規則的 prompt 像終端機一樣補完 skill
+
+- 背景：作者想在 Workflow 頁的 Prompt 打 `/sdd:apply` 時有提示和顏色，像 claude 的終端機（2026-12-03）。先實測 headless 的 `claude -p`（照 runner 的旗標，掛一個臨時 plugin）：slash 指令只有在 prompt 第一行才由 CLI 展開；夾在文字中間時，是模型自己去叫那個 skill，標了 `disable-model-invocation` 的叫不到。tasuki 的 prompt 第一段永遠是 engine 契約，所以規則 prompt 裡只有模型叫得到的 skill 有用。
+- 決定：
+  - `RunnerPort.skills()`（選用）回傳這個 agent 自己叫得到的 skill，名字照 prompt 裡 slash 後面的寫法（`sdd:apply`）。claude runner 讀 Agents 頁勾的 plugin 資料夾裡每個 `SKILL.md` 的開頭，跳過 `disable-model-invocation: true` 與沒有描述的。單一 skill 的來源照舊包在叫 `skills` 的 plugin 裡。CLI init 的清單不用：它分不出哪些只能手動叫，還混著 claude 內建的。機器設定（「Use this machine's Claude setup」）帶進來的 skill 不列。
+  - `GET /api/agents/skills` 回每個 agent 的清單，權限跟改流程一樣。
+  - Prompt 欄位換成 `PromptInput`：純文字的 textarea 照舊，存的是打的字；後面墊一層同樣等寬、同樣大小的鏡像，把這條規則的 agent 叫得到的 `/plugin:skill` 上色。游標在一行的最後、前面打著 `/` 開頭的字時，鏡像在游標後面接上第一個符合的剩下部分（灰字）與還有幾個符合（`+N`），下面一行顯示它的描述；Tab 補上，Esc 收起來。
+  - 不做「在 prompt 前面掛一個指定 skill」的欄位：要展開就得排在契約前面，整段契約會變成那個 skill 的參數；能換到的只有只准人叫的 skill，那類通常是作者不想讓它自己跑的。
+- 理由：前台省的是記 skill 名字和打錯字；後台多一個選用的 port 方法、一個讀 `SKILL.md` 開頭的小函式、一個元件。沒換成富文字編輯器：prompt 經過 markdown 轉換會被改字。
+- 代價：灰字只在行尾出現，行中間打不會提示；鏡像跟 textarea 要同字型同大小，改其中一邊的樣式要一起改。
+- 重新檢視：要列機器設定或 repo 裡的 skill 時；有人要在行中間也能補完時。
+

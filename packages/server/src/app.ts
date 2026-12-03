@@ -464,6 +464,11 @@ export function createApp({
     assertEditsInstance(c.var.actor)
     return c.json(await agentSettings.form(c.req.query('plugin') ?? ''))
   })
+  // For the prompt box on the Workflow page, so with the flow's rights, not the agents' (D126).
+  app.get('/api/agents/skills', (c) => {
+    assertEditsFlow(c.var.actor)
+    return c.json(agentSettings.skills())
+  })
   // Each agent's CLI probed, which may take a while, so the page asks for it on its own.
   app.get('/api/agents/check', async (c) => {
     assertEditsInstance(c.var.actor)

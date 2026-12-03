@@ -139,6 +139,7 @@ interface RunnerPort {
   plugins?(): FetchedPlugin[]        // plugins fetched from a git repository and the commit each is on (D118)
   updatePlugins?(source?: string): Promise<FetchedPlugin[]>   // fetch one, or all, again now
   connections?(): Record<string, Connection>   // each MCP server as the last doctor found it (D119)
+  skills?(): AgentSkill[]            // the skills its agent can call on its own, for the prompt box (D126)
 }
 interface RunSpec {
   runId: string

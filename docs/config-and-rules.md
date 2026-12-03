@@ -174,7 +174,7 @@ tracker 從 store 讀（W6b，D105、D106）：`plugin` 與 `options`。存檔�
 | `claim` | 認領後 item 暫停的 status，可省略。省略時只靠 lease 防重複，item 留在 watch status，卡片掛 Running。預設規則都不設（D74）。沒寫 `workflow` 時，`splitting` 只在有規則 claim 它時才列進預設流程，不然看板會多一欄永遠是空的 |
 | `agent` | 用哪個 agent（Agents 頁上的名字） |
 | `dispatch` | `true` 時 engine 照依賴圖一張 task 起一個 Run，item 的出口由 engine 看 task 決定；上次 Run 之後有人留 note 時，先起一個讀整張卡、把 note 變成 task 的 Run（state-machine.md，D102、D109、D123）。省略是 `false` |
-| `prompt` | 這一階段要 agent 做什麼（行動層），沒有預設，留空就只有 engine 的契約（D109）。新增規則時可以從範本選一份填進來。流程設定在 store 裡，所以沒有指到檔案的 `promptFile`（D91） |
+| `prompt` | 這一階段要 agent 做什麼（行動層），沒有預設，留空就只有 engine 的契約（D109）。可以寫 `/plugin:skill` 叫 agent 用某個 skill，設定頁會補完這個 agent 自己叫得到的（D126）。新增規則時可以從範本選一份填進來。流程設定在 store 裡，所以沒有指到檔案的 `promptFile`（D91） |
 | `session` | `fresh` 或 `per-item`（續用這個 item 在同一個 agent 上最近的 session）。`dispatch` 的 `per-item` 讀成續用同一張 task 最近的 session，平行的 task 不共用 |
 | `maxAttempts` 在 `dispatch` | 以（task, rule）計算，`failed` 與 `abandoned` 都累計，到了 task 轉 `manual` |
 | `timeoutMinutes` | 覆寫 `limits.runTimeoutMinutes` |

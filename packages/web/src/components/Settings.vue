@@ -9,6 +9,7 @@ import {
 } from '@tasuki/core'
 import { computed, ref, watch } from 'vue'
 import { ApiError, call, messageOf, sendJson } from '../api'
+import PromptInput from './PromptInput.vue'
 
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [] }>()
@@ -99,6 +100,9 @@ const NONE = '_'
 
 const loaded = ref<FlowResponse>()
 const error = ref('')
+// Each agent's skills, for the prompt box to complete (D126). Empty when they cannot be read:
+// the box still takes any text.
+const skills = ref<Record<string, { name: string; description: string }[]>>({})
 const saving = ref(false)
 const stations = ref<StationDraft[]>([])
 const entry = ref('')
@@ -191,6 +195,7 @@ function fromFlow(res: FlowResponse): void {
 async function load(): Promise<void> {
   try {
     const res = await call<FlowResponse>('/api/flow')
+    skills.value = await call<typeof skills.value>('/api/agents/skills').catch(() => ({}))
     loaded.value = res
     fromFlow(res)
     restored.value = undefined
@@ -725,14 +730,10 @@ function dropOutcome(rule: RuleDraft, name: string): void {
                 />
               </div>
               <UFormField label="Prompt" hint="Empty: only the engine’s contract">
-                <UTextarea
+                <PromptInput
                   v-model="r.prompt"
-                  placeholder="What the agent is to do here. Add a rule from a template to start from one."
-                  :rows="4"
-                  :maxrows="10"
-                  autoresize
-                  :ui="{ base: 'resize-y' }"
-                  class="w-full font-mono"
+                  :skills="skills[r.agent] ?? []"
+                  placeholder="What the agent is to do here. Add a rule from a template to start from one. Type / for the agent's skills."
                 />
               </UFormField>
             </li>

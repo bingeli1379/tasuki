@@ -16,7 +16,7 @@ import { randomUUID } from 'node:crypto'
 import { createWriteStream, existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { resolve } from 'node:path'
-import { createPluginSet, marketplaceOf } from './plugin-sources'
+import { callableSkills, createPluginSet, marketplaceOf } from './plugin-sources'
 
 // What the agent may do without asking (D107): only allowedTools, a person asked about the
 // rest; whatever Claude's own classifier lets through; or everything, which only belongs in a
@@ -461,6 +461,7 @@ const plugin: Plugin = definePlugin({
     const runner: RunnerPort = {
       plugins: () => sources.fetched(),
       connections: () => connections,
+      skills: () => callableSkills(sources.dirs()),
       async updatePlugins(source) {
         const fetched = await sources.update(source)
         options.plugins = sources.dirs()

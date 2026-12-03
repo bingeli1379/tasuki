@@ -46,6 +46,17 @@ export interface RunnerPort {
   updatePlugins?(source?: string): Promise<FetchedPlugin[]>
   // How each of its MCP servers stood at the last doctor, by name, for the Agents page.
   connections?(): Record<string, Connection>
+  // The skills its agent can call on its own, named as a prompt writes them after a slash, for
+  // the Workflow page to complete (D126). One only a person may call is left out: a rule's
+  // prompt never starts the Run, so the CLI would not expand it. Left out by a runner that
+  // loads none.
+  skills?(): AgentSkill[]
+}
+
+export interface AgentSkill {
+  // e.g. sdd:apply
+  name: string
+  description: string
 }
 
 export interface Connection {

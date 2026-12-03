@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { createPluginSet, gitSource, marketplaceOf } from './plugin-sources'
+import { callableSkills, createPluginSet, gitSource, marketplaceOf } from './plugin-sources'
 
 // A repository to fetch from: a plugin under plugins/foo and a single skill under skills/bar.
 function remote() {
@@ -212,5 +212,33 @@ describe('where an agent plugin comes from (D118)', () => {
     expect(state?.error).toBe(
       'it is a marketplace, not a plugin: pick its plugins under it on the Agents page',
     )
+  })
+})
+
+describe('the skills a prompt can name (D126)', () => {
+  const plugin = (name: string, skills: Record<string, string>): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'tasuki-plugin-'))
+    mkdirSync(join(dir, '.claude-plugin'))
+    writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name }))
+    for (const [folder, head] of Object.entries(skills)) {
+      mkdirSync(join(dir, 'skills', folder), { recursive: true })
+      writeFileSync(join(dir, 'skills', folder, 'SKILL.md'), `---\n${head}\n---\nBody.\n`)
+    }
+    return dir
+  }
+
+  it('lists what the agent may call on its own, as plugin:skill, folded descriptions joined', () => {
+    const sdd = plugin('sdd', {
+      apply: 'name: apply\ndescription: Use when implementing a change.\nuser-invocable: true',
+      propose: 'name: propose\ndescription: >-\n  Use when a change\n  wants a spec.',
+      ship: 'name: ship\ndescription: Commit and push.\ndisable-model-invocation: true',
+      blank: 'name: blank',
+    })
+    const single = plugin('skills', { notes: "name: notes\ndescription: 'Write notes.'" })
+    expect(callableSkills([sdd, single, join(tmpdir(), 'tasuki-not-there')])).toEqual([
+      { name: 'sdd:apply', description: 'Use when implementing a change.' },
+      { name: 'sdd:propose', description: 'Use when a change wants a spec.' },
+      { name: 'skills:notes', description: 'Write notes.' },
+    ])
   })
 })
