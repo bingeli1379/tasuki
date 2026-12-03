@@ -47,6 +47,7 @@ import {
   stopRun,
   updateItem,
   assignItem,
+  pushStatuses,
   updateTask,
   type Comment,
   type StorePort,
@@ -394,7 +395,42 @@ export function createApp({
         tracker.listStatuses === undefined
           ? null
           : { item: await tracker.listStatuses('item'), task: await tracker.listStatuses('task') },
+      // Whether the stations can be pushed to the tracker's own statuses (D135).
+      canPush: tracker.pushStatuses !== undefined,
     })
+  })
+  // Changes the tracker's workflow, someone else's system: an admin's, after a preview (D135).
+  app.post('/api/flow/push', async (c) => {
+    assertEditsInstance(c.var.actor)
+    const body = await c.req.json<{
+      stations?: unknown
+      entry?: unknown
+      done?: unknown
+      preview?: unknown
+    }>()
+    if (!Array.isArray(body.stations) || typeof body.entry !== 'string')
+      throw new InvalidInput('stations and entry are required')
+    const stations = body.stations.map((s: unknown) => {
+      const o = (s ?? {}) as Record<string, unknown>
+      if (typeof o['id'] !== 'string' || typeof o['name'] !== 'string')
+        throw new InvalidInput('each station needs an id and a name')
+      return {
+        id: o['id'],
+        name: o['name'],
+        ...(typeof o['key'] === 'string' && o['key'] !== '' ? { key: o['key'] } : {}),
+      }
+    })
+    return c.json(
+      await pushStatuses(
+        tracker,
+        {
+          stations,
+          entry: body.entry,
+          ...(typeof body.done === 'string' ? { done: body.done } : {}),
+        },
+        body.preview !== false,
+      ),
+    )
   })
   // Newest first, each with what it changed from the one before it; the first save is set
   // against the default it replaced (W4b).

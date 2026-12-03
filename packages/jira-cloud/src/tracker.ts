@@ -14,10 +14,11 @@ import {
   type Kind,
   type Origin,
   type PluginContext,
+  type StatusPush,
   type TrackerPort,
   type WorkUnit,
 } from '@tasuki/core'
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { adfToMarkdown, markdownToAdf, mediaIds, type AdfDoc, type MediaMap } from './adf'
 import { JiraHttpError, type JiraFetch, type JiraRequest } from './client'
 import type { JiraOptions } from './options'
@@ -307,6 +308,64 @@ export function createJiraTracker(
   // their own (D133).
   const heartbeatKey =
     options.assignee === undefined ? HEARTBEAT : `${HEARTBEAT}.${options.assignee}`
+
+  // Puts the project's first board's columns in this order of status ids, then reads the board
+  // back (D135). Only Jira's own internal API moves columns; it has answered 500 and saved
+  // anyway, so the read back is what says whether it worked.
+  async function orderBoard(order: string[]): Promise<boolean> {
+    const { values: boards } = await jira<{ values: { id: number }[] }>(
+      'GET',
+      `/rest/agile/1.0/board?projectKeyOrId=${options.project}`,
+    )
+    const board = boards[0]
+    if (board === undefined) return false
+    const shown = async () =>
+      (
+        await jira<{ columnConfig: { columns: { statuses: { id: string }[] }[] } }>(
+          'GET',
+          `/rest/agile/1.0/board/${board.id}/configuration`,
+        )
+      ).columnConfig.columns.flatMap((c) => c.statuses.map((st) => st.id))
+    const inOrder = (ids: string[]) => {
+      const seen = ids.filter((id) => order.includes(id))
+      return seen.every((id, i) => i === 0 || order.indexOf(seen[i - 1] ?? '') < order.indexOf(id))
+    }
+    if (inOrder(await shown())) return true
+    try {
+      type Column = {
+        id: number
+        name: string
+        min: string
+        max: string
+        mappedStatuses: { id: string }[]
+      }
+      const model = await jira<{ rapidListConfig: { mappedColumns: Column[] } }>(
+        'GET',
+        `/rest/greenhopper/1.0/rapidviewconfig/editmodel.json?rapidViewId=${board.id}`,
+      )
+      const rank = (c: Column) => {
+        const at = c.mappedStatuses.map((st) => order.indexOf(st.id)).filter((i) => i !== -1)
+        return at.length === 0 ? order.length : Math.min(...at)
+      }
+      await jira('PUT', '/rest/greenhopper/1.0/rapidviewconfig/columns', {
+        rapidViewId: board.id,
+        currentStatisticsField: { id: 'none_' },
+        showDaysInColumn: false,
+        mappedColumns: [...model.rapidListConfig.mappedColumns]
+          .sort((a, b) => rank(a) - rank(b))
+          .map((c) => ({
+            id: c.id,
+            name: c.name,
+            min: c.min,
+            max: c.max,
+            mappedStatuses: c.mappedStatuses.map((st) => ({ id: st.id })),
+          })),
+      }).catch(() => {})
+    } catch {
+      return false
+    }
+    return inOrder(await shown())
+  }
 
   return {
     ...(options.assignee === undefined ? {} : { assignee: options.assignee }),
@@ -607,6 +666,122 @@ export function createJiraTracker(
       return (types.find((t) => t.id === options.issueTypes[kind])?.statuses ?? [])
         .map((s) => ({ key: s.id, name: s.name }))
         .sort((a, b) => rank(a.key) - rank(b.key))
+    },
+
+    async pushStatuses(stations, preview) {
+      const project = await jira<{ id: string; style?: string; issueTypes: { id: string }[] }>(
+        'GET',
+        `/project/${options.project}`,
+      )
+      // A company-managed workflow is shared across projects and only a Jira admin edits it.
+      if (project.style !== 'next-gen')
+        throw new InvalidInput(
+          `${options.project} is a company-managed project: ask a Jira admin to change its workflow`,
+        )
+      type Status = {
+        id: string
+        name: string
+        statusCategory: string
+        statusReference: string
+        description?: string
+      }
+      const read = () =>
+        jira<{
+          statuses: Status[]
+          workflows: (JiraWorkflow & {
+            id: string
+            version: unknown
+            statuses: unknown[]
+            transitions: { id: string }[]
+          })[]
+        }>('POST', '/workflows?expand=values.transitions', {
+          projectAndIssueTypes: [{ projectId: project.id, issueTypeId: options.issueTypes.item }],
+        })
+      const current = await read()
+      const workflow = current.workflows[0]
+      if (workflow === undefined) throw new InvalidInput(`no workflow for ${options.project}`)
+      const held = new Set(
+        workflow.statuses.map((st) => (st as { statusReference: string }).statusReference),
+      )
+      const byName = new Map(current.statuses.map((st) => [st.name.toLowerCase(), st.id]))
+      // A station without a status of its own takes one of the same name before a new one.
+      const keyOf = (st: (typeof stations)[number]) =>
+        st.key !== undefined && held.has(st.key) ? st.key : byName.get(st.name.toLowerCase())
+      const missing = stations.filter((st) => keyOf(st) === undefined)
+      const used = new Set([
+        ...stations.map(keyOf),
+        ...ctx.statuses.mapped('task').map((t) => ctx.statuses.toTracker('task', t)),
+      ])
+      const left = current.statuses
+        .filter((st) => held.has(st.id) && !used.has(st.id))
+        .map((st) => ({ key: st.id, name: st.name }))
+      if (preview) return { added: missing.map(({ id, name }) => ({ id, name })), left }
+
+      if (missing.length > 0) {
+        const refs = missing.map(() => randomUUID())
+        const top = Math.max(
+          0,
+          ...workflow.transitions.map((t) => Number((t as { id?: string }).id) || 0),
+        )
+        const category = { todo: 'TODO', 'in-progress': 'IN_PROGRESS', done: 'DONE' } as const
+        await jira('POST', '/workflows/update', {
+          statuses: [
+            ...current.statuses.map(
+              ({ id, name, statusCategory, statusReference, description }) => ({
+                id,
+                name,
+                statusCategory,
+                statusReference,
+                description: description ?? '',
+              }),
+            ),
+            ...missing.map((st, i) => ({
+              name: st.name,
+              statusCategory: category[st.category],
+              statusReference: refs[i],
+              description: '',
+            })),
+          ],
+          workflows: [
+            {
+              id: workflow.id,
+              version: workflow.version,
+              statuses: [
+                ...workflow.statuses,
+                ...refs.map((ref) => ({ statusReference: ref, properties: {}, layout: {} })),
+              ],
+              // From anywhere, as the project's own statuses are (D59).
+              transitions: [
+                ...workflow.transitions,
+                ...missing.map((st, i) => ({
+                  id: String(top + 10 * (i + 1)),
+                  type: 'GLOBAL',
+                  toStatusReference: refs[i],
+                  links: [],
+                  name: st.name,
+                  actions: [],
+                  validators: [],
+                  triggers: [],
+                  properties: {},
+                })),
+              ],
+            },
+          ],
+        })
+        const after = await read()
+        for (const st of after.statuses) byName.set(st.name.toLowerCase(), st.id)
+        for (const st of after.workflows[0]?.statuses ?? [])
+          held.add((st as { statusReference: string }).statusReference)
+      }
+      const keys = stations.map((st) => ({ ...st, key: keyOf(st) }))
+      const order = [...new Set(keys.map((st) => st.key).filter((k) => k !== undefined))]
+      return {
+        added: keys
+          .filter((st) => missing.some((m) => m.id === st.id))
+          .map(({ id, name, key }) => ({ id, name, ...(key === undefined ? {} : { key }) })),
+        left,
+        ordered: await orderBoard(order),
+      } satisfies StatusPush
     },
 
     async listUnkeyed() {

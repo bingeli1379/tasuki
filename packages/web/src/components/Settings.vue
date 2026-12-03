@@ -72,6 +72,15 @@ interface FlowResponse {
   templates: RuleTemplate[]
   // null: the tracker takes any key, and a station is keyed by its id.
   trackerStatuses: { item: TrackerStatus[]; task: TrackerStatus[] } | null
+  // Whether the stations can be pushed to the tracker's own statuses (D135).
+  canPush?: boolean
+}
+
+// What pushing the stations does to the tracker, or did (D135).
+interface StatusPush {
+  added: { id: string; name: string; key?: string }[]
+  left: TrackerStatus[]
+  ordered?: boolean
 }
 
 interface RuleTemplate {
@@ -375,6 +384,60 @@ function addFromTracker(): void {
   }
 }
 
+// Shown before anything changes in the tracker; cleared once it is done or called off.
+const pushing = ref<StatusPush>()
+const pushBusy = ref(false)
+const pushBody = (preview: boolean) =>
+  sendJson('POST', {
+    stations: stations.value
+      .filter((s) => s.id !== '')
+      .map((s) => ({ id: s.id, name: s.name || s.id, ...(s.key === '' ? {} : { key: s.key }) })),
+    entry: entry.value,
+    ...(done.value === NO_DONE ? {} : { done: done.value }),
+    preview,
+  })
+
+async function previewPush(): Promise<void> {
+  pushBusy.value = true
+  try {
+    pushing.value = await call<StatusPush>('/api/flow/push', pushBody(true))
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  } finally {
+    pushBusy.value = false
+  }
+}
+
+// The new statuses' keys go into the draft; saving the workflow keeps them.
+async function push(): Promise<void> {
+  pushBusy.value = true
+  try {
+    const done = await call<StatusPush>('/api/flow/push', pushBody(false))
+    for (const added of done.added) {
+      const station = stations.value.find((s) => s.id === added.id)
+      if (station && added.key !== undefined) station.key = added.key
+    }
+    const fresh = await call<FlowResponse>('/api/flow')
+    if (loaded.value) loaded.value.trackerStatuses = fresh.trackerStatuses
+    pushing.value = undefined
+    toast.add({
+      title: `Added ${done.added.length} to the tracker. Save the workflow to keep them.`,
+      color: 'success',
+    })
+    if (done.ordered === false)
+      toast.add({
+        title: "The tracker's board is not in this order: drag its columns there",
+        description: stations.value.map((s) => s.name || s.id).join(' › '),
+        color: 'warning',
+        duration: 0,
+      })
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  } finally {
+    pushBusy.value = false
+  }
+}
+
 function moveStation(index: number, by: -1 | 1): void {
   const list = stations.value
   const [station] = list.splice(index, 1)
@@ -620,6 +683,14 @@ function dropOutcome(rule: RuleDraft, name: string): void {
               @click="addStation"
             />
             <UButton
+              v-if="loaded.canPush"
+              label="Push the statuses to the tracker"
+              icon="i-lucide-upload"
+              variant="outline"
+              :loading="pushBusy && !pushing"
+              @click="previewPush"
+            />
+            <UButton
               v-if="missingStatuses.length > 0"
               :label="`Add the tracker's other ${missingStatuses.length === 1 ? 'status' : `${missingStatuses.length} statuses`}`"
               icon="i-lucide-list-plus"
@@ -627,6 +698,41 @@ function dropOutcome(rule: RuleDraft, name: string): void {
               @click="addFromTracker"
             />
           </div>
+          <UAlert
+            v-if="pushing"
+            color="warning"
+            variant="subtle"
+            title="This changes the tracker's workflow, for everyone using it"
+            :actions="[
+              {
+                label: 'Cancel',
+                color: 'neutral',
+                variant: 'outline',
+                onClick: () => (pushing = undefined),
+              },
+              {
+                label:
+                  pushing.added.length > 0 ? 'Add them and order the board' : 'Order the board',
+                color: 'warning',
+                loading: pushBusy,
+                onClick: push,
+              },
+            ]"
+          >
+            <template #description>
+              <p v-if="pushing.added.length > 0">
+                Adds {{ pushing.added.map((a) => a.name).join(', ') }}, each reachable from any
+                status.
+              </p>
+              <p v-else>Every status is in the tracker already.</p>
+              <p>Puts the board's columns in this order.</p>
+              <p v-if="pushing.left.length > 0">
+                Stays, since no status here has it and the tracker does not let tasuki remove it:
+                {{ pushing.left.map((l) => l.name).join(', ') }}. Remove it in the tracker's own
+                workflow editor.
+              </p>
+            </template>
+          </UAlert>
           <div class="grid gap-2 sm:grid-cols-3">
             <UFormField label="New items start in">
               <USelect v-model="entry" :items="stationItems" class="w-full" />

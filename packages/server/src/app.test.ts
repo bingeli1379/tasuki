@@ -663,6 +663,7 @@ describe('the flow settings (D91)', () => {
       templates: TEMPLATES,
       // sqlite takes any key.
       trackerStatuses: null,
+      canPush: false,
     })
   })
 

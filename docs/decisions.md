@@ -1550,3 +1550,20 @@
 - 實作（T7，2026-12-03）：core 的 `withUnkeyedItems` 包在 `withSharedStatuses` 裡面；`get`、`updateItem`、加減 label、`assign` 回來的 item 也照樣換站。Workflow 頁的角色多一格「Cards in a status no station has show in」，只有 tracker 有 status 清單時出現。
 - 實測（T7）：core 多 3 條（只在要那站時出現、從那站移走照 tracker 真正的 status、沒有 `listUnkeyed` 的 tracker 不包）。手動（8796 另起一台，接新開的 team-managed project `MID`，status 是待辦事項、進行中、審核中、完成，跟金店一樣）：tasuki 只設 To Do、In Progress、Done 三站，`MID-1` 放在 Jira 的審核中，看板上出現在 To Do；Workflow 頁按「Add the tracker's other status」，審核中插在 In Progress 與 Done 之間，存檔後卡跑到新的那一欄。存回三站、卡移回審核中，從 To Do 拖到 In Progress，Jira 上變成進行中。第一次手動時這一拖會失敗：Jira 的 `transition` 把原始 status id 丟給對照轉換，對照裡沒有它，所以補了上面那條。
 
+## D135 從 Workflow 頁把站推到 Jira：補 status、排看板，不刪
+
+- 背景：作者 2026-12-03 想讓 Jira 的 status 跟 tasuki 的站一樣多，順序也一樣，改之前要有警告（待釐清 14 的「代為去改 Jira」）。
+- 決定：
+  - TrackerPort 多一個選用的 `pushStatuses(stations, preview)`。預覽只讀；真的做時，每個在 Jira 沒有 status 的站加一個（同名的直接用），各一條從任何 status 都能進來的轉移，再把第一個看板的欄位排成站的順序，回傳新的 key 與看板有沒有排好。
+  - 站的分類：新卡那站是待辦、完成那站是完成、其他是進行中，照 Jira 的三種分類。
+  - Workflow 頁的「Push the statuses to the tracker」只給 admin，因為改的是別人系統的 workflow，比改 tasuki 的流程重。先預覽，警告這會影響所有用這個 project 的人，確認後才改；新的 key 填進草稿，按 Save 才存。不進使用者 MCP，跟流程設定一樣。
+  - 只支援 team-managed；company-managed 的 workflow 是跨 project 共用的，回錯請人找 Jira admin。
+  - 不刪 status。沒有站用到、task 也沒用到的 status 列在預覽裡，請人在 Jira 自己刪。
+- 理由：
+  - 刪不掉是 Jira 公開 API 的限制，不是取捨：2026-12-03 在 MID（team-managed）上試 `POST /workflows/update` 拿掉 status，不給 `statusMappings` 說缺 project 的對照；每個 issue type 都給，`statusMigrations` 空的說不能空，不空的說「這個 status 不在原本的 workflow」，連建 project 時就有的 In Review 也一樣，`/workflows/update/validation` 給的錯一樣。
+  - 看板欄位只有內部 API `PUT /rest/greenhopper/1.0/rapidviewconfig/columns` 能排，回 500 但會存（待釐清 14 的紀錄），所以排完一定重讀看板確認，排不好就在畫面上列出順序請人自己拖。
+- 代價：內部 API 沒有文件、隨時會變；刪 status 要去 Jira。
+- 重新檢視：Jira 的公開 API 能刪 team-managed 的 status 時；要支援 company-managed 時；內部 API 不能用時。
+- 實作（T8，2026-12-03）：Jira 的 `pushStatuses` 讀 `/workflows`（帶 `expand=values.transitions`），一次 `POST /workflows/update` 加 status 與轉移，既有 status 帶回原本的 `id`，新的用 UUID 當 `statusReference`（D59）；看板順序已經對就不打內部 API。REST 是 `POST /api/flow/push`，`preview` 預設是 true。
+- 實測（T8）：core 多 2 條（分類照角色、沒有 `pushStatuses` 的 tracker 回錯）。手動（8796，MID）：tasuki 加一站 AI Review 放在 In Progress 與 Done 之間，預覽列出「加 AI Review」與「留著 Probe」（審核中沒被列，因為 task 的 in-review 還用它）；確認後 Jira 多了 `10019 AI Review`，看板是 To Do > In Progress > AI Review > Done，之後才是沒有站用到的審核中與 Probe，沒有跳順序警告；存檔後把 MID-1 拖到 AI Review，Jira 上是 10019。試刪 status 時留下的 Probe 刪不掉，留在 MID 上。
+

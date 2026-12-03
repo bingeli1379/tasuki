@@ -56,6 +56,23 @@ export interface Heartbeat {
   assignee?: string
 }
 
+// A station as pushed to the tracker's own statuses (D135): key when it has one already.
+export interface StationToPush {
+  id: string
+  name: string
+  key?: string
+  category: 'todo' | 'in-progress' | 'done'
+}
+
+// What pushing the stations does, or did: the statuses added, keyed once they exist; the
+// tracker's statuses no station has, which stay; whether its board shows them in order.
+export interface StatusPush {
+  added: { id: string; name: string; key?: string }[]
+  left: TrackerStatus[]
+  // Unset on a preview.
+  ordered?: boolean
+}
+
 // Someone an item can be assigned to.
 export interface Person {
   id: string
@@ -112,6 +129,10 @@ export interface TrackerPort {
   readAttachment(target: Ref, id: string): Promise<{ attachment: Attachment; data: Uint8Array }>
   // Throws NotFound when the id is not an attachment of target. Does not touch the version.
   deleteAttachment(target: Ref, id: string): Promise<void>
+  // Adds a status, with a transition from anywhere, for each station the tracker lacks, then
+  // puts its board's columns in the stations' order (D135). preview changes nothing. Left out
+  // by a tracker whose statuses are its stations, as sqlite.
+  pushStatuses?(stations: readonly StationToPush[], preview: boolean): Promise<StatusPush>
   // Items in a status no station is keyed to, with the tracker's own key as their status
   // (D134). Left out by a tracker that takes any key, as sqlite does.
   listUnkeyed?(): Promise<WorkUnit[]>
