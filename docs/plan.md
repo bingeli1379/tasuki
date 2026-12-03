@@ -81,7 +81,7 @@
 | P4 | 在介面上換 store：齒輪底下多一頁 Store，表單是 plugin 的 `forms.store`；存檔先連一次，指標寫進 `dataDir`，比 config 的 `store` 優先，所有 CLI 指令都認它；換過去就是那個 store 自己的世界，空的就跟剛 `init` 完一樣，要建 admin 時先在畫面上給 setup 連結；存完 engine 自己重開（已完成，D131） | 在介面上把 store 從 SQLite 換成 Postgres，照畫面給的連結建 admin，看板起來是新的；換回 SQLite，原本的帳號與設定還在 |
 | T5 | `init` 不再問 store：一開始一律是 sqlite，要換到 Store 頁換；config 的 `store` 照樣可以手寫（已完成，D132） | `init` 只問家目錄、登入、port、agent，起來後在 Store 頁換成 Postgres |
 | T6 | 只接某個人的卡：Jira 的 Tracker 頁選 assignee，engine 只認領與接回他的 item，看板列他的與沒指派的、切「Everyone's」看全部；詳情頁與使用者 MCP 改指派；跑到一半被改指派視為人接手；心跳照 assignee 分開記（已完成，D133） | Tracker 頁選自己，兩張卡都進 In Progress 只有自己的開跑；詳情頁把它改成沒人，Run 收掉，把另一張指派給自己，它開跑 |
-| T7 | 從 Jira 補站：Workflow 頁一鍵把沒對到任何一站的 Jira status 各補一站，照 Jira 看板欄位的順序；流程多一格「沒對到的卡放哪一站」，預設 To Do | Jira 有 5 個 status、tasuki 只對到 3 個，按一下補成 5 站；沒對到的卡出現在 To Do |
+| T7 | 從 Jira 補站：Workflow 頁一鍵把沒對到任何一站的 Jira status 各補一站，照 Jira 看板欄位的順序；流程多一個角色 `unmapped`：沒對到的卡放哪一站，預設跟新卡一樣（已完成，D134） | Jira 有 4 個 status、tasuki 只對到 3 個，沒對到的卡出現在 To Do；按一下補成 4 站，存檔後卡跑到新的那一欄 |
 | T8 | 把站推到 Jira：team-managed 的 project 照 tasuki 的站補上或刪掉 status 與轉移，先列出會改什麼要人確認，要刪的 status 上有卡就擋；看板欄位順序用內部 API 試著排，排不好就列出順序請人自己拖 | tasuki 3 站、Jira 5 個 status，確認後 Jira 剩 3 個，順序跟 tasuki 一樣 |
 | S14 | 對外發佈：license、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97） | 在一台乾淨的機器上從 npm 與 registry 裝起來，照 README 跑得起來 |
 

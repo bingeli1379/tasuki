@@ -110,6 +110,10 @@ const failure = ref('')
 // Where finished items are; NO_DONE when no station is (D120).
 const NO_DONE = '_none'
 const done = ref(NO_DONE)
+// Where an item in a tracker status no station has shows up; AT_ENTRY: where new items start
+// (D134).
+const AT_ENTRY = '_entry'
+const unmapped = ref(AT_ENTRY)
 const taskKeys = ref<Record<string, string>>({})
 const hold = ref('hold')
 const rules = ref<RuleDraft[]>([])
@@ -135,6 +139,12 @@ const stationItems = computed(() =>
 const trackerItems = computed(() =>
   (loaded.value?.trackerStatuses?.item ?? []).map((s) => ({ label: s.name, value: s.key })),
 )
+// The tracker's statuses no station is keyed to yet, in the tracker's own order (D134).
+const missingStatuses = computed(() =>
+  (loaded.value?.trackerStatuses?.item ?? []).filter(
+    (t) => !stations.value.some((s) => s.key === t.key),
+  ),
+)
 const taskTrackerItems = computed(() => [
   { label: 'Not used', value: NONE },
   ...(loaded.value?.trackerStatuses?.task ?? []).map((s) => ({ label: s.name, value: s.key })),
@@ -153,7 +163,7 @@ function fromFlow(res: FlowResponse): void {
         handledBy?: string
         outcomes?: string[]
       }[]
-      roles: { entry: string; failure: string; done?: string }
+      roles: { entry: string; failure: string; done?: string; unmapped?: string }
       taskStatuses?: Record<string, string>
     }
     rules?: (Omit<RuleDraft, 'claim' | 'prompt' | 'session' | 'maxAttempts' | 'dispatch'> & {
@@ -176,6 +186,7 @@ function fromFlow(res: FlowResponse): void {
   entry.value = flow.workflow.roles.entry
   failure.value = flow.workflow.roles.failure
   done.value = flow.workflow.roles.done ?? NO_DONE
+  unmapped.value = flow.workflow.roles.unmapped ?? AT_ENTRY
   taskKeys.value = Object.fromEntries(
     TASK_STATUSES.map((s) => [s, flow.workflow.taskStatuses?.[s] ?? '']),
   )
@@ -249,6 +260,7 @@ function toFlow(): unknown {
         entry: entry.value,
         failure: failure.value,
         ...(done.value === NO_DONE ? {} : { done: done.value }),
+        ...(keyed && unmapped.value !== AT_ENTRY ? { unmapped: unmapped.value } : {}),
       },
       taskStatuses: Object.fromEntries(
         Object.entries(
@@ -314,6 +326,7 @@ function setId(station: StationDraft, id: string): void {
   entry.value = swap(entry.value)
   failure.value = swap(failure.value)
   done.value = swap(done.value)
+  unmapped.value = swap(unmapped.value)
   for (const r of rules.value) {
     r.watch = swap(r.watch)
     r.claim = swap(r.claim)
@@ -336,6 +349,30 @@ function addStation(): void {
     fresh: true,
     linked: '',
   })
+}
+
+// One station per tracker status none has yet, each after the last station whose status the
+// tracker lists earlier, so the stations keep the tracker's order (D134).
+function addFromTracker(): void {
+  const order = (loaded.value?.trackerStatuses?.item ?? []).map((t) => t.key)
+  for (const status of missingStatuses.value) {
+    let id = kebab(status.name) || `status-${status.key}`
+    while (stations.value.some((s) => s.id === id)) id = `${id}-${status.key}`
+    const at = order.indexOf(status.key)
+    let index = 0
+    stations.value.forEach((s, i) => {
+      const placed = order.indexOf(s.key)
+      if (placed !== -1 && placed < at) index = i + 1
+    })
+    stations.value.splice(index, 0, {
+      id,
+      name: status.name,
+      key: status.key,
+      person: false,
+      outcomes: [],
+      linked: id,
+    })
+  }
 }
 
 function moveStation(index: number, by: -1 | 1): void {
@@ -575,13 +612,21 @@ function dropOutcome(rule: RuleDraft, name: string): void {
               </div>
             </li>
           </ul>
-          <UButton
-            label="Add a status"
-            icon="i-lucide-plus"
-            variant="outline"
-            class="self-start"
-            @click="addStation"
-          />
+          <div class="flex flex-wrap gap-2">
+            <UButton
+              label="Add a status"
+              icon="i-lucide-plus"
+              variant="outline"
+              @click="addStation"
+            />
+            <UButton
+              v-if="missingStatuses.length > 0"
+              :label="`Add the tracker's other ${missingStatuses.length === 1 ? 'status' : `${missingStatuses.length} statuses`}`"
+              icon="i-lucide-list-plus"
+              variant="outline"
+              @click="addFromTracker"
+            />
+          </div>
           <div class="grid gap-2 sm:grid-cols-3">
             <UFormField label="New items start in">
               <USelect v-model="entry" :items="stationItems" class="w-full" />
@@ -593,6 +638,16 @@ function dropOutcome(rule: RuleDraft, name: string): void {
               <USelect
                 v-model="done"
                 :items="[...stationItems, { label: 'None', value: NO_DONE }]"
+                class="w-full"
+              />
+            </UFormField>
+            <UFormField
+              v-if="loaded.trackerStatuses"
+              label="Cards in a status no station has show in"
+            >
+              <USelect
+                v-model="unmapped"
+                :items="[{ label: 'Where new items start', value: AT_ENTRY }, ...stationItems]"
                 class="w-full"
               />
             </UFormField>

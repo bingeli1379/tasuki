@@ -404,7 +404,11 @@ export function createJiraTracker(
     async transition(ref, expectedFrom, to) {
       const issue = await getUnit(ref)
       const kind = kindOf(issue) ?? 'item'
-      if (issue.fields.status.id !== ctx.statuses.toTracker(kind, expectedFrom))
+      // An item in a status no station is keyed to moves from Jira's own key (D134).
+      const from = ctx.statuses.mapped(kind).includes(expectedFrom)
+        ? ctx.statuses.toTracker(kind, expectedFrom)
+        : expectedFrom
+      if (issue.fields.status.id !== from)
         throw new StatusConflict(expectedFrom, await toWorkUnit(issue))
       await moveTo(ref, ctx.statuses.toTracker(kind, to))
       return toWorkUnit(await getIssue(ref))
@@ -580,15 +584,37 @@ export function createJiraTracker(
     },
 
     async listStatuses(kind) {
-      // Per issue type, as the project's workflow gives them.
+      // Per issue type, as the project's workflow gives them, in the order the project's first
+      // board shows them; one on no column comes last (D134).
       const types = await jira<{ id: string; statuses: { id: string; name: string }[] }[]>(
         'GET',
         `/project/${options.project}/statuses`,
       )
-      return (types.find((t) => t.id === options.issueTypes[kind])?.statuses ?? []).map((s) => ({
-        key: s.id,
-        name: s.name,
-      }))
+      const { values: boards } = await jira<{ values: { id: number }[] }>(
+        'GET',
+        `/rest/agile/1.0/board?projectKeyOrId=${options.project}`,
+      )
+      const order =
+        boards[0] === undefined
+          ? []
+          : (
+              await jira<{ columnConfig: { columns: { statuses: { id: string }[] }[] } }>(
+                'GET',
+                `/rest/agile/1.0/board/${boards[0].id}/configuration`,
+              )
+            ).columnConfig.columns.flatMap((c) => c.statuses.map((s) => s.id))
+      const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
+      return (types.find((t) => t.id === options.issueTypes[kind])?.statuses ?? [])
+        .map((s) => ({ key: s.id, name: s.name }))
+        .sort((a, b) => rank(a.key) - rank(b.key))
+    },
+
+    async listUnkeyed() {
+      const keys = ctx.statuses.mapped('item').map((s) => ctx.statuses.toTracker('item', s))
+      const issues = await search(
+        `project = "${options.project}" AND issuetype = ${options.issueTypes.item}${keys.length > 0 ? ` AND status not in (${keys.join(', ')})` : ''} ORDER BY Rank ASC`,
+      )
+      return Promise.all(issues.map(toWorkUnit))
     },
 
     async doctor(transitions) {

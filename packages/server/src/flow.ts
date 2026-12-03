@@ -56,7 +56,7 @@ const RULE_FIELDS = [
 const SESSIONS: readonly RuleSession[] = ['fresh', 'per-item']
 const ROLES: readonly (keyof Roles)[] = ['entry', 'failure']
 // A flow may have no station where items are finished (D120).
-const OPTIONAL_ROLES: readonly (keyof Roles)[] = ['done']
+const OPTIONAL_ROLES: readonly (keyof Roles)[] = ['done', 'unmapped']
 // sqlite keys a status by its logical name, so renaming one moves no data (D91).
 const TASK_KEYS = Object.fromEntries(TASK_STATUSES.map((s) => [s, s]))
 

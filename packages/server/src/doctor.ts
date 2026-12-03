@@ -3,6 +3,8 @@ import {
   ruleTransitions,
   unmatchedStatuses,
   withSharedStatuses,
+  withUnkeyedItems,
+  unkeyedStation,
   type Clock,
   type DoctorFinding,
   type RunnerPort,
@@ -169,7 +171,11 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
   }
   try {
     const port = withSharedStatuses(
-      await loadTracker(tracker.plugin, tracker.options, config.configDir, ctx),
+      withUnkeyedItems(
+        await loadTracker(tracker.plugin, tracker.options, config.configDir, ctx),
+        flow.statuses,
+        () => unkeyedStation(flow.current().workflow.roles),
+      ),
       store,
       flow.statuses,
     )

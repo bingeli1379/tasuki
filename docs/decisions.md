@@ -1536,3 +1536,17 @@
 - 實作（T6，2026-12-03）：core 的 `assignedOnly` 包 engine 用的 tracker，每次 `list` 都重讀 assignee，因為 Tracker 頁存檔會換掉正在用的 tracker；第一次手動時 engine 啟動時還沒設，包裝就固定成不篩，B 卡被認領後才被收掉，改成每次重讀。Jira 讀 `assignee` 欄位、`PUT /issue/{key}/assignee`、`/user/assignable/search` 只留 `accountType` 是 `atlassian` 的人；心跳先列 project property 再讀每一顆。Tracker 頁的指派那格查完停在「Everyone's items」，選填的下拉在還沒查之前顯示 placeholder，不顯示清空的值。
 - 實測（T6）：`pnpm check` 0 error（`repos.ts` 原本就有的 warning），`pnpm test` 全過。core 多 4 條（engine 只讀那個人的 item、看板列他的與沒指派的、被改指派的 Run 記 `moved`、包好之後才設 assignee 也照篩）、心跳多 1 條（篩不同人放行、有一邊沒篩或同一個人擋）；testkit 的 tracker 契約多 1 條（指派與取消指派不動 version），心跳那條改成讀回的清單裡有它，在真的 KAN 上跑過；Jira 多 1 條（設了 assignee 的心跳跟沒設的分開、清掉一個不影響另一個）；Tracker 頁多 1 條（看板有卡時改 `narrows` 的欄位可以存，新範圍有別的 engine 時擋）；web 多 1 條（選填的格子不自動選）。手動（8795 另起一台、fake runner、KAN）：Tracker 頁查完指派停在 Everyone's，選自己存檔，看板上有兩張卡也存得進去，右上角出現「Everyone's」；兩張卡進 In Progress 後 Resume，只有指派給自己的那張開跑；詳情頁把它改成 Unassigned，Run 標成 `moved` 收掉、留下「Unassigned.」；把另一張指派給自己，下一輪開跑、留下「Assigned to bingyi Ye.」。這個 Jira 站只有一個人能指派，「別人的卡被濾掉」只在單元測試驗過。沒加 E2E：只有 Jira 有這個功能，KAN 只有一個人。
 
+## D134 沒對到任何一站的 tracker status：讀成一站，也能一鍵補站
+
+- 背景：作者 2026-12-03 提出兩種情況：Jira 的 status 比 tasuki 的站多，想讓 tasuki 補成一樣多；還有沒補之前，那些卡要有地方放。原本 Jira tracker 只查對照裡的 status，沒對到的卡在看板上直接看不到，只有 `doctor` 會警告看板欄位。
+- 決定：
+  - 流程的 `roles` 多一個選填的 `unmapped`：tracker 上 status 沒對到任何一站的 item 出現在那站，沒設是 `entry`。
+  - core 包一層（`withUnkeyedItems`）：要那站的 item 時，多問 tracker 一次 `listUnkeyed`，讀回來的當成那站；從那站移走時，用 item 在 tracker 真正的 status 當 `expectedFrom`。tracker 只要多一個選用的 `listUnkeyed`，sqlite 收任何 key，沒有這種 item，不用實作。
+  - Jira 的 `transition` 收到不是任何一站的 `expectedFrom` 時，當成 Jira 自己的 status id。
+  - Workflow 頁多一顆按鈕，把沒有站用到的 tracker status 各補一站，插在「tracker 順序比它前面的最後一站」後面，所以站的順序跟 tracker 一樣。補的只是草稿，名字、角色、規則都還要人自己接，按 Save 才存，照原本的檢查走。Jira 的 `listStatuses` 改成照第一個看板的欄位排，看板上沒有的放最後。
+- 理由：卡不能消失，這是前台最大的認知負擔；包一層讓 tracker plugin 只多一個查詢，移動的語意不變。補站放前端草稿，不另開 API，存檔的檢查一條都不用多寫。
+- 代價：要那站時 Jira 多一次搜尋；站的 ID 從名字轉，中文名字轉不出來，退回 `status-<id>`，要自己改。
+- 重新檢視：同一組共用 key（D104）的站被當成 `unmapped` 時，從那站在組裡移動只寫 store、不動 Jira，卡在 Jira 上留在原本沒對到的 status；有人在意時再處理。
+- 實作（T7，2026-12-03）：core 的 `withUnkeyedItems` 包在 `withSharedStatuses` 裡面；`get`、`updateItem`、加減 label、`assign` 回來的 item 也照樣換站。Workflow 頁的角色多一格「Cards in a status no station has show in」，只有 tracker 有 status 清單時出現。
+- 實測（T7）：core 多 3 條（只在要那站時出現、從那站移走照 tracker 真正的 status、沒有 `listUnkeyed` 的 tracker 不包）。手動（8796 另起一台，接新開的 team-managed project `MID`，status 是待辦事項、進行中、審核中、完成，跟金店一樣）：tasuki 只設 To Do、In Progress、Done 三站，`MID-1` 放在 Jira 的審核中，看板上出現在 To Do；Workflow 頁按「Add the tracker's other status」，審核中插在 In Progress 與 Done 之間，存檔後卡跑到新的那一欄。存回三站、卡移回審核中，從 To Do 拖到 In Progress，Jira 上變成進行中。第一次手動時這一拖會失敗：Jira 的 `transition` 把原始 status id 丟給對照轉換，對照裡沒有它，所以補了上面那條。
+

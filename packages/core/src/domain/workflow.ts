@@ -21,6 +21,9 @@ export interface Roles {
   // Where finished items are: their workspaces are removed (D120).
   // Unset, no station is.
   done?: string
+  // Where an item in a tracker status no station is keyed to shows up (D134). Unset: where new
+  // items start.
+  unmapped?: string
 }
 
 export interface Workflow {

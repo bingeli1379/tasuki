@@ -112,6 +112,9 @@ export interface TrackerPort {
   readAttachment(target: Ref, id: string): Promise<{ attachment: Attachment; data: Uint8Array }>
   // Throws NotFound when the id is not an attachment of target. Does not touch the version.
   deleteAttachment(target: Ref, id: string): Promise<void>
+  // Items in a status no station is keyed to, with the tracker's own key as their status
+  // (D134). Left out by a tracker that takes any key, as sqlite does.
+  listUnkeyed?(): Promise<WorkUnit[]>
   // The statuses units of this kind can be in. Left out by a tracker that takes any key,
   // as sqlite does (D91).
   listStatuses?(kind: Kind): Promise<TrackerStatus[]>

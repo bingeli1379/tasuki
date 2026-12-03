@@ -6,6 +6,8 @@ import {
   unmatchedStatuses,
   withRanking,
   withSharedStatuses,
+  withUnkeyedItems,
+  unkeyedStation,
   type Account,
   type OptionChoice,
   type OptionField,
@@ -111,10 +113,14 @@ export async function createLiveTracker(
   const build = async (settings: TrackerSettings): Promise<TrackerPort> =>
     withRanking(
       withSharedStatuses(
-        await loadTracker(settings.plugin, settings.options, ctx.configDir, {
-          ...ctx,
-          statuses: flow.statuses,
-        }),
+        withUnkeyedItems(
+          await loadTracker(settings.plugin, settings.options, ctx.configDir, {
+            ...ctx,
+            statuses: flow.statuses,
+          }),
+          flow.statuses,
+          () => unkeyedStation(flow.current().workflow.roles),
+        ),
         store,
         flow.statuses,
       ),
