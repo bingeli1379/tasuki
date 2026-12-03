@@ -85,6 +85,17 @@ export function toValues(
   )
 }
 
+// After a lookup, a field left empty with a single choice has nothing to pick (D129).
+export function pickOnlyChoices(
+  values: Record<string, string>,
+  choices: Record<string, { value: string }[]>,
+): Record<string, string> {
+  const out = { ...values }
+  for (const [key, list] of Object.entries(choices))
+    if ((out[key] ?? '') === '' && list.length === 1) out[key] = list[0]?.value ?? ''
+  return out
+}
+
 // Back to the nested shape the plugin reads: issueTypes.item -> { issueTypes: { item } }.
 // kept: the options as saved, whose keys the form does not show are sent back as they were,
 // so a save from the page never drops them. Throws, naming the field, on JSON that does not

@@ -1443,3 +1443,14 @@
 - 代價：啟動時背景 fetch 失敗不會出現在啟動印的 doctor 警告裡，要看 Agents 頁的來源狀態或下一次檢查。存檔沿用抓過的來源也不再等 fetch，要最新的按 Update plugins。舊版每個來源底下的 `repo.git` 不再用，留著要自己刪。
 - 實測：`plugin-sources.test.ts` 加一條（同 repo 同 ref 的兩個資料夾問 remote 一次，另一個 ref 另外一次），`index.test.ts` 加一條（抓過一次後 remote 刪掉，第二次建 runner 不是 Promise、背景的錯誤之後出現、commit 還在）。
 - 重新檢視：要讓啟動時就知道 plugin 有沒有更新失敗時。
+
+## D129 Tracker 頁查完只有一個選項的欄位直接選好，Jira 有 Blocks 就只給 Blocks
+
+- 背景：作者 2026-12-03 看 Tracker 頁的 Jira 表單，覺得要填的太多。按 Look up 之後三個下拉一個都沒選，可是 KAN 的 sub-task type 只有 `Subtask`（`10007`），link type 有 `Blocks`（`10000`），真正要人挑的只有 item 的 type（`任務` 或 `故事`）。S12b 的 `init` 原本就是「有 `Blocks` 就直接用，沒有才列出來讓人挑」，搬進 `forms.tracker.choices`（W6b）時變成只把 `Blocks` 排第一。
+- 決定：
+  - 頁面按 Look up 查回來後，還空著而且只有一個選項的 `select` 欄位直接選好。已經有值的不動。這條對所有 plugin 的表單都一樣。
+  - `jira-cloud` 的 `dependencyLinkType` 選項：site 有叫 `Blocks` 的 link type 就只回它，沒有才回全部，回到 `init` 當時的行為。
+  - 欄位不減：七欄都還是必填，連線的四欄本來就省不掉，item 的 type 有多個時一定要人挑。
+- 理由：只有一個選項的下拉沒有東西可選，讓人點一次只是多一步；KAN 上從要點三個下拉變成點一個。
+- 代價：site 有 `Blocks` 卻想用別的 link type 表示相依，頁面上選不到，要改 store 裡的 options。現在沒有這種需求。
+- 重新檢視：有人要用 `Blocks` 以外的 link type 表示相依時。

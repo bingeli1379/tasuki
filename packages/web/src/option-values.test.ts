@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { describe, expect, it } from 'vite-plus/test'
-import { toOptions, toValues, type OptionField } from './option-values'
+import { pickOnlyChoices, toOptions, toValues, type OptionField } from './option-values'
 
 const fields: OptionField[] = [
   { key: 'model', label: 'Model', type: 'text' },
@@ -94,5 +94,15 @@ describe('a plugin form as the page edits it (D111)', () => {
 
   it('names the field whose JSON does not parse', () => {
     expect(() => toOptions(fields, { settings: '{ nope' })).toThrow('Settings is not valid JSON')
+  })
+
+  it('picks a looked-up choice only when it is the one there is and nothing is filled (D129)', () => {
+    const values = { a: '', b: '', c: 'kept' }
+    const choices = {
+      a: [{ value: '10007' }],
+      b: [{ value: '10008' }, { value: '10009' }],
+      c: [{ value: '10000' }],
+    }
+    expect(pickOnlyChoices(values, choices)).toEqual({ a: '10007', b: '', c: 'kept' })
   })
 })

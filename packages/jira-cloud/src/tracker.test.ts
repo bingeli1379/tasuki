@@ -75,7 +75,7 @@ if (configured) {
       expect(values('issueTypes.item')).toContain(options.issueTypes.item)
       expect(values('issueTypes.task')).toContain(options.issueTypes.task)
       expect(values('issueTypes.item')).not.toContain(options.issueTypes.task)
-      expect(values('dependencyLinkType')).toContain(options.dependencyLinkType)
+      expect(values('dependencyLinkType')).toEqual([options.dependencyLinkType])
     })
 
     it('asks for what is missing before asking Jira', async () => {

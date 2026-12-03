@@ -37,15 +37,13 @@ async function lookUp(options: unknown): Promise<Record<string, OptionChoice[]>>
     value: t.id,
     label: `${t.name} (${t.id})`,
   })
+  // A site that has Blocks means it; only one that renamed it picks among the rest (D129).
+  const blocks = links.filter((l) => l.name === 'Blocks')
   return {
     // Epics sit above the standard level and are not where work items go.
     'issueTypes.item': types.filter((t) => !t.subtask && (t.hierarchyLevel ?? 0) === 0).map(choice),
     'issueTypes.task': types.filter((t) => t.subtask).map(choice),
-    // Blocks first: it is the one that means "blocks" unless the site renamed it.
-    dependencyLinkType: [
-      ...links.filter((l) => l.name === 'Blocks'),
-      ...links.filter((l) => l.name !== 'Blocks'),
-    ].map(choice),
+    dependencyLinkType: (blocks.length > 0 ? blocks : links).map(choice),
   }
 }
 
