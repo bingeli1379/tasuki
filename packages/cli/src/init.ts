@@ -101,7 +101,7 @@ export async function init(): Promise<void> {
       process.env['TASUKI_DATA_DIR'] = home
       await seedFlow(undefined, { now: () => new Date() }, agent)
       p.note(
-        `split, execute and rework on ${agent}. The engine starts paused: Resume on the board when the rules fit.`,
+        `split and execute on ${agent}. The engine starts paused: Resume on the board when the rules fit.`,
         'Default rules',
       )
     }

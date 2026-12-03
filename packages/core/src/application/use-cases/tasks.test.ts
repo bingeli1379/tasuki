@@ -196,7 +196,6 @@ describe('listBoard', () => {
       watch: status,
       agent: 'a',
       dispatch: false,
-      needsFeedback: false,
       maxAttempts: 3,
       prompt: '',
       session: 'fresh',

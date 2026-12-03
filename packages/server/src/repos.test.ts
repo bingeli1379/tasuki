@@ -209,7 +209,6 @@ describe('the repositories agents work in (D120)', () => {
         watch: 'in-progress',
         agent: 'claude',
         dispatch: false,
-        needsFeedback: false,
         maxAttempts: 1,
         outcomes: { succeeded: 'done' },
         prompt: '',

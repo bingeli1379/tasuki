@@ -3,7 +3,7 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readlinkSync, writeFileS
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { createPluginSet, gitSource, marketplaceOf } from './plugin-sources'
+import { callableSkills, createPluginSet, gitSource, marketplaceOf } from './plugin-sources'
 
 // A repository to fetch from: a plugin under plugins/foo and a single skill under skills/bar.
 function remote() {
@@ -82,6 +82,26 @@ describe('where an agent plugin comes from (D118)', () => {
     expect(set.dirs()[1]).not.toBe(wrapper)
     // A Run that started on the old one still finds it.
     expect(existsSync(join(wrapper ?? '', 'skills', 'bar', 'SKILL.md'))).toBe(true)
+  })
+
+  it('fetches folders of one repository and ref once, and a pinned one on its own', async () => {
+    const repo = remote()
+    const { ctx } = context()
+    const asked: string[] = []
+    const set = createPluginSet(
+      [`${repo.url}#main:plugins/foo`, `${repo.url}#main:skills/bar`, `${repo.url}#v1:plugins/foo`],
+      {
+        ...ctx,
+        gitAccess: (url) => {
+          asked.push(url)
+          return undefined
+        },
+      },
+    )
+    execFileSync('git', ['-C', repo.url.slice('file://'.length), 'tag', 'v1'])
+    const fetched = await set.update()
+    expect(fetched.map((f) => f.commit)).toEqual([repo.head(), repo.head(), repo.head()])
+    expect(asked).toHaveLength(2)
   })
 
   it('fetches a url the Repositories page has a key for with that entry and its key (D120)', async () => {
@@ -212,5 +232,33 @@ describe('where an agent plugin comes from (D118)', () => {
     expect(state?.error).toBe(
       'it is a marketplace, not a plugin: pick its plugins under it on the Agents page',
     )
+  })
+})
+
+describe('the skills a prompt can name (D126)', () => {
+  const plugin = (name: string, skills: Record<string, string>): string => {
+    const dir = mkdtempSync(join(tmpdir(), 'tasuki-plugin-'))
+    mkdirSync(join(dir, '.claude-plugin'))
+    writeFileSync(join(dir, '.claude-plugin', 'plugin.json'), JSON.stringify({ name }))
+    for (const [folder, head] of Object.entries(skills)) {
+      mkdirSync(join(dir, 'skills', folder), { recursive: true })
+      writeFileSync(join(dir, 'skills', folder, 'SKILL.md'), `---\n${head}\n---\nBody.\n`)
+    }
+    return dir
+  }
+
+  it('lists what the agent may call on its own, as plugin:skill, folded descriptions joined', () => {
+    const sdd = plugin('sdd', {
+      apply: 'name: apply\ndescription: Use when implementing a change.\nuser-invocable: true',
+      propose: 'name: propose\ndescription: >-\n  Use when a change\n  wants a spec.',
+      ship: 'name: ship\ndescription: Commit and push.\ndisable-model-invocation: true',
+      blank: 'name: blank',
+    })
+    const single = plugin('skills', { notes: "name: notes\ndescription: 'Write notes.'" })
+    expect(callableSkills([sdd, single, join(tmpdir(), 'tasuki-not-there')])).toEqual([
+      { name: 'sdd:apply', description: 'Use when implementing a change.' },
+      { name: 'sdd:propose', description: 'Use when a change wants a spec.' },
+      { name: 'skills:notes', description: 'Write notes.' },
+    ])
   })
 })

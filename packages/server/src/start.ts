@@ -6,6 +6,7 @@ import {
   type Clock,
   type TrackerPort,
 } from '@tasuki/core'
+import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createApp, type AppAuth } from './app'
@@ -15,6 +16,7 @@ import { createLiveRepos, readRepoSettings } from './repos'
 import { createApprovals } from './approvals'
 import { engineCheck, engineIdOf, printFindings, trackerChecks } from './doctor'
 import { createEngine } from './engine'
+import { releasePidFile, writePidFile } from './engine-process'
 import { loadFlow } from './flow'
 import { loadInstance, pollDefaultFor } from './instance'
 import { loadAuth, loadStore, NO_STATUSES } from './plugin-loader'
@@ -113,7 +115,7 @@ export async function startEngine(
         : config.host
   const listening = `http://${config.host.includes(':') ? `[${config.host}]` : config.host}:${config.port}`
   const boardUrl = config.publicUrl ?? (options.webDir === undefined ? undefined : listening)
-  serve({
+  const server = serve({
     fetch: createApp({
       tracker,
       trackerSettings: live,
@@ -132,6 +134,7 @@ export async function startEngine(
     port: config.port,
     hostname: config.host,
   })
+  const up = once(server, 'listening')
   const engine = createEngine({
     tracker,
     store,
@@ -151,6 +154,7 @@ export async function startEngine(
   // A clean stop frees the project at once instead of three poll rounds later.
   for (const signal of ['SIGINT', 'SIGTERM'] as const)
     process.once(signal, () => {
+      releasePidFile(config.dataDir)
       void clearHeartbeat(tracker, engineId)
         .catch((e: unknown) => console.error(`clearing the heartbeat: ${String(e)}`))
         .finally(() => process.exit(0))
@@ -189,4 +193,6 @@ export async function startEngine(
   console.log(`tasuki listening on ${listening}`)
   if (config.publicUrl !== undefined) console.log(`public url: ${config.publicUrl}`)
   else if (boardUrl !== undefined) console.log(`board: ${boardUrl}`)
+  await up
+  writePidFile(config.dataDir)
 }

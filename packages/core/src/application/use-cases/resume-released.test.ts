@@ -12,7 +12,6 @@ const split: Rule = {
   claim: 'splitting',
   agent: 'a',
   dispatch: false,
-  needsFeedback: false,
   maxAttempts: 3,
   prompt: '',
   session: 'fresh',

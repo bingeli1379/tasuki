@@ -4,6 +4,7 @@ import {
   saveInstance,
   NotFound,
   type Account,
+  type AgentSkill,
   type Connection,
   type FetchedPlugin,
   type OptionField,
@@ -74,6 +75,8 @@ export interface LiveAgents {
   blocked(): ReadonlySet<string>
   // Each agent's MCP servers as the last check found them (D119).
   connections(): Record<string, Record<string, Connection>>
+  // The skills each agent can call on its own, for the Workflow page to complete (D126).
+  skills(): Record<string, AgentSkill[]>
   save(actor: Account, expected: number | undefined, raw: unknown): Promise<number>
   // Adds a call a person allowed for good to the agent's own list (D107).
   allow(actor: Account, name: string, call: { tool: string; input: unknown }): Promise<void>
@@ -200,6 +203,10 @@ export async function createLiveAgents(
     connections: () =>
       Object.fromEntries(
         Object.entries(runners).map(([name, runner]) => [name, runner.connections?.() ?? {}]),
+      ),
+    skills: () =>
+      Object.fromEntries(
+        Object.entries(runners).map(([name, runner]) => [name, runner.skills?.() ?? []]),
       ),
     async save(actor, expected, raw) {
       assertEditsInstance(actor)

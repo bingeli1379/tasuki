@@ -1,7 +1,9 @@
 // Installs the CLI from its tarballs (pack-cli.ts) into a folder outside the workspace, then
 // drives the installed `tasuki` against an instance folder that has
-// nothing but a config: doctor, start, the board at /, pause and resume.
-import { execFileSync, spawn } from 'node:child_process'
+// nothing but a config: doctor, start, the board at /, pause and resume, then start -d, status
+// and stop.
+import { execFileSync, spawn, spawnSync } from 'node:child_process'
+import { once } from 'node:events'
 import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
@@ -50,6 +52,28 @@ try {
   if ((await board()).paused) throw new Error('the engine does not see the resume')
 } finally {
   engine.kill('SIGTERM')
+  await once(engine, 'exit')
 }
 console.log(log)
+
+const status = (): number => spawnSync(tasuki, ['status'], { cwd: instance }).status ?? -1
+console.log(run(tasuki, ['start', '-d'], instance))
+try {
+  if (status() !== 0) throw new Error('status does not see the background engine')
+  if (!(await fetch(`http://127.0.0.1:${PORT}/api/board`)).ok)
+    throw new Error('the background engine does not answer')
+  const second = spawnSync(tasuki, ['start', '-d'], { cwd: instance, encoding: 'utf8' })
+  if (second.status === 0 || !second.stderr.includes('already running'))
+    throw new Error(`a second start -d was not refused: ${second.stderr}`)
+} finally {
+  console.log(run(tasuki, ['stop'], instance))
+}
+if (status() !== 3) throw new Error('status still sees an engine after stop')
+if (
+  await fetch(`http://127.0.0.1:${PORT}/api/board`).then(
+    () => true,
+    () => false,
+  )
+)
+  throw new Error('the port still answers after stop')
 console.log(`cli install verified in ${work}`)

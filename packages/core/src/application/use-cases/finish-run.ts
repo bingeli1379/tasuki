@@ -33,7 +33,8 @@ export async function finishRun(
   const run = await store.getRun(runId)
   // Recovery already gave up on it, and the item may be on its next attempt by now.
   if (run.outcome !== undefined) return run.outcome
-  if (rule.dispatch) return finishTaskRun({ tracker, store }, rule, run, exit, logTail)
+  if (rule.dispatch && run.target !== run.item)
+    return finishTaskRun({ tracker, store }, rule, run, exit, logTail)
   // A person asked it to stop: whatever it reported, nothing moves (invariant 6).
   if (run.cancelRequestedAt !== undefined) {
     await store.finishRun(run.id, 'cancelled')
@@ -58,21 +59,26 @@ export async function finishRun(
     reason = `rule \`${rule.id}\` has nowhere to go on \`${outcome}\``
     outcome = 'failed'
   }
-  const to = exitFor(rule, outcome)
-  if (to === undefined) throw new Error(`rule ${rule.id} has no exit on failed`)
-  // Moved before the Run is finished: a crash in between leaves a live Run whose lease
-  // expires, never an item stuck in the claim status with nothing to bring it back.
-  try {
-    await tracker.transition(run.target, runningStatus(rule), to)
-  } catch (e) {
-    // A person moved it while the agent worked; theirs wins and nothing more is written.
-    if (!(e instanceof StatusConflict)) throw e
-    await store.finishRun(run.id, 'cancelled')
-    return 'cancelled'
+  // A dispatch rule's agent on the item only made tasks from a note: the item stays for the
+  // engine to run them (D123).
+  const stays = rule.dispatch && outcome === 'succeeded'
+  const to = stays ? undefined : exitFor(rule, outcome)
+  if (!stays && to === undefined) throw new Error(`rule ${rule.id} has no exit on failed`)
+  if (to !== undefined) {
+    // Moved before the Run is finished: a crash in between leaves a live Run whose lease
+    // expires, never an item stuck in the claim status with nothing to bring it back.
+    try {
+      await tracker.transition(run.target, runningStatus(rule), to)
+    } catch (e) {
+      // A person moved it while the agent worked; theirs wins and nothing more is written.
+      if (!(e instanceof StatusConflict)) throw e
+      await store.finishRun(run.id, 'cancelled')
+      return 'cancelled'
+    }
   }
   await store.finishRun(run.id, outcome, to)
   const lines = [
-    `${runReport(rule.id, run.attempt)} \`${outcome}\`. ${named(runningStatus(rule))} → ${named(to)}.`,
+    `${runReport(rule.id, run.attempt)} \`${outcome}\`. ${to === undefined ? `Stays in ${named(rule.watch)}; the engine runs its tasks next.` : `${named(runningStatus(rule))} → ${named(to)}.`}`,
   ]
   if (reason !== undefined) lines.push(`Why: ${reason}.`)
   for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)

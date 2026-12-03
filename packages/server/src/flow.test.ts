@@ -42,17 +42,7 @@ describe('parseFlow', () => {
         'fake',
         { ...failure, succeeded: 'in-review', blocked_manual: 'blocked', needs_input: 'blocked' },
       ],
-      [
-        'rework',
-        'ready-to-rework',
-        'fake',
-        { ...failure, succeeded: 'split-review', needs_input: 'blocked' },
-      ],
     ])
-    expect(flow.rules.find((r) => r.id === 'rework')).toMatchObject({
-      session: 'per-item',
-      needsFeedback: true,
-    })
   })
 
   it('the default is the default stations but splitting, keyed by logical name, with no rules', () => {
@@ -63,7 +53,7 @@ describe('parseFlow', () => {
       id: 'in-review',
       name: 'In Review',
       handledBy: 'person',
-      outcomes: ['ready-to-rework', 'done'],
+      outcomes: ['in-progress', 'done'],
     })
     expect(flow.statuses.item?.['in-review']).toBe('in-review')
     expect(flow.statuses.task?.['to-do']).toBe('to-do')
@@ -193,7 +183,6 @@ describe('parseFlow', () => {
         outcomes: { ...split.outcomes, failed: 'blocked', max_attempts: 'blocked' },
         maxAttempts: 3,
         dispatch: false,
-        needsFeedback: false,
         prompt: '',
         session: 'fresh',
       },
@@ -217,12 +206,12 @@ describe('parseFlow', () => {
       id: 'ai-review',
       watch: 'in-review',
       agent: 'fake',
-      outcomes: { succeeded: 'done', changes: 'ready-to-rework' },
+      outcomes: { succeeded: 'done', changes: 'in-progress' },
     }
     const [rule] = parse(withRules([review])).rules
     expect(Object.entries(rule?.outcomes ?? {})).toEqual([
       ['succeeded', 'done'],
-      ['changes', 'ready-to-rework'],
+      ['changes', 'in-progress'],
       ['needs_input', 'blocked'],
       ['failed', 'blocked'],
       ['max_attempts', 'blocked'],
@@ -243,16 +232,8 @@ describe('parseFlow', () => {
       'rules[0] (split).outcomes.succeeded is required',
     ],
     [{ ...split, dispatch: 'yes' }, 'rules[0] (split).dispatch must be true or false'],
-    [
-      {
-        ...split,
-        claim: undefined,
-        dispatch: true,
-        needsFeedback: true,
-        outcomes: { succeeded: 'split-review', blocked_manual: 'blocked' },
-      },
-      'rules[0] (split).needsFeedback: a dispatch rule runs the tasks there are',
-    ],
+    // A rule saved before D123 meets the ordinary check too.
+    [{ ...split, needsFeedback: true }, 'rules[0] (split).needsFeedback: not a rule field'],
     [
       { ...split, outcomes: { ...split.outcomes, cancelled: 'done' } },
       'rules[0] (split).outcomes.cancelled: the item does not move on it',
@@ -362,18 +343,5 @@ describe('parseFlow', () => {
       ['needs-answers', 'needs-answers', 'refining'],
       ['refining', 'refining', 'refining'],
     ])
-  })
-
-  it('sends work back to the status the rule that needs feedback watches, and only one', () => {
-    const rework = { ...split, id: 'rework', watch: 'ready-to-rework', needsFeedback: true }
-    const raw = (rules: unknown[]) => ({
-      workflow: stations([...splitStations, 'ready-to-rework', 'redo']),
-      rules,
-    })
-    expect(parse(raw([split])).workflow.roles.rework).toBeUndefined()
-    expect(parse(raw([split, rework])).workflow.roles.rework).toBe('ready-to-rework')
-    expect(() => parse(raw([rework, { ...rework, id: 'again', watch: 'redo' }]))).toThrow(
-      'rules: rules that need feedback must watch one status, not ready-to-rework, redo',
-    )
   })
 })

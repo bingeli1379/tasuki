@@ -1,4 +1,4 @@
-import type { Clock, FetchedPlugin, PluginContext, RowChoice } from '@tasuki/core'
+import type { AgentSkill, Clock, FetchedPlugin, PluginContext, RowChoice } from '@tasuki/core'
 import { spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import {
@@ -103,6 +103,8 @@ const hash = (text: string): string => createHash('sha256').update(text).digest(
 
 // Two agents on one source share its folder; a fetch waits for the one already going.
 const busy = new Map<string, Promise<unknown>>()
+// A repository being fetched: every folder taken from it waits on that one fetch.
+const fetching = new Map<string, Promise<string>>()
 
 interface Entry {
   source: string
@@ -159,29 +161,44 @@ export function createPluginSet(
       : { source, name, git: fromGit, home }
   })
 
+  // Folders of one repository and ref share one clone and one fetch.
+  const repoOf = (source: GitSource): string =>
+    join(root, 'git', hash(`${source.url}#${source.ref ?? ''}`))
+
+  function fetchRepo(source: GitSource): Promise<string> {
+    const repo = repoOf(source)
+    const going = fetching.get(repo)
+    if (going !== undefined) return going
+    const run = (async () => {
+      if (!existsSync(repo)) {
+        mkdirSync(repo, { recursive: true })
+        await git(['init', '--bare', '-q', repo])
+      }
+      const access = ctx.gitAccess?.(source.url)
+      await git(
+        [
+          '--git-dir',
+          repo,
+          'fetch',
+          '-q',
+          '--depth',
+          '1',
+          access?.url ?? source.url,
+          source.ref ?? 'HEAD',
+        ],
+        access?.sshCommand,
+      )
+      return git(['--git-dir', repo, 'rev-parse', 'FETCH_HEAD'])
+    })().finally(() => fetching.delete(repo))
+    fetching.set(repo, run)
+    return run
+  }
+
   async function fetchOne(entry: Entry & { git: GitSource; home: string }): Promise<void> {
     const { git: source, home } = entry
     if (pinned(source) && entry.commit === source.ref) return
-    const repo = join(home, 'repo.git')
-    if (!existsSync(repo)) {
-      mkdirSync(home, { recursive: true })
-      await git(['init', '--bare', '-q', repo])
-    }
-    const access = ctx.gitAccess?.(source.url)
-    await git(
-      [
-        '--git-dir',
-        repo,
-        'fetch',
-        '-q',
-        '--depth',
-        '1',
-        access?.url ?? source.url,
-        source.ref ?? 'HEAD',
-      ],
-      access?.sshCommand,
-    )
-    const commit = await git(['--git-dir', repo, 'rev-parse', 'FETCH_HEAD'])
+    const repo = repoOf(source)
+    const commit = await fetchRepo(source)
     const dir = join(home, commit)
     if (!existsSync(dir)) {
       const tmp = `${dir}.tmp`
@@ -227,7 +244,11 @@ export function createPluginSet(
         rmSync(join(home, old), { recursive: true, force: true })
   }
 
+  // Being looked at now, so a Run starting meanwhile does not queue another look behind it.
+  const checking = new Set<Entry>()
+
   async function check(entry: Entry & { git: GitSource; home: string }): Promise<void> {
+    checking.add(entry)
     const before = busy.get(entry.home)
     const run = (before ?? Promise.resolve())
       .catch(() => {})
@@ -236,7 +257,10 @@ export function createPluginSet(
         () => delete entry.error,
         (e: unknown) => (entry.error = e instanceof Error ? e.message : String(e)),
       )
-      .finally(() => (entry.checkedAt = ctx.clock.now()))
+      .finally(() => {
+        entry.checkedAt = ctx.clock.now()
+        checking.delete(entry)
+      })
     busy.set(entry.home, run)
     await run
   }
@@ -290,7 +314,8 @@ export function createPluginSet(
     refreshIfStale() {
       const now = ctx.clock.now().getTime()
       for (const e of fetchedOnes())
-        if (!pinned(e.git) && now - (e.checkedAt?.getTime() ?? 0) > STALE_MS) void check(e)
+        if (!pinned(e.git) && !checking.has(e) && now - (e.checkedAt?.getTime() ?? 0) > STALE_MS)
+          void check(e)
     },
   }
   const names = entries.map((e) => e.name)
@@ -398,4 +423,50 @@ export async function marketplaceOf(
   return listed(JSON.parse(market) as Marketplace, (folder) =>
     gitLine(source.url, ref, posix.join(source.path, folder)),
   )
+}
+
+// The skills an agent on these plugin folders can call on its own, as plugin:skill (D126).
+// One marked disable-model-invocation is left out: only a prompt that starts with it runs it,
+// and a Run's prompt starts with the engine's contract.
+export function callableSkills(dirs: readonly string[]): AgentSkill[] {
+  const found: AgentSkill[] = []
+  for (const dir of dirs) {
+    const plugin = readJson(join(dir, '.claude-plugin', 'plugin.json'))?.['name']
+    const skillsDir = join(dir, 'skills')
+    if (typeof plugin !== 'string' || !existsSync(skillsDir)) continue
+    for (const folder of readdirSync(skillsDir).sort()) {
+      const file = join(skillsDir, folder, 'SKILL.md')
+      if (!existsSync(file)) continue
+      const head = frontMatter(readFileSync(file, 'utf8'))
+      if (head['disable-model-invocation'] === 'true' || head['description'] === undefined) continue
+      found.push({ name: `${plugin}:${head['name'] ?? folder}`, description: head['description'] })
+    }
+  }
+  return found
+}
+
+const readJson = (file: string): Record<string, unknown> | undefined => {
+  try {
+    return JSON.parse(readFileSync(file, 'utf8')) as Record<string, unknown>
+  } catch {
+    return undefined
+  }
+}
+
+// The flat keys of a SKILL.md's YAML header, enough for name, description and flags: a value
+// folded over more lines (>, |) is joined into one.
+function frontMatter(text: string): Record<string, string> {
+  const block = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text)?.[1]
+  const out: Record<string, string> = {}
+  let key: string | undefined
+  for (const line of block?.split(/\r?\n/) ?? []) {
+    const pair = /^([A-Za-z][\w-]*):\s*(.*)$/.exec(line)
+    if (pair?.[1] !== undefined) {
+      key = pair[1]
+      const value = (pair[2] ?? '').trim()
+      out[key] = /^[>|][-+]?$/.test(value) ? '' : value.replace(/^(["'])(.*)\1$/, '$2')
+    } else if (key !== undefined && /^\s+\S/.test(line))
+      out[key] = `${out[key] ?? ''} ${line.trim()}`.trim()
+  }
+  return out
 }

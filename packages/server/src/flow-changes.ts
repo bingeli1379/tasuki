@@ -102,7 +102,6 @@ export function describeChanges(before: unknown, after: unknown): SettingChange[
     field(`${what} agent`, old['agent'], r['agent'])
     const onOff = (v: unknown): string => (v === true ? 'on' : 'off')
     field(`${what} dispatch`, onOff(old['dispatch']), onOff(r['dispatch']))
-    field(`${what} needs feedback`, onOff(old['needsFeedback']), onOff(r['needsFeedback']))
     field(`${what} attempts`, old['maxAttempts'], r['maxAttempts'], 'default')
     field(`${what} session`, old['session'], r['session'], 'fresh')
     const oldOut = obj(old['outcomes'])

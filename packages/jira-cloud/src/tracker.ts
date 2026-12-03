@@ -666,6 +666,18 @@ export function createJiraTracker(
       }
     },
 
+    async deleteComment(target, id) {
+      await getUnit(target)
+      try {
+        // Scoped to the issue: Jira answers 404 for a comment that belongs to another one.
+        await jira('DELETE', `/issue/${target}/comment/${id}`)
+      } catch (e) {
+        if (e instanceof JiraHttpError && e.status === 404)
+          throw new NotFound(`${target} has no comment ${id}`)
+        throw e
+      }
+    },
+
     async deleteAttachment(target, id) {
       const issue = await getUnit(target)
       // The attachment API takes any id, so check it belongs to this issue first.

@@ -52,6 +52,10 @@ test('a new item shows up in To Do and is still there after a reload', async ({
   await dialog.getByRole('button', { name: 'Bold' }).click()
   await expect(editor).toBeFocused()
   await page.keyboard.type('loud')
+  // A click beside it or Escape keeps what was typed: only Cancel or the X throw it away.
+  await page.mouse.click(5, 5)
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByLabel('Title')).toHaveValue(title)
   await dialog.getByRole('button', { name: 'Create' }).click()
   await expect(dialog).toBeHidden()
 
@@ -344,8 +348,8 @@ test('an AI review station sends the item where the outcome the agent picked goe
     /succeeded[\s\S]*AI Review\s*→\s*to\s*In Review/,
   )
 
-  // The other one went the other way. Rule rework picks it up from there and, with no
-  // feedback from a person, sends it on (D74), so the Run is what says where it went.
+  // The other one went the other way. Rule execute picks it up from there and sends it on,
+  // so the Run is what says where it went.
   await expect(async () => {
     const detail = (await (await request.get(`/api/items/${refs[1]}`)).json()) as {
       runs: { rule: string; outcome?: string; from?: string; to?: string }[]
@@ -353,34 +357,9 @@ test('an AI review station sends the item where the outcome the agent picked goe
     expect(detail.runs.find((r) => r.rule === 'ai-review')).toMatchObject({
       outcome: 'changes',
       from: 'ai-review',
-      to: 'ready-to-rework',
+      to: 'in-progress',
     })
   }).toPass({ timeout: 90_000 })
-})
-
-// The board is too wide to drag from To Do to Ready to Rework in one viewport, so this
-// takes the item's More menu; a drop asks with the same words from the board.
-test('moving to Ready to Rework asks what to rework, and cancelling leaves the card', async ({
-  page,
-  request,
-}) => {
-  const title = `e2e rework ask ${Date.now()}`
-  await createThroughApi(request, title)
-  await page.goto('/')
-  const toDo = page.getByRole('region', { name: /^To Do/ })
-  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
-
-  await toDo.getByRole('button', { name: title, exact: true }).click()
-  const detail = page.getByRole('dialog')
-  await detail.getByRole('button', { name: 'More actions' }).click()
-  await page.getByRole('menuitem', { name: 'Move to' }).click()
-  await page.getByRole('menuitem', { name: 'Ready to Rework' }).click()
-  await expect(detail.getByRole('button', { name: 'Send back for rework' })).toBeDisabled()
-  await detail.getByRole('button', { name: 'Cancel' }).click()
-  await expect(detail.getByRole('button', { name: 'Send back for rework' })).toHaveCount(0)
-  await detail.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(toDo.getByRole('article', { name: title })).toBeVisible()
 })
 
 test('open an item, edit it in markdown with an image, comment, and find it all after a reload', async ({
@@ -413,7 +392,8 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   const editor = dialog.getByLabel('Body')
   // A toolbar button hands focus back to the editor a frame later; wait before typing on.
   const bold = async (): Promise<void> => {
-    await dialog.getByRole('button', { name: 'Bold' }).click()
+    // The body's toolbar, above the comment box's own.
+    await dialog.getByRole('button', { name: 'Bold' }).first().click()
     await expect(editor).toBeFocused()
   }
   await editor.click()
@@ -431,14 +411,17 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   // On Jira a save is several round trips (re-read, image media id, write, read back).
   await expect(dialog.getByRole('button', { name: 'Edit' })).toBeVisible({ timeout: 20_000 })
   await expect(dialog.locator('.markdown strong')).toHaveText('care')
-  await expect(dialog.locator('.markdown br')).toHaveCount(1)
+  await expect(dialog.locator('.markdown br:not(.ProseMirror-trailingBreak)')).toHaveCount(1)
   await expect(image).toBeVisible()
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1)
 
-  await dialog.getByLabel('Add a comment').fill('Looks _fine_')
-  await dialog.getByRole('button', { name: 'Comment' }).click()
+  // Typed is what shows: a line starting with > stays text, not a quote.
+  await dialog.getByLabel('Add a comment').fill('>=22.12 is fine')
+  await dialog.getByRole('button', { name: 'Comment', exact: true }).click()
   // The author is "You" on sqlite and the Jira account's name on Jira.
-  await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText('Looks fine')
+  await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText(
+    '>=22.12 is fine',
+  )
   // The thread folds away and back; adding a comment stays at hand either way.
   await dialog.getByRole('button', { name: '1 comment · Hide' }).click()
   await expect(dialog.getByRole('article', { name: /^Comment by / })).toBeHidden()
@@ -451,7 +434,18 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   await toDo.getByRole('button', { name: title, exact: true }).click()
   await expect(dialog.locator('.markdown strong')).toHaveText('care')
   await expect(dialog.locator('.markdown img')).toBeVisible()
-  await expect(dialog.locator('.markdown em')).toHaveText('fine')
+  await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText(
+    '>=22.12 is fine',
+  )
+  // One's own note can be taken back, after a second click; the activity says so.
+  await dialog.getByRole('button', { name: 'Delete comment' }).click()
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(dialog.getByText('No comments yet.')).toBeVisible()
+  await expect(
+    dialog
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: 'Deleted a comment.' }),
+  ).toBeVisible()
 
   // An image the body still shows is not deleted; a file nothing shows is, after asking.
   await dialog.getByRole('button', { name: 'Delete dot.png', exact: true }).click()
@@ -560,9 +554,10 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   // Each move the agent made left its reason on the task (D67).
   await dialog.getByRole('listitem', { name: 'Task Build' }).getByRole('button').click()
   const task = page.getByRole('dialog').last()
-  await expect(task.getByRole('article', { name: 'Comment by Engine' })).toHaveCount(3)
-  await expect(task.getByRole('article', { name: 'Comment by Engine' }).first()).toContainText(
-    'The agent moved it In Review → Done.',
+  // What the agent did to it is on the task's own timeline, newest first.
+  await expect(task.getByRole('listitem', { name: 'Activity by Engine' })).toHaveCount(3)
+  await expect(task.getByRole('listitem', { name: 'Activity by Engine' }).first()).toContainText(
+    /The agent moved it\s*In Review\s*→\s*to\s*Done/,
   )
   await task.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(1)
@@ -597,7 +592,8 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
 
   // Drop the first task: the second one no longer waits for it.
   await dialog.getByRole('listitem', { name: 'Task Prepare' }).getByRole('button').click()
-  await task.getByRole('button', { name: 'Delete task' }).click()
+  await task.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete task' }).click()
   await task.getByRole('button', { name: 'Delete for good' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await expect(dialog.getByRole('listitem', { name: /^Task / })).toHaveCount(1)
@@ -612,7 +608,7 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   await task.getByRole('button', { name: 'Take over' }).click()
   await expect(task.getByRole('button', { name: 'Hand back' })).toBeVisible()
   await task.getByLabel('Add a comment').fill('Doing this one myself.')
-  await task.getByRole('button', { name: 'Comment' }).click()
+  await task.getByRole('button', { name: 'Comment', exact: true }).click()
   // Taking it over left its own line too (D74).
   await expect(
     task
@@ -621,8 +617,8 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   ).toBeVisible()
   await expect(
     task
-      .getByRole('article', { name: /^Comment by / })
-      .filter({ hasText: 'Moved To Do → Manual.' }),
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: /Moved\s*To Do\s*→\s*to\s*Manual/ }),
   ).toBeVisible()
   await task.getByRole('button', { name: 'Mark done' }).click()
   await expect(task.getByRole('button', { name: 'Hand back' })).toHaveCount(0)
@@ -638,7 +634,7 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   })
 })
 
-test('a blocked item carries on once its manual task is done, and finished work goes back for rework', async ({
+test('a blocked item carries on once its manual task is done, and finished work sent back with a note gets a task for it', async ({
   page,
   request,
 }) => {
@@ -677,25 +673,27 @@ test('a blocked item carries on once its manual task is done, and finished work 
 
   // Nothing manual is left, so the engine picks it up again and finishes.
   await open(/^In Review/)
-  await expect(dialog.getByRole('listitem', { name: 'Activity by Engine' })).toContainText([
-    'No task is manual any more. Moved Blocked → In Progress for rule execute to carry on.',
-  ])
-  await dialog.getByRole('button', { name: '→ Ready to Rework' }).click()
-  await expect(dialog.getByRole('button', { name: 'Send back for rework' })).toBeDisabled()
-  await dialog.getByLabel('What to rework').fill('Build is missing the error page.')
-  await dialog.getByRole('button', { name: 'Send back for rework' }).click()
-  // A comment and a move: on Jira that is several calls.
+  await expect(
+    dialog.getByRole('listitem', { name: 'Activity by Engine' }).filter({
+      hasText:
+        /No task is manual any more\. Moved\s*Blocked\s*→\s*to\s*In Progress\s*for rule execute to carry on/,
+    }),
+  ).toBeVisible()
+  await dialog.getByLabel('Add a comment').fill('Build is missing the error page.')
+  await dialog.getByRole('button', { name: 'Comment', exact: true }).click()
+  await expect(
+    dialog.getByRole('article').getByText('Build is missing the error page.'),
+  ).toBeVisible()
+  await dialog.getByRole('button', { name: '→ In Progress' }).click()
   await expect(dialog).toBeHidden({ timeout: 30_000 })
 
-  // The rework agent makes a new task from the feedback; the done ones stay done.
-  await open(/^Split Review/)
-  await expect(dialog.getByRole('listitem', { name: /^Task / })).toHaveCount(3)
+  // Execute makes a new task from the note and does it; the done ones stay done (D123).
+  await open(/^In Review/)
   await dialog.getByRole('listitem', { name: 'Task Rework' }).getByRole('button').click()
   await expect(task).toContainText('Build is missing the error page.')
   await task.getByRole('button', { name: 'Close' }).click()
-  await dialog.getByRole('button', { name: '→ In Progress' }).click()
-  await expect(dialog).toBeHidden()
-  await expect(card(/^In Review/)).toContainText('3/3 tasks', { timeout: 90_000 })
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(card(/^In Review/)).toContainText('3/3 tasks')
 })
 
 test('a dispatch rule runs each task on its own, and Stop on a task ends only that one', async ({
@@ -753,8 +751,8 @@ test('a dispatch rule runs each task on its own, and Stop on a task ends only th
   await expect(task.getByRole('button', { name: 'Hand back' })).toBeVisible()
   await expect(
     task
-      .getByRole('article', { name: /^Comment by / })
-      .filter({ hasText: 'Stopped the agent and took it over: In Progress → Manual.' }),
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: /Stopped the agent and took it over\s*In Progress\s*→\s*to\s*Manual/ }),
   ).toBeVisible()
   await task.getByRole('button', { name: 'Mark done' }).click()
   await expect(task.getByRole('button', { name: 'Hand back' })).toHaveCount(0)
@@ -914,13 +912,14 @@ test('an agent that asked carries on once a person answers on the item (D122)', 
   await expect(asking.getByRole('article', { name: title })).toBeVisible({ timeout: 90_000 })
   await asking.getByRole('button', { name: title, exact: true }).click()
   await expect(dialog.getByRole('listitem', { name: /^Run split attempt/ })).toHaveCount(2)
-  await expect(dialog.getByRole('article', { name: 'Comment by You' })).toContainText(
-    'Use the blue one.',
-  )
+  // The author is "You" on sqlite and the Jira account's name on Jira.
+  await expect(
+    dialog.getByRole('article', { name: /^Comment by / }).filter({ hasText: 'Use the blue one.' }),
+  ).toBeVisible()
   await expect(
     dialog
-      .getByRole('listitem', { name: 'Activity by You' })
-      .filter({ hasText: 'Moved Needs Answers → Ready to Split.' }),
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: /Moved\s*Needs Answers\s*→\s*to\s*Ready to Split/ }),
   ).toBeVisible()
 })
 

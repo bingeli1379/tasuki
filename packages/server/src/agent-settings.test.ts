@@ -223,7 +223,7 @@ describe('the agents settings (D107, D110)', () => {
       { settings: { main: { plugin: RUNNER, options: { model: 'm1' } } } },
     )
     await live.save(admin, undefined, { other: { plugin: RUNNER, options: { model: 'o' } } })
-    expect(flow.current().rules.map((r) => r.agent)).toEqual(['other', 'other', 'other'])
+    expect(flow.current().rules.map((r) => r.agent)).toEqual(['other', 'other'])
     expect(flow.saved().version).toBeUndefined()
   })
 

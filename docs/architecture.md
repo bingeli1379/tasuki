@@ -82,6 +82,7 @@ interface TrackerPort {
   transition(ref: Ref, expectedFrom: string, to: string): Promise<WorkUnit>
   rank(ref: Ref, place: { before: Ref } | { after: Ref }): Promise<void>  // the item's place in the order, version untouched (D115)
   addComment(c: NewComment): Promise<Comment>
+  deleteComment(target: Ref, id: string): Promise<void>
   // compare-and-set on version: throws EditConflict (with the unit as it is now)
   updateItem(ref: Ref, expectedVersion: string, patch: ItemPatch): Promise<WorkUnit>
   attachments(target: Ref): Promise<Attachment[]>
@@ -138,6 +139,7 @@ interface RunnerPort {
   plugins?(): FetchedPlugin[]        // plugins fetched from a git repository and the commit each is on (D118)
   updatePlugins?(source?: string): Promise<FetchedPlugin[]>   // fetch one, or all, again now
   connections?(): Record<string, Connection>   // each MCP server as the last doctor found it (D119)
+  skills?(): AgentSkill[]            // the skills its agent can call on its own, for the prompt box (D126)
 }
 interface RunSpec {
   runId: string
@@ -251,7 +253,7 @@ packages/
                 engine (Poller and Run supervision), plugin loader, config loading, doctor (D95),
                 the built board served at /
   web/          Vue 3 + Vite SPA
-  cli/          the `tasuki` bin: start, doctor, pause, resume, init; depends on every
+  cli/          the `tasuki` bin: start [-d], stop, status, doctor, pause, resume, init; depends on every
                 built-in plugin and carries the built board (D98)
 Dockerfile      the container image: the CLI from its tarballs, plus the claude and codex CLIs (D100)
 docker/         compose.yaml and the config it mounts, an example to start from

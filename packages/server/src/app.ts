@@ -21,6 +21,8 @@ import {
   type Account,
   type AuthPort,
   deleteAttachment,
+  deleteComment,
+  isOwnComment,
   addComment,
   createItem,
   deleteItem,
@@ -40,12 +42,12 @@ import {
   pauseEngine,
   releaseItem,
   answerItem,
-  requestRework,
   resumeEngine,
   StatusConflict,
   stopRun,
   updateItem,
   updateTask,
+  type Comment,
   type StorePort,
   type TrackerPort,
 } from '@tasuki/core'
@@ -462,6 +464,11 @@ export function createApp({
     assertEditsInstance(c.var.actor)
     return c.json(await agentSettings.form(c.req.query('plugin') ?? ''))
   })
+  // For the prompt box on the Workflow page, so with the flow's rights, not the agents' (D126).
+  app.get('/api/agents/skills', (c) => {
+    assertEditsFlow(c.var.actor)
+    return c.json(agentSettings.skills())
+  })
   // Each agent's CLI probed, which may take a while, so the page asks for it on its own.
   app.get('/api/agents/check', async (c) => {
     assertEditsInstance(c.var.actor)
@@ -571,17 +578,6 @@ export function createApp({
     })
     return c.json({ ok: true })
   })
-  app.post('/api/items/:ref/rework', async (c) => {
-    const body = await c.req.json<{ from?: unknown; feedback?: unknown }>()
-    if (typeof body.from !== 'string') throw new InvalidInput('from is required')
-    return c.json(
-      await requestRework(tracker, flow.current().workflow, {
-        ref: c.req.param('ref'),
-        from: body.from,
-        feedback: typeof body.feedback === 'string' ? body.feedback : '',
-      }),
-    )
-  })
   app.post('/api/items/:ref/answer', async (c) => {
     const body = await c.req.json<{ from?: unknown; answer?: unknown }>()
     if (typeof body.from !== 'string') throw new InvalidInput('from is required')
@@ -618,8 +614,18 @@ export function createApp({
     await deleteItem({ tracker, store }, c.req.param('ref'))
     return c.json({ ok: true })
   })
+  // Which comments the person reading may delete, so the board offers it only on those.
+  const marked = <T extends { comments: Comment[] }>(detail: T, by: string) => ({
+    ...detail,
+    comments: detail.comments.map((comment) => ({ ...comment, mine: isOwnComment(comment, by) })),
+  })
   app.get('/api/items/:ref', async (c) =>
-    c.json(await getItem(tracker, store, c.req.param('ref'), flow.current().rules)),
+    c.json(
+      marked(
+        await getItem(tracker, store, c.req.param('ref'), flow.current().rules),
+        c.var.actor.displayName,
+      ),
+    ),
   )
   app.patch('/api/items/:ref', async (c) => {
     const body = await c.req.json<{ expectedVersion?: unknown; title?: unknown; body?: unknown }>()
@@ -642,7 +648,9 @@ export function createApp({
     })
     return c.json(comment, 201)
   })
-  app.get('/api/tasks/:ref', async (c) => c.json(await getTask(tracker, store, c.req.param('ref'))))
+  app.get('/api/tasks/:ref', async (c) =>
+    c.json(marked(await getTask(tracker, store, c.req.param('ref')), c.var.actor.displayName)),
+  )
   app.post('/api/tasks/:ref/transition', async (c) => {
     const body = await c.req.json<{ from?: unknown; to?: unknown }>()
     if (typeof body.from !== 'string' || typeof body.to !== 'string')
@@ -671,6 +679,16 @@ export function createApp({
     await deleteTask({ tracker, store }, c.req.param('ref'))
     return c.json({ ok: true })
   })
+  // Items and tasks alike: the ref says which.
+  for (const kind of ['items', 'tasks'])
+    app.delete(`/api/${kind}/:ref/comments/:id`, async (c) => {
+      await deleteComment(tracker, {
+        ref: c.req.param('ref'),
+        id: c.req.param('id'),
+        by: c.var.actor.displayName,
+      })
+      return c.json({ ok: true })
+    })
   app.post('/api/tasks/:ref/comments', async (c) => {
     const body = await c.req.json<{ body?: unknown }>()
     const comment = await addComment(tracker, {

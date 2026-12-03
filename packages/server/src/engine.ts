@@ -22,7 +22,7 @@ import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { Limits } from './instance'
 import type { LiveFlow } from './flow'
-import { CONTRACT, reposSection } from './prompts'
+import { CONTRACT, DISPATCH_NOTES, reposSection } from './prompts'
 import type { RepoEntry } from './repos'
 import type { Approvals } from './approvals'
 import type { RunTokens } from './run-tokens'
@@ -170,7 +170,13 @@ export function createEngine(deps: EngineDeps): Engine {
         ...(repos.length === 0 || deps.repos === undefined ? {} : { repos: deps.repos.dir }),
         mcp: { url: deps.mcpUrl, token },
         prompt: expandPrompt(
-          [CONTRACT, reposSection(repos), rule.prompt].filter(Boolean).join('\n\n'),
+          [
+            CONTRACT,
+            reposSection(repos),
+            rule.dispatch && run.target === run.item ? DISPATCH_NOTES : rule.prompt,
+          ]
+            .filter(Boolean)
+            .join('\n\n'),
           {
             ref: run.item,
             ...(run.target === run.item ? {} : { task: run.target }),

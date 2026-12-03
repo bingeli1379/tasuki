@@ -8,21 +8,37 @@ import { attachmentUrl } from './api'
 // makes UEditor rebuild the editor.
 export const MARKDOWN_OPTIONS = { markedOptions: { gfm: true, breaks: true } }
 export const EDITOR_PROPS = { attributes: { 'aria-label': 'Body' } }
+// Named by the visible label above it, which changes with what the comment is for.
+export const ITEM_COMMENT_PROPS = { attributes: { 'aria-labelledby': 'item-comment-label' } }
+export const TASK_COMMENT_PROPS = { attributes: { 'aria-labelledby': 'task-comment-label' } }
 // Text buttons rather than icons: icons would be fetched from the Iconify API at runtime,
 // which an offline company network cannot reach.
 export const EDITOR_TOOLBAR: EditorToolbarItem[][] = [
   [
-    { kind: 'heading', level: 2, label: 'H2', 'aria-label': 'Heading' },
+    {
+      label: 'Text',
+      'aria-label': 'Text style',
+      items: [
+        { kind: 'paragraph', label: 'Text' },
+        { kind: 'heading', level: 1, label: 'H1' },
+        { kind: 'heading', level: 2, label: 'H2' },
+        { kind: 'heading', level: 3, label: 'H3' },
+      ],
+    },
+  ],
+  [
     { kind: 'mark', mark: 'bold', label: 'B', 'aria-label': 'Bold' },
     { kind: 'mark', mark: 'italic', label: 'I', 'aria-label': 'Italic' },
     { kind: 'mark', mark: 'strike', label: 'S', 'aria-label': 'Strikethrough' },
     { kind: 'mark', mark: 'code', label: '<>', 'aria-label': 'Inline code' },
+    { kind: 'link', label: 'Link', 'aria-label': 'Link' },
   ],
   [
     { kind: 'bulletList', label: '•', 'aria-label': 'Bullet list' },
     { kind: 'orderedList', label: '1.', 'aria-label': 'Numbered list' },
     { kind: 'blockquote', label: '❝', 'aria-label': 'Quote' },
     { kind: 'codeBlock', label: '{ }', 'aria-label': 'Code block' },
+    { kind: 'horizontalRule', label: '—', 'aria-label': 'Divider' },
   ],
 ]
 

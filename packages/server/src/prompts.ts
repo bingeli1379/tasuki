@@ -29,11 +29,23 @@ Rules for every run:
   needs_input right away.
 - You cannot change the item's status; the engine does that from your verdict.
 - If a tool answers with an error starting RUN_CANCELLED, stop at once and end the run.
-- People read your comments on a board, between other work. Keep each one short, in markdown:
-  a ### heading saying what it is, then a few bullets. Bold only the few words a person has to
-  check or decide, never a whole line. Do not restate the item or list what you did.
+- People read your comments on a board, between other work. Keep each one short and easy to
+  scan, in markdown, in whatever shape fits what you are saying. Bold only the few words a
+  person has to check or decide, never a whole line. Do not restate the item or list what you
+  did.
 - Finish by calling report_result exactly once. Keep its summary to one or two sentences on
   the outcome, not a list of what you did.`
+
+// What a dispatch rule's agent on the item does in place of the rule's prompt, which is for
+// the workers: a person wrote on the item, and no worker reads the item's comments (D123).
+export const DISPATCH_NOTES = `Your job: a person left notes on the item since its last run, for example on
+work sent back from review. The engine runs the item's tasks one agent per task after you, and
+those agents read only their own task, so turn the notes into tasks.
+- Read the item, its tasks and its comments. Done tasks stay done.
+- When a note asks for work no task covers, add tasks for it, each with a body saying what done
+  looks like and blockedBy for real ordering. Do not work on any task yourself.
+- When a note is unclear, leave a comment of kind "question" and report needs_input.
+- Report succeeded once the tasks cover the notes, also when nothing had to be added.`
 
 // The repositories tasuki keeps a clone of (D120), after the contract: where each is, so the
 // agent adds a worktree from it instead of cloning again. Nothing when there are none.
@@ -64,7 +76,6 @@ export interface RuleTemplate {
   outcomes: string[]
   session: RuleSession
   dispatch: boolean
-  needsFeedback: boolean
 }
 
 const PROMPTS = {
@@ -90,7 +101,9 @@ const PROMPTS = {
   branch already has.
 - Every set_task_status needs a short reason. Move a task to manual when it needs a person,
   saying what they have to decide.
-- Do not add tasks. Write new work you found as a comment on the item.
+- Notes left since the last run say what a person or a reviewer wants changed, for example on
+  work sent back from review. When one asks for work no task covers, add tasks for it first;
+  done tasks stay done. Write other new work you found as a comment on the item.
 - Report succeeded when every task is done, blocked_manual when only manual tasks are left,
   needs_input after asking a question comment, failed when you cannot go on.
 - Before you report, commit and push feature/{{item.ref}} in every repository you changed, and
@@ -114,13 +127,6 @@ may be working on the item's other tasks at the same time.
 - Report succeeded once your work is merged and pushed, needs_input after a question comment
   saying what a person has to decide (a merge you cannot resolve is one), failed when you
   cannot go on.`,
-  rework: `Your job: a person sent the item back after reviewing it. Turn their feedback into new
-tasks.
-- The newest comment by "human" with kind "note" is the feedback. Earlier tasks are done
-  work: leave them alone.
-- Make at least one new task covering the feedback, with a body saying what done looks like.
-- When the feedback is unclear, leave a comment of kind "question" and report needs_input.
-- Report succeeded once the new tasks are in.`,
   review: `Your job: review the item and give your conclusion. Do not add or move tasks.
 - Read the item, its tasks and its comments, and the work they point to when your tools
   reach it, such as a branch named in a comment.
@@ -137,7 +143,7 @@ const template = (
   label: string,
   hint: string,
   outcomes: string[],
-  more: Partial<Pick<RuleTemplate, 'session' | 'dispatch' | 'needsFeedback'>> = {},
+  more: Partial<Pick<RuleTemplate, 'session' | 'dispatch'>> = {},
 ): RuleTemplate => ({
   id,
   label,
@@ -146,7 +152,6 @@ const template = (
   outcomes,
   session: more.session ?? 'fresh',
   dispatch: more.dispatch ?? false,
-  needsFeedback: more.needsFeedback ?? false,
 })
 
 export const TEMPLATES: readonly RuleTemplate[] = [
@@ -162,16 +167,6 @@ export const TEMPLATES: readonly RuleTemplate[] = [
     'One agent per task, run in parallel by the engine',
     ['succeeded', 'blocked_manual'],
     { dispatch: true },
-  ),
-  template(
-    'rework',
-    'Rework',
-    "Turns a person's feedback into new tasks",
-    ['succeeded', 'needs_input'],
-    {
-      session: 'per-item',
-      needsFeedback: true,
-    },
   ),
   template('review', 'Review', 'Reads and comments, then picks an outcome', [
     'succeeded',

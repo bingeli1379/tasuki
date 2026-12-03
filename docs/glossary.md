@@ -12,7 +12,7 @@
 | 共用 key 的一組 / 第一站 | 對到同一個 tracker status 的幾站，例如 `to-do`、`refining` 與 `split-done` 都是 Jira 的 To Do。`workflow.statuses` 裡排最前面的是第一站，沒有紀錄的 item 都在第一站（D104）。 |
 | workflow | 流程設定的 `workflow`：item 的 status 清單（順序就是看板的欄）、角色、task status 的對照（D81）。 |
 | 流程設定 / 實例設定 / 啟動設定 | 流程設定是 status、角色、task status 對照、規則與 prompt、hold label，存在 store、在 Workflow 頁上改、下一輪 poll 生效；從沒存過時用預設流程。實例設定是 tracker（Tracker 頁）、poll 與 limits（General 頁），存在 store、只有 `admin` 改、存了馬上生效（D105）。啟動設定是 config 檔或環境變數裡的部分（dataDir、server、store、auth，還沒搬走的 agent），由部署的人改，改了要重啟（D91、D105）。 |
-| role | 程式需要點名某一站時認的用途，由 `workflow.roles` 指定：`entry`（新 item 從這裡開始）、`failure`（規則失敗的預設去處）。看板打回時要先寫改什麼的那站不是角色，是 `needsFeedback` 規則盯的那站（D86、D109）。 |
+| role | 程式需要點名某一站時認的用途，由 `workflow.roles` 指定：`entry`（新 item 從這裡開始）、`failure`（規則失敗的預設去處）、`done`（完成的 item，工作目錄會被刪，D120）。 |
 | handledBy | 一站誰處理：`engine`（有規則 watch，從規則算）或 `person`（流程設定寫的）。看板分別標雷達與眼睛。 |
 | outcomes（站上的） | 人在這站能把 item 送去哪些站，一站一顆按鈕，最後一個是主按鈕。按鈕字是「→ 目標站的顯示名」，不寫在設定裡（D87）。規則上給 agent 的 `outcomes` 是結果名到站的 map（D84）。 |
 | logical name / display name | 邏輯名是設定與程式用的 key（`ready-to-split`），顯示名是 UI 用的 Title Case（`Ready to Split`）。 |
@@ -44,13 +44,15 @@
 | workspace | engine 給每張 item 的工作目錄，Run 的 cwd。 |
 | repository | Repositories 頁上的一個 git repo，有名字、網址與登入方式。tasuki 在 `<dataDir>/repos/<名字>.git` 留一份 clone，Run 前 fetch，agent 從它開 worktree（D120）。網址結尾是 `/*` 的一列是帳號，代表底下所有 repo，agent 用 `open_repository` 叫到哪個才 clone 哪個。 |
 | heartbeat | engine 每輪寫在 tracker 上的 `{ engineId, lastSeen }`，第二個 engine 看到它還新鮮就拒絕啟動（D66、D95）。sqlite 沒有。 |
+| pid 檔 | `<dataDir>/tasuki.pid`，engine 起好之後寫下自己的 pid，正常結束時刪掉。`tasuki stop`、`status` 與 `start -d` 的防重複都靠它，pid 已經不在的檔案當作沒在跑（D127）。 |
+| `tasuki stop` / Stop | `tasuki stop` 關掉整個 engine。看板與詳情上的 Stop 是停一個 Run，engine 照跑。 |
 | doctor | 啟動前的檢查：config、plugin 載入、流程對 tracker 的 workflow、agent preflight、另一個 engine。全部列完才結束，有錯就 exit 1（D95）。 |
 
 ## Agent
 
 | 名詞 | 意思 |
 |---|---|
-| splitter | 規則 A 與 C 跑的 agent，照 Split 與 Rework 範本的 prompt 拆 task、把 rework 意見轉成新 task。只是叫法，tool 跟其他規則的 agent 一樣（D109）。 |
+| splitter | 規則 A 跑的 agent，照 Split 範本的 prompt 拆 task。只是叫法，tool 跟其他規則的 agent 一樣（D109）。 |
 | orchestrator | 規則 B 跑的 agent，照 Execute 範本的 prompt 執行 task：派 subagent、更新 task 狀態、處理 merge。只是叫法（D109）。 |
 | worker | 打開 `dispatch` 的規則跑的 agent。engine 一張 task 起一個，它只做那一張，只能讀與留言，task 的 status 由 engine 照它的 verdict 移（D102）。 |
 | reviewer | 照 Review 範本跑的 agent，讀 item、task、comment 後留言並挑一個結果，例如 AI code review（D84）。不動 task 是 prompt 說的，不是程式擋的（D109）。 |

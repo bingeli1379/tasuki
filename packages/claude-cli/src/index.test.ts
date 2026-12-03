@@ -12,8 +12,10 @@ import {
   mkdtempSync,
   readFileSync,
   realpathSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
+import { execFileSync } from 'node:child_process'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { setTimeout as sleep } from 'node:timers/promises'
@@ -369,6 +371,30 @@ describe('claude-cli runner', () => {
     await expect(
       Promise.resolve(plugin.runner?.(ctx, { plugins: [`file://${dir}/nowhere#main:skills/bar`] })),
     ).rejects.toThrow('could not be fetched')
+  })
+
+  it('is built at once on a plugin source fetched before, fetching it again behind', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'tasuki-claude-'))
+    const remote = join(dir, 'remote')
+    mkdirSync(join(remote, 'skills', 'bar'), { recursive: true })
+    writeFileSync(join(remote, 'skills', 'bar', 'SKILL.md'), '---\nname: bar\n---\n')
+    const git = (...args: string[]) => execFileSync('git', ['-C', remote, ...args])
+    git('init', '-q', '-b', 'main')
+    git('add', '.')
+    git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-q', '-m', 'v1')
+    const ctx = {
+      clock: { now: () => new Date() },
+      configDir: dir,
+      dataDir: dir,
+      statuses: createStatusMap({}),
+    }
+    const raw = { plugins: [`file://${remote}#main:skills/bar`] }
+    expect(await Promise.resolve(plugin.runner?.(ctx, raw))).toBeDefined()
+    rmSync(remote, { recursive: true })
+    const built = plugin.runner?.(ctx, raw)
+    expect(built).not.toBeInstanceOf(Promise)
+    await expect.poll(() => (built as RunnerPort).plugins?.()[0]?.error).toBeDefined()
+    expect((built as RunnerPort).plugins?.()[0]?.commit).toBeDefined()
   })
 
   it('ends the whole process tree on terminate', async () => {

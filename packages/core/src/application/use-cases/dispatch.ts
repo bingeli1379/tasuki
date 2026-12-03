@@ -86,6 +86,21 @@ export async function claimTasks(
   return claimed
 }
 
+// What a person wrote since the last Run on the item ended, which a dispatch rule's workers
+// would never read. An abandoned Run read nothing, so its attempt is retried. The two clocks
+// are the engine's and the tracker's; they are close enough for this.
+export async function hasNewNote(
+  tracker: TrackerPort,
+  ref: string,
+  runs: readonly Run[],
+): Promise<boolean> {
+  const last = runs.find((r) => r.outcome !== 'abandoned')
+  const since = last?.finishedAt === undefined ? 0 : Date.parse(last.finishedAt)
+  return (await tracker.comments(ref)).some(
+    (c) => c.author === 'human' && c.kind === 'note' && Date.parse(c.createdAt) > since,
+  )
+}
+
 // Items in a dispatch rule's watch status with no live Run on them or their tasks: all done
 // is succeeded, nothing left to start but manual work is blocked_manual. The move has no agent
 // behind it, so it is recorded as a Run that started no process (D102), which is what
@@ -106,6 +121,9 @@ export async function settleDispatched(
   for (const rule of dispatching) {
     for (const item of waiting.filter((i) => i.status === rule.watch)) {
       if (busy.has(item.ref) || item.labels.includes(limits.holdLabel)) continue
+      // Not read yet: claimItems starts an agent on it first.
+      const runs = await store.runsFor(item.ref)
+      if (await hasNewNote(tracker, item.ref, runs)) continue
       const tasks = await listTasks(tracker, item.ref)
       const outcome = tasks.every((t) => t.status === 'done')
         ? 'succeeded'

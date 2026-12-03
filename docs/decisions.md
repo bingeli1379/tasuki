@@ -130,11 +130,9 @@
 ## D27 工具鏈用 Vite+（VoidZero 整套）
 - 決定：lint、format、type check、測試統一走 `vite-plus` 的 `vp`。`vp check` 一次跑 oxfmt、oxlint、tsgolint 的 type check，`vp test` 跑 Vitest。設定全部收在根目錄 `vite.config.ts`（`fmt`、`lint`、`test` 三個區塊）。移除 ESLint、typescript-eslint、單獨安裝的 oxlint、oxfmt、vitest。TypeScript 用 `~7.0.2`。
 - 理由：作者要整套 Vite / Oxc 生態系。oxlint 的 type-aware 靠 `typescript-go`，要 TS 7 以上，剛好繞開 D25 的卡點。原本 ESLint 只開 recommended，沒有用到 type-aware 規則，換過去沒有功能損失。
-- 釘版本：`vite-plus` 釘確切版本（`1.6.0`），`pnpm-workspace.yaml` 的 `overrides` 要寫同一個版本，`vitest` override 要等於 `vp toolchain vitest` 顯示的版本。升級時三處一起改。官方文件提到相依性機器人只升其中一個會造成不相容。
+- 釘版本：`vite-plus` 釘確切版本（`1.7.0`），`pnpm-workspace.yaml` 的 `vite` override 要寫它帶的 `@voidzero-dev/vite-plus-core` 版本（看 `pnpm-lock.yaml` 裡 `vite-plus` 的 `vite` 相依；1.6.0 以前兩者同號，1.7.0 起 core 改成對齊 Vite 的 `8.3.8000`），`vitest` override 要等於 `vp toolchain vitest` 顯示的版本。升級時三處一起改。官方文件提到相依性機器人只升其中一個會造成不相容：2026-12 dependabot 只升了 `vite-plus`，override 留在 core 1.6.0，`@vitejs/plugin-vue` 拿到另一份 vite 的型別，`vue-tsc` 檢查 `vite.config.ts` 時 TypeScript 自己崩潰（`Debug Failure`）。
 - 寫測試：從 `vite-plus/test` import，不從 `vitest` import。
-- 已知現象：`vite` 被 override 成 `@voidzero-dev/vite-plus-core`，pnpm 拿它的版本號 1.6.0 去比對 vitest 要求的 `^6.4 || ^7 || ^8`，報 unmet peer。實際打包的 vite 是 8.3.7，不是執行期不相容。維護者在 `voidzero-dev/vite-plus` 的 #1021 與 #2806 說目前只能用 `peerDependencyRules.allowAny`，根本解法是把 core 的版本號對齊 Vite 的 major，#2806 還開著。
-- 處理：`pnpm-workspace.yaml` 加 `peerDependencyRules.allowAny: [vite]`。官方建議的清單是 `vite` 與 `vitest`，我們只有 `vite` 會報，所以只放它，`vitest` 真有 peer 問題還是看得到。代價是之後若裝了不支援 Vite 8 的 Vite plugin，這條規則會一併遮掉。
-- 重新檢視：#2806 修好後移除 `allowAny`。
+- 已解決的現象：core 版本號是 1.x 時，pnpm 拿它去比對 vitest 要求的 `^6.4 || ^7 || ^8`，報 unmet peer，當時用 `peerDependencyRules.allowAny: [vite]` 擋掉（`voidzero-dev/vite-plus` #1021、#2806）。1.7.0 的 core 是 `8.3.8000`，`pnpm peers check` 不再報 vite，`allowAny` 已經拿掉，裝了不支援 Vite 8 的 plugin 會照常看到警告。
 - 風險：oxfmt 還是 0.x，格式輸出可能隨版本變（見 D26），因為版本由 `vite-plus` 釘死，升級是手動、可預期的。type-aware lint 在很大的 codebase 可能吃很多記憶體（官方文件的說明）。
 - 重新檢視：專案大到 `vp check` 變慢或吃記憶體時。需要 ESLint 才有的規則時，可以並排跑兩者，官方文件有寫做法。
 
@@ -167,13 +165,13 @@
 - 理由：`needs-answers` 的出口是人答完拉回 `ready-to-split`，會被規則 A 撿走，用 split 模式重跑，丟掉 rework 的脈絡。`blocked` 的出口不限於 `in-progress`（見 state-machine.md），人補完資料可以直接拉回 `ready-to-rework`。
 - 重新檢視：要讓 rework 也有專用的「等人回答」狀態時，新增 status 與對應規則，不要重用 `needs-answers`。
 
-## D32 `needs-rework` 改名 `ready-to-rework`
+## D32 `needs-rework` 改名 `ready-to-rework`（站已被 D123 拿掉）
 - 決定：item 的 status `needs-rework` 改成 `ready-to-rework`，顯示名 `Ready to Rework`。`needs-answers` 不動。
 - 理由：`ready-to-X` 一律代表排隊等 AI（`ready-to-split`、`ready-to-rework`），`needs-answers` 是等人。原本 `needs-rework` 與 `needs-answers` 共用前綴卻是相反的等待對象，光看名字分不出輪到誰。程式碼還沒出現，改名成本只有文件。
 - 注意：D16 當初列出的狀態清單保留原樣，是歷史紀錄，以這一條為準。
 - 重新檢視：再新增狀態時沿用這個前綴規則。
 
-## D33 rework 先共用 `splitting` 當 claim status
+## D33 rework 先共用 `splitting` 當 claim status（已被 D123 取代）
 - 決定：規則 C（rework）的 `claim` 維持 `splitting`，與規則 A 共用，不新增 `reworking`。
 - 理由：畫面上 `splitting` 只代表「AI 處理中」，多一個狀態要在 Jira workflow 多設一個 status，換不到實質好處。
 - 否決的做法：重做直接回 `in-progress`。`done` 的 task 不重開，重做要新 task，而 orchestrator 不能建 task，所有 task 都 done 時它會直接回報成功。要走這條只能放寬 orchestrator 的權限（繞過 `split-review`）或由人自己寫新 task。
@@ -605,7 +603,7 @@
 - 理由：都是作者實際操作時卡住的地方，多數只動前端，後台多的是一個 port 方法（`deleteItem`）、一條放寬的狀態邊與一種 comment。
 - 重新檢視：人的操作紀錄讓 Jira 的 comment 太吵時（改成只在 sqlite 留，Jira 靠它自己的 history）；看板重讀觸發的詳情重讀在 Jira 上太慢或太常時。
 
-## D75 沒有回饋的 rework 不開跑
+## D75 沒有回饋的 rework 不開跑（已被 D123 取代）
 - 決定：
   - 兩層。畫面能擋就擋：卡片拖進 `ready-to-rework`，或從詳情的 Move to 選它，都先要一段回饋，沒寫送不出去，取消就留在原地；使用者 MCP 的 `request_rework` 本來就強制要寫。擋不到的交給 engine：在 Jira 直接拖過去的，或任何沒經過 tasuki 的移動。
   - engine 認領 rework 規則之前，先看上一個 Run（這張 item 的任何規則）結束之後，有沒有一則人寫的 note。有就照常開跑，agent 拿最新那則當回饋。沒有就不派 agent，item 走這條規則的 `needs_input` 出口（預設的 rework 規則是 `blocked`），留一則 system comment 請人寫好再移回來。同事在 Jira 先寫 comment 再拖，Jira 上人寫的 comment 讀回來就是 note，會照常開跑。
@@ -667,7 +665,7 @@
   - 亮暗切換：開 Nuxt UI 的 `colorMode`（VueUse `useDark`），按鈕自己寫，讀寫同一個 localStorage key `vueuse-color-scheme`，切換時用 View Transition 從按鈕的位置圓形展開。
   - agent 在跑的卡片：卡片外面一直有一圈 1.5px 的框，墊在卡片後面，所以圓角跟直邊一樣粗。agent 在跑時框上有一段靛藍光繞圈，三秒一圈；Stopping 時變灰。作者在 demo 上比過條紋、底線、掃光、呼吸與五種顏色後選的。條紋太吵、又蓋到字，左邊加一道色邊會跟外框打架。
   - 卡片移到新欄時輕輕落下（`TransitionGroup`）。系統開了減少動態時，三種動效都關掉，跑中的卡片改成靜止的靛藍框。
-  - 詳情：標題列縮成一行（ref 加 status 標籤），下面分兩欄，左邊 Tasks 與 Comments，右邊附件與 Runs，窄螢幕時右欄排到上面。附件每個都是同一種列，圖片是縮圖，點了在同一頁放大。原生的檔案選擇器藏起來，換成按鈕，因為它會照系統語言顯示中文。依賴寫成 `Waits for TSK-5 Prepare`，帶 ref。下拉選單貼齊按鈕右邊。
+  - 詳情：標題列縮成一行（ref 加 status 標籤），下面分兩欄，左邊 Tasks 與 Comments，右邊附件與 Runs，窄螢幕時右欄排到上面（D125 改成 Tasks 在上面）。附件每個都是同一種列，圖片是縮圖，點了在同一頁放大。原生的檔案選擇器藏起來，換成按鈕，因為它會照系統語言顯示中文。依賴寫成 `Waits for TSK-5 Prepare`，帶 ref。下拉選單貼齊按鈕右邊。
 - 重新檢視：W4 的設定頁、S9 的登入頁做出來時，照同一套 token；繞圈的光如果在很多張卡同時跑時太吵，改成只有滑鼠移上去才繞。
 
 ## D80 刪除附件，body 還在用就擋下來
@@ -760,6 +758,7 @@
 - 理由：前台少寫三個欄位，config 只剩一眼看得懂的兩個。後台少一個必填驗證與兩個條件驗證，多一個「rework 規則盯同一站」的驗證。`blocked` 時也能改 task，改完讓它自動接回，不用打回重拆。
 - 已知限制：檢查「沒有 Run」與真的寫入之間，engine 可能剛好 claim 了這張 item。改內容帶 version，會撞出 409；刪除不帶 version，agent 之後讀不到那張 task，`set_task_status` 拿到 NotFound。跟人直接在 Jira 上刪 task 一樣，agent-contract 本來就要 agent 以 tracker 現況為準。
 - 取代：D70 的「只在 `split-review` 改 task」、D81 的五個角色。
+- 後續：`rework` 這個算出來的角色在 D109 改由 `needsFeedback` 規則算，D123 連同開關一起拿掉。
 - 實測：`pnpm test` 341 條、`vp check` 與全部 typecheck 沒有錯誤。
 - 重新檢視：又有程式需要點名某一站時（先看能不能從規則算）；有人要在 agent 跑的時候讓人改 task 時。
 
@@ -1310,7 +1309,7 @@
 - 決定：
   - `plugins` 一行一個來源：本機資料夾（`~` 開頭是家目錄），GitHub 的 `/tree/<ref>/<資料夾>`、GitLab 的 `/-/tree/<ref>/<資料夾>` 網址，或任何 git 網址加 `#ref:資料夾`。沒寫 ref 是預設分支。
   - 來源可以是 plugin，也可以是單個 skill（有 `SKILL.md`、沒有 `.claude-plugin/plugin.json`）。單個 skill 一律用 symlink 包進一個叫 `skills` 的 plugin，名字是 `skills:<資料夾名>`；兩個同名就拒絕。
-  - git 的由 runner 抓：shallow fetch 進 `dataDir/plugins/<來源的 hash>/repo.git`，把那個 commit 的資料夾解到 `<commit>/`。存檔與 engine 啟動時建 runner 就抓一次；之後 Run 開工時發現離上次看超過一小時，就在背景再抓，這個 Run 用手上的，後面的 Run 用新的。ref 是 40 碼的 commit 就只抓一次。Agents 頁 Plugins 下面列出每個來源在哪個 commit、什麼時候看的，旁邊的 Update plugins 立刻再抓（`POST /api/agents/:name/plugins/update`）。跟其他設定一樣不進使用者 MCP。
+  - git 的由 runner 抓：shallow fetch 進 `dataDir/plugins/git/<repo 與 ref 的 hash>`，把那個 commit 的資料夾解到 `dataDir/plugins/<來源的 hash>/<commit>/`。存檔與 engine 啟動時建 runner 就抓一次（抓過的不等，D128）；之後 Run 開工時發現離上次看超過一小時，就在背景再抓，這個 Run 用手上的，後面的 Run 用新的。ref 是 40 碼的 commit 就只抓一次。Agents 頁 Plugins 下面列出每個來源在哪個 commit、什麼時候看的，旁邊的 Update plugins 立刻再抓（`POST /api/agents/:name/plugins/update`）。跟其他設定一樣不進使用者 MCP。
   - 每個版本自己一個資料夾，新版不覆蓋舊版，跑到一半的 Run 不會被換掉；不是現在用的、抓下來超過七天的才刪。
   - 抓不到：有舊版就照舊版跑，doctor 給警告；從來沒抓到過就不建 runner，存檔被拒絕、engine 起不來。
   - `requires` 整個拿掉：給了的 plugin 與單個 skill 都要在 init 裡出現，`doctor` 才放行。
@@ -1364,10 +1363,83 @@
 - 背景：2026-12-02 作者用 tasuki 配 sdd 跑了一輪，覺得比在終端機累：要一直等、一直回卡片看狀態、回答完還要自己拖回去，留言區又跟右邊的 Runs 重複。終端機順，是因為問跟答都在同一個視窗、即時；看板每來回一次多了等、看、拖三件事。
 - 決定：
   - 少一關：預設 split 只為真的要人決定的事停下來，推薦答案安全的就照它往下做；回報 succeeded 前留一則「現在 → 改成」，沒人確認過的答案用 🤖 標出來（⚠️ 看起來像警告）。預設流程照舊經過 Split Review，想更快的人把 split 的 succeeded 改到 In Progress（作者自己的流程就是這樣，之後的文件推薦給大膽的人）。
-  - engine 契約多一條：留言是人在看板上、做別的事之間看的，要短，用 markdown：`###` 標題說是什麼，再幾個 bullet；只把要人看或決定的那幾個字加粗，不整行加粗（作者看了第一輪說整行粗體反而看不出重點），不重述 item。
+  - engine 契約多一條：留言是人在看板上、做別的事之間看的，要短，用 markdown：`###` 標題說是什麼，再幾個 bullet；只把要人看或決定的那幾個字加粗，不整行加粗（作者看了第一輪說整行粗體反而看不出重點），不重述 item。D125 之後拿掉「`###` 標題加幾個 bullet」這個固定格式：agent 每則都排成清單，作者看了覺得怪，改成只要求短、好掃、形狀配合內容。
   - 回覆並繼續：use case `answerItem`。item 最近一個 Run 回報 `needs_input`、把它送到現在這站時，人留言後把它送到那個 Run 的規則現在盯的站，規則再撿起來。用規則的 `watch` 不用 Run 記的 `from`：流程改過之後，Run 記的那站可能已經改名或刪掉（作者問按鈕是不是該跟 Done 一樣照設定取站）。要送去哪由 core 的 `answerTarget` 算，item 詳情帶著 `answerTo`，看板與 MCP 不各算一次；留言先寫，因為規則可能一移過去就認領。不是這樣來的就拒絕，請人自己留言再移；只看「Run 送來的」不夠，成功送進 In Review 的也會冒出按鈕，按了會把做完的工作丟回去（作者自測時看到）。看板在留言框旁多一顆「Answer and send to …」，使用者 MCP 是 `answer_item`。
   - 通知：看板右上的鈴鐺，每個人自己開，開的時候向瀏覽器要權限。分頁在背景時，item 進到 `handledBy: "person"` 的站、或 agent 要求跑某個呼叫（D107），就發桌面通知，點了打開那張卡。開了通知的分頁在背景每 30 秒讀一次看板（平常背景不讀）。
   - Activity：卡片詳情的留言只放人跟 agent 講的話；`system` 紀錄（移動、刪附件、engine 接回）跟 Run 合成右邊的一條時間軸，新的在上。engine 在 Run 結束時寫的那則跟 Run 那行講同一件事，不再列；Run 那行多顯示 agent 的 summary。兩邊認那則的方式都取自 core 的 `runReport`。task 詳情沒有 Runs，照舊。
 - 理由：前台省的是每張卡好幾次的等、看、拖，後台只多一個 use case、一顆按鈕與一段前端；通知只用瀏覽器內建的，不加 Slack 這類要設定的東西。照推薦往下做、跳過 Split Review 都是 prompt 與 outcome 的設定，不加程式。
 - 代價：照推薦往下做，錯的推薦要到 In Review 才看得到，重做比先問貴；所以預設流程留著 Split Review。通知只在分頁開著時有，瀏覽器整個關掉就沒有。
 - 重新檢視：團隊要在不開看板時也收到（Slack、email）時；常常 In Review 才發現推薦答錯時。
+
+## D123 拿掉 `ready-to-rework`：agent 開跑前讀整張卡，回饋就是一則留言
+
+- 背景：作者問 `ready-to-rework` 真的需要嗎，`in-review` 與 `blocked` 時留言、直接拉回 `in-progress` 就好（2026-12-03）。作者的概念：AI 只要要跑，就是先知道整張 item 的狀態（task、留言、附件）再判斷。對過程式碼，擋著的有三件事：execute 範本寫死「Do not add tasks」，task 全 done 時讀到回饋也只能報 succeeded；`needsFeedback` 掛不到 execute 上，因為 `split-review` 放行與 `blocked` 接回進 `in-progress` 時都沒有新留言；dispatch 在 item 這層沒有 agent，task 全 done 時 engine 直接走 succeeded，沒有人讀那則留言。前兩件是 prompt 的事，第三件是 dispatch 唯一不符合那個概念的地方。
+- 決定：
+  - 預設流程拿掉 `ready-to-rework` 站與 rework 規則，`in-review` 的按鈕是 `→ In Progress` 與 `→ Done`。打回就是留一則 note、移回 `in-progress`；`blocked` 回答完拉回去是同一件事，對 agent 來說都是「上次 Run 之後人說了話」。
+  - execute 範本：上次 Run 之後的 note（人的，或 review agent 的）說要改的東西，沒有 task 涵蓋時先開 task，done 的 task 不動；agent 自己發現的新工作照舊寫成留言。
+  - dispatch：item 在盯的站、沒有任何 Run 在跑、上次 item 層的 Run 結束之後有人寫的 note 時，engine 先起一個 item 層的 Run（target 是 item），用 engine 內建的 prompt（`DISPATCH_NOTES`，取代規則的 worker prompt）讀整張卡、把 note 變成 task，再照舊一張 task 一個 Run。這個 agent 有 `create_task`、沒有 `set_task_status`；回報 `succeeded` 時 item 不動，留一則「Stays in …」，`needs_input`、`failed` 照規則的出口。有沒讀的 note 時 engine 也不幫 item 結算出口。`abandoned` 的 Run 不算讀過，下一輪照 `nextAttempt` 重試。
+  - `needsFeedback`、`roles.rework`、`requestRework`、`POST /api/items/:ref/rework`、使用者 MCP 的 `request_rework`、看板「What to rework」的對話框、Rework 範本一起拿掉。使用者 MCP 的 `move_item` 說明改成「要打回就先 `add_comment`」。
+- 理由：前台少一欄、少一個要學的站，打回與回答變成同一個動作。後台少一個開關、一個角色、一個 use case 與它的 REST、MCP、兩個對話框；多的是 dispatch 的一段認領與一份內建 prompt，只在有新 note 時才多跑一個 agent。
+- 代價：沒有東西強制打回要寫回饋，忘了留言就拉回去，execute 會看到 task 全 done 直接報 succeeded，卡片彈回 `in-review`。新開的 task 不經過 `split-review`。dispatch 的 note agent 用內建 prompt，使用者改不到。
+- 取代：D32 的 `ready-to-rework` 站、D33、D75、D86 與 D109 的 `rework` 角色與 `needsFeedback`、D71 的打回按鈕、D114 預設規則裡的 rework。
+- 重新檢視：常有人忘了留言就打回時（考慮看板在移回 watch 站時提示留言）；有人要改 dispatch note agent 的 prompt 時（考慮規則上加第二份 prompt）。
+
+## D124 「回覆並繼續」不只給問問題的 Run
+
+- 背景：作者要 `needs-answers` 與 `blocked` 都有那顆按鈕（2026-12-03）。D122 只在最近一次 Run 回報 `needs_input` 時出現，split 失敗、execute 只剩 manual task、試到放棄而進 `blocked` 的都沒有，人得自己留言再拖回去。
+- 決定：`answerTarget` 認的結果從 `needs_input` 放寬到 `needs_input`、`blocked_manual`、`failed`、`max_attempts`，條件照舊是那個 Run 把 item 送到現在這站，送回那條規則現在盯的站。按鈕與 `answer_item` 的字不變。`succeeded` 與規則自己宣告的結果不算：成功送進 `in-review` 的有站上的 `→ In Progress`，D122 擋掉的就是這種。
+- 理由：D123 之後 agent 開跑先讀整張卡，留言再送回去在這四種情況都是對的動作。不用站上的 `outcomes`：`blocked` 可能是 split 送來的，固定一顆 `→ In Progress` 會送錯規則。
+- 代價：`blocked_manual` 時 manual task 還沒做完就按下去，agent 讀完留言照樣可能再回 `blocked`。
+- 重新檢視：有人要在手拖進 `blocked` 的 item 上也有按鈕時（那時要讓人選送去哪）。
+
+## D125 看板試用回饋：Activity 一行一筆、留言用編輯器、刪自己的留言、看得出誰在講
+
+- 背景：作者 2026-12-03 用真的 claude 把一張卡從 Ready to Split 跑到 Done，回饋六點，第 5 點（agent 留言全是 list）是 prompt 的事，先不動。
+- 決定：
+  - Activity：一條時間軸，每筆一顆點（Run 的點是結果的顏色，其他是灰的），每筆最多四行：做了什麼（粗一點，比標題輕一階）、從哪站到哪站、原因（有才顯示）、誰跟時間。Run 的第一行是「Ran 規則名」與結果，規則名照設定頁上的 id 原樣寫，跟「Moved」同一種字，attempt 只在大於 1 時寫，誰是規則的 agent。Run 的英文 summary 不再顯示，agent 的留言講的是同一件事。移動的紀錄靠站名加粗那個寫法（D82）切開，切不開的整行照舊。task 詳情也分成 Comments 與 Activity，`system` 的紀錄只在 Activity，跟 item 用同一個元件畫。窄螢幕時 item 詳情的 Tasks 與 Comments 排在附件與 Activity 上面：Activity 變成時間軸之後會越來越長，排上面會把決定的按鈕推到很下面。
+  - 留言框換成跟 Body 一樣的編輯器（item 與 task 都是）。原本是純文字框，存的卻當 markdown 顯示，開頭打 `>=22.12` 會變成引用、`>` 不見。編輯器的 label 用 `aria-labelledby` 指到看得見的那行字，因為傳給 UEditor 的 props 換物件就會重建編輯器。
+  - 刪留言：`TrackerPort.deleteComment(target, id)`，sqlite、Jira、範例的 memory tracker 都實作，契約測試多一條（只有自己那張 unit 刪得到、版本不動）。use case `deleteComment` 只讓人刪自己寫的 `note`：有登入時 comment 的 `authorName` 要等於登入者的 displayName；沒開登入時只有一個人在用，人留的 note 都算他的，因為 Jira 會把 tasuki 寫的留言掛在 engine 的 Jira 帳號名下，比名字對不起來。agent、engine 的留言與按鈕留下的 `system` 不給刪。刪完留一則「Deleted a comment.」（D74）。看板的詳情回傳每則留言帶 `mine`，只有自己的有垃圾桶，按兩次才刪。REST 是 `DELETE /api/items|tasks/:ref/comments/:id`，使用者 MCP 加 `delete_comment`（D57）。
+  - 誰在講：留言卡片前面有圖示（人、bot、engine 齒輪），名字加粗；agent 的卡片是淡淡的主色底，engine 的是灰底。
+  - 編輯器工具列：H2 換成「Text / H1 / H2 / H3」下拉，加 Link 與分隔線。task list、表格、文字顏色不做：task list 轉不成 Jira 的 ADF。
+- 理由：前台每一點都是作者跑一次真的流程就卡到的；後台多的只有刪留言的一個 port 方法，兩個 tracker 各幾行。
+- 代價：ownership 靠顯示名稱比對，改了名字的人刪不到自己以前的留言。沒開登入時，別人直接在 Jira 寫的 note 也會有垃圾桶，engine 的 Jira 帳號沒有權限刪時照 Jira 回的錯誤顯示。
+- 重新檢視：有人需要刪別人的留言（管理員）時；Jira 使用者要 task list 時（要先讓 ADF 轉換認得它）。
+
+## D126 規則的 prompt 像終端機一樣補完 skill
+
+- 背景：作者想在 Workflow 頁的 Prompt 打 `/sdd:apply` 時有提示和顏色，像 claude 的終端機（2026-12-03）。先實測 headless 的 `claude -p`（照 runner 的旗標，掛一個臨時 plugin）：slash 指令只有在 prompt 第一行才由 CLI 展開；夾在文字中間時，是模型自己去叫那個 skill，標了 `disable-model-invocation` 的叫不到。tasuki 的 prompt 第一段永遠是 engine 契約，所以規則 prompt 裡只有模型叫得到的 skill 有用。
+- 決定：
+  - `RunnerPort.skills()`（選用）回傳這個 agent 自己叫得到的 skill，名字照 prompt 裡 slash 後面的寫法（`sdd:apply`）。claude runner 讀 Agents 頁勾的 plugin 資料夾裡每個 `SKILL.md` 的開頭，跳過 `disable-model-invocation: true` 與沒有描述的。單一 skill 的來源照舊包在叫 `skills` 的 plugin 裡。CLI init 的清單不用：它分不出哪些只能手動叫，還混著 claude 內建的。機器設定（「Use this machine's Claude setup」）帶進來的 skill 不列。
+  - `GET /api/agents/skills` 回每個 agent 的清單，權限跟改流程一樣。
+  - Prompt 欄位換成 `PromptInput`：純文字的 textarea 照舊，存的是打的字；後面墊一層同樣等寬、同樣大小的鏡像，把這條規則的 agent 叫得到的 `/plugin:skill` 上色。游標在一行的最後、前面打著 `/` 開頭的字時，鏡像在游標後面接上第一個符合的剩下部分（灰字）與還有幾個符合（`+N`），下面一行顯示它的描述；Tab 補上，Esc 收起來。
+  - 不做「在 prompt 前面掛一個指定 skill」的欄位：要展開就得排在契約前面，整段契約會變成那個 skill 的參數；能換到的只有只准人叫的 skill，那類通常是作者不想讓它自己跑的。
+- 理由：前台省的是記 skill 名字和打錯字；後台多一個選用的 port 方法、一個讀 `SKILL.md` 開頭的小函式、一個元件。沒換成富文字編輯器：prompt 經過 markdown 轉換會被改字。
+- 代價：灰字只在行尾出現，行中間打不會提示；鏡像跟 textarea 要同字型同大小，改其中一邊的樣式要一起改。
+- 重新檢視：要列機器設定或 repo 裡的 skill 時；有人要在行中間也能補完時。
+
+## D127 `tasuki start -d`、`stop`、`status`
+
+- 背景：作者 2026-12-03 想讓 `tasuki start` 不佔著終端機，要停的時候也有指令。之前只能自己 `nohup ... &`，停要找 pid 去 kill。
+- 決定：
+  - 照 `pg_ctl` 的形狀：一個 data dir 一個 engine，pid 檔放 `<dataDir>/tasuki.pid`，背景的輸出 append 到 `<dataDir>/tasuki.log`，等真的起好才回來。
+  - pid 檔由 engine 自己寫，在 port 開始聽、啟動訊息印完之後；收到 SIGINT、SIGTERM 時只刪內容是自己 pid 的檔（`pnpm dev` 重啟時下一個可能已經寫了）。前景的 `tasuki start` 也寫，所以 `stop`、`status` 對它一樣有效。
+  - `start -d` 用同一組參數（`--config` 照帶）spawn 一個 detached 的自己，看到 pid 檔變成子程序的 pid 才算起好，印出子程序這次寫進 log 的內容（data dir、setup token、看板網址都在裡面）。子程序先結束就印同一段並 exit 1；60 秒還沒起好就說它還在起、去看 log。pid 檔裡的 engine 還活著就拒絕。
+  - `stop` 照 Docker：SIGTERM，10 秒後還在就 SIGKILL。沒在跑時印一行、exit 0，跟 `docker stop` 一樣能重複打。
+  - `status` 照 `pg_ctl status`：在跑 exit 0，沒在跑 exit 3。
+  - 程式放在 `server` 的 `engine-process.ts`，CLI 照 D98 只做參數解析。
+- 理由：tasuki 的 `engineId` 本來就是「主機名:dataDir」，一個 data dir 就是一個 instance，pid 檔跟著放最自然。沒照 Caddy 拆成 `run`（前景）與 `start`（背景）：現在的 `start` 是前景，拆了等於翻掉它的意思。沒照 pm2 另養一個常駐的管理 process：一個 instance 只有一個 process，不值得。`stop` 不無限等，因為 agent 卡住時 engine 可能遲遲不結束。
+- 代價：pid 被系統重新分配給別的 process 時，`status` 會誤以為還在跑，`stop` 會送訊號給那個 process。engine 被 SIGKILL 時跑著的 agent CLI 不會被一起收掉（跟 Ctrl+C 一樣，待釐清 7）。前景的 `tasuki start` 不檢查 pid 檔，同一個 data dir 起兩個前景 engine 仍然只有 tracker 的心跳擋（sqlite 沒有心跳）。
+- 實測：`engine-process.test.ts` 四條（認得自己寫的 pid 且只刪自己的、crash 留下的檔算沒在跑、第二次 `start -d` 被拒、啟動中掛掉只印這次的 log）。`pnpm verify:cli-install` 用 tarball 裝好的 `tasuki` 多跑一段：`start -d` 回來、`status` 是 0、`/api/board` 有回應、第二次 `start -d` 被拒、`stop` 之後 `status` 是 3、port 不再回應。SIGKILL 那條沒有實測。
+- 重新檢視：要開機自動起、掛了自動重啟時（改成產生 launchd 或 systemd 的設定，不是自己寫 supervisor）；Windows 要支援時（沒有 SIGTERM，`process.kill` 會直接殺掉）。
+
+## D128 抓過的 plugin 來源不擋啟動，同一個 repo 只抓一次
+
+- 背景：作者 2026-12-03 發現 Agents 頁加了六個 plugin 之後 `tasuki start` 變慢。實測 `tasuki doctor`（跟 start 同一條路）4.54 秒，讓 git fetch 直接失敗只要 0.57 秒：差的那 4 秒是六個來源各自 fetch 同一個 `eli-marketplace` 的 `main`，全部抓完 runner 才建、server 才開始聽。doctor 起 `claude -p` 讀 init 只要 0.21 秒，不是原因。
+- 決定（修改 D118「存檔與 engine 啟動時建 runner 就抓一次」）：
+  - 每個 git 來源都有抓過的 commit 時，runner 直接用手上的建起來，fetch 在背景跑，抓完後面的 Run 用新的，跟 D120 的 repo 一樣。有任何一個從來沒抓到過，才照舊等它抓完，抓不到就不建 runner。
+  - clone 照 url 加 ref 共用一份（`dataDir/plugins/git/<hash>`），同一個 repo 同一個 ref 的來源一次 fetch，再各自解出自己的資料夾；兩個 agent 同時抓同一個 repo 也是同一次。
+  - 背景那次還沒抓完時開工的 Run 不再排一次「超過一小時」的 fetch。
+- 理由：抓過的版本本來就是抓不到時的退路（D118），啟動時拿它先跑，跟一小時後背景再抓是同一回事。共用 clone 沒有代價，只少抓。
+- 代價：啟動時背景 fetch 失敗不會出現在啟動印的 doctor 警告裡，要看 Agents 頁的來源狀態或下一次檢查。存檔沿用抓過的來源也不再等 fetch，要最新的按 Update plugins。舊版每個來源底下的 `repo.git` 不再用，留著要自己刪。
+- 實測：`plugin-sources.test.ts` 加一條（同 repo 同 ref 的兩個資料夾問 remote 一次，另一個 ref 另外一次），`index.test.ts` 加一條（抓過一次後 remote 刪掉，第二次建 runner 不是 Promise、背景的錯誤之後出現、commit 還在）。
+- 重新檢視：要讓啟動時就知道 plugin 有沒有更新失敗時。

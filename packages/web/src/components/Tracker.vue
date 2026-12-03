@@ -147,6 +147,7 @@ async function save(): Promise<void> {
   <UModal
     v-model:open="open"
     title="Tracker"
+    :dismissible="false"
     description="Where the items live. Changing it needs an empty board and no agent running."
     :ui="{ content: 'sm:max-w-2xl', description: 'pe-8' }"
   >

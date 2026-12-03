@@ -24,11 +24,9 @@ export function ruleTransitions(rules: readonly Rule[]): Transition[] {
       add('item', rule.claim, rule.watch)
     }
     for (const to of Object.values(rule.outcomes)) add('item', runningStatus(rule), to)
-    // Giving up happens before a claim, and so does a rework with no feedback (D75).
+    // Giving up happens before a claim.
     const gaveUp = exitFor(rule, 'max_attempts')
     if (gaveUp !== undefined) add('item', rule.watch, gaveUp)
-    const asked = exitFor(rule, 'needs_input')
-    if (rule.needsFeedback && asked !== undefined) add('item', rule.watch, asked)
     const parked = exitFor(rule, 'blocked_manual')
     if (parked !== undefined) add('item', parked, rule.watch)
     // Any agent but a dispatched one may walk the task graph (D109).

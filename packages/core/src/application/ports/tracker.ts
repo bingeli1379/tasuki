@@ -96,6 +96,8 @@ export interface TrackerPort {
   // Oldest first.
   comments(target: Ref): Promise<Comment[]>
   addComment(comment: NewComment): Promise<Comment>
+  // Throws NotFound when the id is not a comment of target. Does not touch the version.
+  deleteComment(target: Ref, id: string): Promise<void>
   attachments(target: Ref): Promise<Attachment[]>
   addAttachment(target: Ref, attachment: NewAttachment): Promise<Attachment>
   // Throws NotFound when the id is not an attachment of target.

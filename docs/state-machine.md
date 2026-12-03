@@ -5,7 +5,7 @@ Jira / sqlite 的實際名稱靠流程設定的 status mapping 對應，這份�
 
 名詞以 glossary.md 為準，欄位細節以 data-model.md 為準。
 
-下面的十一站是預設流程。站可以在設定頁的流程設定裡自己列（D91），程式只認角色不認名字（D78、D81）：`entry` 是 `to-do`、`failure` 是 `blocked`。`ready-to-rework` 的「打回要先寫回饋」來自打開 `needsFeedback` 的規則盯它，不是角色（D86、D109）。這份文件寫到站名的地方，換了流程就讀成扮演那個角色的站。
+下面的十站是預設流程。站可以在設定頁的流程設定裡自己列（D91），程式只認角色不認名字（D78、D81）：`entry` 是 `to-do`、`failure` 是 `blocked`。這份文件寫到站名的地方，換了流程就讀成扮演那個角色的站。
 
 ## Item
 
@@ -19,7 +19,6 @@ stateDiagram-v2
     state "split-review" as SplitReview
     state "in-progress" as InProgress
     state "in-review" as InReview
-    state "ready-to-rework" as ReadyToRework
     state "blocked" as Blocked
     state "done" as Done
 
@@ -36,15 +35,13 @@ stateDiagram-v2
     InProgress --> Blocked: blocked_manual, needs_input, failed, max_attempts
     Blocked --> InProgress: auto-resume or human
     InReview --> Done: human accepts
-    InReview --> ReadyToRework: human, feedback in comment
-    ReadyToRework --> SplitReview: rule C succeeded
-    ReadyToRework --> Blocked: rule C needs_input, failed, max_attempts
+    InReview --> InProgress: human, what to change in a note
     Done --> [*]
 ```
 
 預設規則都不設 claim status：agent 跑的時候 item 留在 watch status，卡片掛 Running，lease 防重複（D74）。`splitting` 是選用的 claim status，規則設了 `claim: splitting` 才用得到，那時 item 會先被移進 `splitting`，結束時從那裡走出口，lease 過期就送回該規則的 watch status。
 
-人可以把 item 從任何狀態移到任何狀態。不管是誰移的，換站的 item 都排到那一欄最下面；同一欄裡的順序由人拖拉決定（D115）。特別注意 `blocked` 的出口不限於 `in-progress`，補完資料後可以直接拉去 `ready-to-rework`。
+人可以把 item 從任何狀態移到任何狀態。不管是誰移的，換站的 item 都排到那一欄最下面；同一欄裡的順序由人拖拉決定（D115）。打回與回答是同一件事：留一則 note，把 item 移回規則盯的站。agent 開跑時先讀整張卡，上次 Run 之後的 note 就是人現在要的（D123）。
 
 ### 誰處理
 
@@ -58,7 +55,7 @@ stateDiagram-v2
 
 一站設了 `handledBy: "person"` 又被規則 watch 時，標 engine，因為 engine 會去撿。
 
-人在詳情看到的決定按鈕是站上的 `outcomes`，按下去就是移到那一站。預設流程只有兩站有：`split-review` 是 `→ Refining` 與 `→ In Progress`，`in-review` 是 `→ Ready to Rework` 與 `→ Done`。按鈕字用中性的「箭頭加目標站」，不寫死批准、打回這類動作（D82）。
+人在詳情看到的決定按鈕是站上的 `outcomes`，按下去就是移到那一站。預設流程只有兩站有：`split-review` 是 `→ Refining` 與 `→ In Progress`，`in-review` 是 `→ In Progress` 與 `→ Done`。按鈕字用中性的「箭頭加目標站」，不寫死批准、打回這類動作（D82）。
 
 ### Auto-resume (`blocked` -> `in-progress`)
 
@@ -76,15 +73,13 @@ engine 每輪 poll 在復原之後、認領之前檢查，接回到那條規則�
 |---|---|---|---|---|---|---|
 | A split | ready-to-split | none (lease dedupes) | split-review | needs-answers | n/a | blocked |
 | B execute | in-progress | none (lease dedupes) | in-review | blocked | blocked | blocked |
-| C rework | ready-to-rework | none (lease dedupes) | split-review | blocked | n/a | blocked |
 | D dispatch（選用，取代 B） | in-progress | none (one Run per task) | in-review | n/a | blocked | n/a |
 
 - 表上是預設規則。每條規則的出口由它的 `outcomes` 決定，也可以宣告自己的結果，例如一條 `review` 規則的 `approve` 與 `changes`，item 照表去對應的站（config-and-rules.md，D84）。
 - `cancelled` 的 Run 不動 status。item 停在原地，由人決定下一步。按 Stop 會順手貼上 `hold`，不然下一輪又會被認領（D72）。`hold` 拿掉後，停在 claim status 的 item 由 engine 送回 watch status，停在 watch status 的直接被 Poller 撿起。
 - 規則 A 要能容忍 item 底下已經有 task（refine 階段建立的 manual task）。
-- rework 要有人說改什麼才開跑：上一個 Run 結束之後，item 上要有一則人寫的 note。看板拖進 `ready-to-rework` 或從詳情移過去都會先問，使用者 MCP 的 `request_rework` 強制要寫；在 Jira 直接拖過去又沒留言的，engine 不派 agent，走規則的 `needs_input` 出口（預設 `blocked`）並留言請人補上（D75）。
-- agent 問了問題、item 停在 `needs-answers` 時，人可以「回覆並繼續」：留言後 item 回到那個 Run 的規則盯的站（split 是 `ready-to-split`；只有回報 `needs_input` 的才有這顆按鈕），規則再撿起來。看板是留言框旁的按鈕，使用者 MCP 是 `answer_item`（D122）。
-- rework 的新 task 也要先過 `split-review`。想省掉這關，把規則 C 的 succeeded 出口改成 `in-progress`。
+- 打回：人在 `in-review` 留 note、移回 `in-progress`，execute 的 agent 讀到上次 Run 之後的 note，沒有 task 涵蓋的先開新 task 再做，done 的 task 不動（D123）。沒有留言就拉回去，task 全 done，agent 報 succeeded，item 回 `in-review`。
+- Run 把 item 停在等人的站時，人可以「回覆並繼續」：留言後 item 回到那個 Run 的規則盯的站（split 是 `ready-to-split`，execute 是 `in-progress`），規則再撿起來。最近一次 Run 是 `needs_input`、`blocked_manual`、`failed` 或 `max_attempts`，而且是它把 item 送來現在這站時才有這顆按鈕，所以 `needs-answers` 與 `blocked` 都有；手拖進來的沒有，不知道要送回哪條規則。看板是留言框旁的按鈕，使用者 MCP 是 `answer_item`（D122、D124）。
 
 ### Dispatch（M2）
 
@@ -92,14 +87,15 @@ engine 每輪 poll 在復原之後、認領之前檢查，接回到那條規則�
 
 每輪 poll 的認領那一步：
 
+0. 先看 item 上有沒有沒讀的 note：item 底下沒有任何存活的 Run，而且上次 item 層的 Run（`abandoned` 的不算）結束之後有人寫的 note，就先起一個 item 層的 Run（target 是 item），這一輪不派 task。它用 engine 內建的 prompt（不是規則的 worker prompt），讀整張卡、把 note 變成 task，有 `create_task`、沒有 `set_task_status`。回報 `succeeded` 時 item 留在原站，下一輪照下面派 task；`needs_input`、`failed` 照規則的出口走（D123）。
 1. 找可跑的 task：`to-do`，或 `in-progress` 但沒有存活的 Run（過期的），而且 blockedBy 全部 `done`。
 2. 照建立順序各起一個 Run，跟其他 Run 一起受 `limits.maxConcurrentRuns` 限制。認領時 engine 把 task 移到 `in-progress`。
 3. task 的 Run 結束時，engine 照 verdict 移那張 task：`succeeded` 到 `done`；`failed`、沒有 verdict、`abandoned` 回 `to-do`，下一輪再派；`needs_input` 到 `manual`，agent 留的 question 就是要人決定的事。同一張 task 的 attempt 到規則的 `maxAttempts` 也轉 `manual`，留一則原因。
-4. item 底下沒有存活的 task Run 時，engine 判斷 item 的出口：task 全部 `done`（沒有 task 也算）走 `outcomes.succeeded`；沒有可跑的 task、但還有沒 done 的 `manual`，走 `outcomes.blocked_manual`。兩個都不是就等下一輪。
+4. item 底下沒有存活的 task Run、也沒有沒讀的 note 時，engine 判斷 item 的出口：task 全部 `done`（沒有 task 也算）走 `outcomes.succeeded`；沒有可跑的 task、但還有沒 done 的 `manual`，走 `outcomes.blocked_manual`。兩個都不是就等下一輪。
 
 item 的出口沒有 agent，engine 照 `max_attempts` 的做法（D38）記一筆不起 process 的 Run，outcome 就是那個出口。所以自動接回的第 1 條、卡片的 Failed 標示都照舊讀「最近一次 Run」。
 
-dispatch 的 item 永遠走不到 `needs_input`、`failed`、`max_attempts`：task 出事會變成 `manual`，最後由 `blocked_manual` 送去 `blocked`。
+dispatch 的 task 出事會變成 `manual`，最後由 `blocked_manual` 送去 `blocked`。item 只有第 0 步那個讀 note 的 Run 會走到 `needs_input`、`failed`、`max_attempts`。
 
 ## Task
 
@@ -129,9 +125,9 @@ stateDiagram-v2
     Done --> [*]
 ```
 
-- engine 不重開 `done`，agent 也不行。rework 一律開新 task。
+- engine 不重開 `done`，agent 也不行。打回的工作一律開新 task。
 - 人走的邊：`to-do`、`in-progress` 接手成 `manual`，`manual` 交回 `to-do` 或做完成 `done`，按錯時把 `done` 改回 `to-do` 或 `manual`。改回去只在 item 沒有存活的 Run 時可以，agent 可能正依賴它是 done（D74）。不在這些邊上的移動拒絕（domain 的 `personMoveRefusal`）。
-- 人在看板或使用者 MCP 的每個操作（移動 item 或 task、hold、release、Stop）都留一則 author 是人、kind 是 `system` 的 comment，例如「Moved **Manual** → **Done**.」（D82）。誰、什麼時候由 comment 本身記著。用 `system` 不用 `note`，因為 rework 的 agent 把人最新的 note 當成回饋（D74）。
+- 人在看板或使用者 MCP 的每個操作（移動 item 或 task、hold、release、Stop、刪留言）都留一則 author 是人、kind 是 `system` 的 comment，例如「Moved **Manual** → **Done**.」（D82）。誰、什麼時候由 comment 本身記著。用 `system` 不用 `note`，因為 agent 把上次 Run 之後人寫的 note 當成要改的東西（D74、D123）。
 - 人改 task 的 title、body 或刪掉 task，只在 item 沒有存活的 Run 時可以，在哪一站都行。有 agent 在跑就先 Stop（D86，原本只限 `split-review`，D70）。
 - execute（M1）一個 item 起一個 orchestrator，engine 看不到裡面的 subagent。把執行中的 task 改成 `manual` 只是 soft stop，之後不再派它。要立刻停掉那張 task，只能 hard stop 整個 orchestrator。dispatch（M2）每張 task 是自己的 Run，可以只停那一張（stop-and-recovery.md）。
 - task 層重做幾次：execute 由 orchestrator 的 prompt 約束，engine 管不到；dispatch 是每張 task 的 attempt 加上規則的 `maxAttempts`。item 層用 Run 的重試次數與用量設上限。

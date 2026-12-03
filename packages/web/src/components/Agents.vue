@@ -326,6 +326,7 @@ async function save(): Promise<void> {
   <UModal
     v-model:open="open"
     title="Agents"
+    :dismissible="false"
     description="What rules run on. A rule picks one by name; a save applies from the next Run."
     :ui="{ content: 'sm:max-w-3xl', description: 'pe-8' }"
   >
@@ -429,7 +430,7 @@ async function save(): Promise<void> {
                 v-if="markets[value]"
                 role="group"
                 :aria-label="`Plugins of ${value}`"
-                class="flex flex-col gap-3 rounded-md border border-default p-3"
+                class="mt-2 flex flex-col gap-3 rounded-md border border-default p-3"
               >
                 <!-- One group, so the field's label stays on the field and each box has its own. -->
                 <UCheckboxGroup

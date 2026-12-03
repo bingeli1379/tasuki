@@ -77,7 +77,7 @@ if (
 // D107). The fake runner is on no page's list, so it is saved through the API.
 const agents = { fake: { plugin: '@tasuki/fake-runner', options: { seconds: 10 } } }
 
-// Rules split, execute and rework on the fake runner (S4, S6, S7b), and an AI review station
+// Rules split and execute on the fake runner (S4, S6), and an AI review station
 // whose rule sends the item one of two ways (W2). Flow settings live in the store (D91), so
 // flow.setup.ts saves them through the API before the board tests start. A rule has no mode
 // (D109): the fake runner reads its job off the prompt's "Your job:" line, as the templates
@@ -99,20 +99,11 @@ const rules = [
     outcomes: { succeeded: 'in-review', needs_input: 'blocked', blocked_manual: 'blocked' },
   },
   {
-    id: 'rework',
-    watch: 'ready-to-rework',
-    claim: 'splitting',
-    agent: 'fake',
-    needsFeedback: true,
-    prompt: 'Your job: a person sent the item back after reviewing it.',
-    outcomes: { succeeded: 'split-review', needs_input: 'blocked' },
-  },
-  {
     id: 'ai-review',
     watch: 'ai-review',
     agent: 'fake',
     prompt: 'Your job: review the item.',
-    outcomes: { succeeded: 'in-review', changes: 'ready-to-rework' },
+    outcomes: { succeeded: 'in-review', changes: 'in-progress' },
   },
   // M2 (S13): the engine runs each task on its own, at a station of its own so execute keeps
   // in-progress. KAN has no such status, so the Jira flow leaves it out.

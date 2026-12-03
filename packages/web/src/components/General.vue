@@ -117,6 +117,7 @@ async function save(): Promise<void> {
   <UModal
     v-model:open="open"
     title="General"
+    :dismissible="false"
     description="What the engine runs on. Saved, it follows them at once."
     :ui="{ content: 'sm:max-w-2xl', description: 'pe-8' }"
   >

@@ -62,7 +62,7 @@ test('the setup link makes the first admin, who adds people by pasting usernames
   await amy.getByRole('combobox').click()
   await page.getByRole('option', { name: 'Maintainer' }).click()
   await expect(amy).toContainText('Maintainer')
-  await page.keyboard.press('Escape')
+  await accounts.getByRole('button', { name: 'Close' }).click()
   await signOut(page)
 
   // Added now, she gets in, under the name the company gives her.

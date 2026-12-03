@@ -193,6 +193,11 @@ export function createMemoryTracker(ctx: PluginContext, refPrefix: string): Trac
       if (found === undefined) throw new NotFound(`attachment ${id} not found on ${target}`)
       return { attachment: found.attachment, data: found.data.slice() }
     },
+    async deleteComment(target, id) {
+      const i = comments.findIndex((c) => c.target === target && c.id === id)
+      if (i < 0) throw new NotFound(`comment ${id} not found on ${target}`)
+      comments.splice(i, 1)
+    },
     async deleteAttachment(target, id) {
       attachments.splice(findAttachment(target, id), 1)
     },

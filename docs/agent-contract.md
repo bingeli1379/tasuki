@@ -39,7 +39,7 @@
 
 刻意沒有的：任何改 item status 的 tool、刪除、跨 item 存取。
 
-目前做到的：`get_item`（不帶參數，讀被派的那張 item）、`list_tasks`、`list_attachments`、`read_attachment`（D103）、`list_comments`、`create_task`、`add_comment`、`set_task_status`、`report_result`（S4 D63、S5 D65、S6 D69、S7b D71）。規則沒有 mode（D109）：每條規則的 agent 都拿到全部的 tool，只有 `dispatch` 規則的 worker 照表少幾個（D102），打 ✗ 的不會出現在 `tools/list`。要 agent 不做的事（例如審查時不要動 task）寫在 prompt 裡，engine 不擋。`create_task` 建的 task 一律是 `origin=splitter`，`blockedBy` 只能指同一張 item 的 task。`add_comment` 的 `target` 省略時是 item。`list_comments` 的 `target` 一樣省略時是 item，只能讀被派的 item 與它的 task。人留的 comment 裡，`note` 是人寫的話（rework 的回饋就是最新那則），`system` 是人按按鈕留下的紀錄，不是要 agent 做的事（D74）。`update_task` 隨用到的切片長出來。
+目前做到的：`get_item`（不帶參數，讀被派的那張 item）、`list_tasks`、`list_attachments`、`read_attachment`（D103）、`list_comments`、`create_task`、`add_comment`、`set_task_status`、`report_result`（S4 D63、S5 D65、S6 D69、S7b D71）。規則沒有 mode（D109）：每條規則的 agent 都拿到全部的 tool，只有 `dispatch` 規則的 worker 照表少幾個（D102），打 ✗ 的不會出現在 `tools/list`；`dispatch` 規則在 item 上讀 note 的那個 agent 有 `create_task`、沒有 `set_task_status`（D123）。要 agent 不做的事（例如審查時不要動 task）寫在 prompt 裡，engine 不擋。`create_task` 建的 task 一律是 `origin=splitter`，`blockedBy` 只能指同一張 item 的 task。`add_comment` 的 `target` 省略時是 item。`list_comments` 的 `target` 一樣省略時是 item，只能讀被派的 item 與它的 task。人留的 comment 裡，`note` 是人寫的話（上次 Run 之後的就是人現在要改的，D123），`system` 是人按按鈕留下的紀錄，不是要 agent 做的事（D74）。`update_task` 隨用到的切片長出來。
 
 worker 只做 `TASUKI_TARGET` 那一張 task，自己的 task 從 `list_tasks` 裡用 ref 找。它的 `add_comment` 與 `list_comments` 的 `target` 省略時是那張 task，不是 item。worker 沒有 `set_task_status`：task 的 status 由 engine 照 verdict 移（state-machine.md 的 Dispatch）。
 

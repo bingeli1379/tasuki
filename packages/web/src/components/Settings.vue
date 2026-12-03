@@ -9,6 +9,7 @@ import {
 } from '@tasuki/core'
 import { computed, ref, watch } from 'vue'
 import { ApiError, call, messageOf, sendJson } from '../api'
+import PromptInput from './PromptInput.vue'
 
 const open = defineModel<boolean>('open', { required: true })
 const emit = defineEmits<{ saved: [] }>()
@@ -33,7 +34,6 @@ interface RuleDraft {
   claim: string
   agent: string
   dispatch: boolean
-  needsFeedback: boolean
   // null: the file's defaultMaxAttempts.
   maxAttempts: number | null
   session: 'fresh' | 'per-item'
@@ -82,7 +82,6 @@ interface RuleTemplate {
   outcomes: string[]
   session: 'fresh' | 'per-item'
   dispatch: boolean
-  needsFeedback: boolean
 }
 // The outcomes tasuki knows, as a person reads them. One a rule adds shows its own name.
 const OUTCOME_TEXT: Record<string, { label: string; hint: string }> = {
@@ -101,6 +100,9 @@ const NONE = '_'
 
 const loaded = ref<FlowResponse>()
 const error = ref('')
+// Each agent's skills, for the prompt box to complete (D126). Empty when they cannot be read:
+// the box still takes any text.
+const skills = ref<Record<string, { name: string; description: string }[]>>({})
 const saving = ref(false)
 const stations = ref<StationDraft[]>([])
 const entry = ref('')
@@ -154,12 +156,8 @@ function fromFlow(res: FlowResponse): void {
       roles: { entry: string; failure: string; done?: string }
       taskStatuses?: Record<string, string>
     }
-    rules?: (Omit<
-      RuleDraft,
-      'claim' | 'prompt' | 'session' | 'maxAttempts' | 'dispatch' | 'needsFeedback'
-    > & {
+    rules?: (Omit<RuleDraft, 'claim' | 'prompt' | 'session' | 'maxAttempts' | 'dispatch'> & {
       dispatch?: boolean
-      needsFeedback?: boolean
       maxAttempts?: number
       claim?: string
       prompt?: string
@@ -186,7 +184,6 @@ function fromFlow(res: FlowResponse): void {
     ...r,
     claim: r.claim ?? '',
     dispatch: r.dispatch ?? false,
-    needsFeedback: r.needsFeedback ?? false,
     maxAttempts: r.maxAttempts ?? null,
     prompt: r.prompt ?? '',
     session: r.session ?? 'fresh',
@@ -198,6 +195,7 @@ function fromFlow(res: FlowResponse): void {
 async function load(): Promise<void> {
   try {
     const res = await call<FlowResponse>('/api/flow')
+    skills.value = await call<typeof skills.value>('/api/agents/skills').catch(() => ({}))
     loaded.value = res
     fromFlow(res)
     restored.value = undefined
@@ -264,7 +262,6 @@ function toFlow(): unknown {
       ...(r.claim === '' ? {} : { claim: r.claim }),
       agent: r.agent,
       ...(r.dispatch ? { dispatch: true } : {}),
-      ...(r.needsFeedback ? { needsFeedback: true } : {}),
       ...(r.maxAttempts === null ? {} : { maxAttempts: r.maxAttempts }),
       ...(r.session === 'fresh' ? {} : { session: r.session }),
       outcomes: Object.fromEntries(Object.entries(r.outcomes).filter(([, to]) => to !== '')),
@@ -357,7 +354,6 @@ function addRule(template?: RuleTemplate): void {
     claim: '',
     agent,
     dispatch: template?.dispatch ?? false,
-    needsFeedback: template?.needsFeedback ?? false,
     maxAttempts: null,
     session: template?.session ?? 'fresh',
     outcomes: Object.fromEntries((template?.outcomes ?? []).map((name) => [name, ''])),
@@ -398,7 +394,6 @@ function setDispatch(rule: RuleDraft, on: boolean): void {
   rule.dispatch = on
   if (!on) return
   rule.claim = ''
-  rule.needsFeedback = false
   rule.outcomes = Object.fromEntries(
     Object.entries(rule.outcomes).filter(([name]) => DISPATCH_OUTCOMES.includes(name)),
   )
@@ -414,6 +409,7 @@ function dropOutcome(rule: RuleDraft, name: string): void {
   <UModal
     v-model:open="open"
     title="Workflow"
+    :dismissible="false"
     description="Statuses and rules. Saved, the engine follows them from its next round."
     :ui="{ content: 'sm:max-w-4xl', description: 'pe-8' }"
   >
@@ -729,25 +725,15 @@ function dropOutcome(rule: RuleDraft, name: string): void {
                 <USwitch
                   :model-value="r.dispatch"
                   label="Dispatch"
-                  description="The engine runs the item's tasks itself, one agent per task, and moves the item when they are through."
+                  description="The engine runs the item's tasks itself, one agent per task, and moves the item when they are through. A note a person left on the item is turned into tasks first."
                   @update:model-value="(v) => setDispatch(r, v)"
-                />
-                <USwitch
-                  v-if="!r.dispatch"
-                  v-model="r.needsFeedback"
-                  label="Needs a person's feedback"
-                  description="Runs only once a person left a note since its last run; sending an item back here asks for one."
                 />
               </div>
               <UFormField label="Prompt" hint="Empty: only the engine’s contract">
-                <UTextarea
+                <PromptInput
                   v-model="r.prompt"
-                  placeholder="What the agent is to do here. Add a rule from a template to start from one."
-                  :rows="4"
-                  :maxrows="10"
-                  autoresize
-                  :ui="{ base: 'resize-y' }"
-                  class="w-full font-mono"
+                  :skills="skills[r.agent] ?? []"
+                  placeholder="What the agent is to do here. Add a rule from a template to start from one. Type / for the agent's skills."
                 />
               </UFormField>
             </li>

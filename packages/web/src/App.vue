@@ -1,5 +1,4 @@
 <script setup lang="ts">
-import type { Roles } from '@tasuki/core'
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
@@ -87,7 +86,6 @@ const settingsItems = computed(() => [
     ? [{ label: 'Accounts', onSelect: () => (accountsOpen.value = true) }]
     : []),
 ])
-const roles = ref<Roles>()
 const tasks = ref<Record<string, { done: number; total: number }>>({})
 // Items a Run sent off on failing or giving up, while they are still where it put them.
 const failed = ref<
@@ -119,7 +117,7 @@ const toast = useToast()
 // Height and padding go on the editable element, so all of the box takes a click.
 const newItemEditorUi = {
   content:
-    'markdown numbered [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+    'markdown numbered h-auto [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
 }
 const detailOpen = ref(false)
 const detailRef = ref('')
@@ -267,7 +265,6 @@ async function load(): Promise<void> {
       stopping: string[]
       tasks: Record<string, { done: number; total: number }>
       holdLabel: string
-      roles: Roles
       paused: boolean
       unmatched: string[]
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
@@ -301,7 +298,6 @@ async function load(): Promise<void> {
     blockedAgents.value = board.blockedAgents
     unmatched.value = board.unmatched
     failed.value = board.failed
-    roles.value = board.roles
     tasks.value = board.tasks
     error.value = ''
   } catch (e) {
@@ -381,40 +377,16 @@ async function create(): Promise<void> {
   }
 }
 
-// The rework status takes a word on what to fix, wherever the move comes from: the agent
-// has nothing else to go on (D75).
-const reworkOf = ref<Item>()
-const reworkNote = ref('')
-const reworkOpen = computed({
-  get: () => reworkOf.value !== undefined,
-  set: (value) => {
-    if (!value) reworkOf.value = undefined
-  },
-})
-
-async function sendRework(): Promise<void> {
-  const item = reworkOf.value
-  const to = roles.value?.rework
-  if (!item || to === undefined) return
-  reworkOf.value = undefined
-  await move(item, to, reworkNote.value)
-}
-
-async function move(item: Item, to: string, feedback?: string): Promise<void> {
+async function move(item: Item, to: string): Promise<void> {
   if (item.status === to || pending.value.includes(item.ref)) return
-  if (to === roles.value?.rework && feedback === undefined) {
-    reworkNote.value = ''
-    reworkOf.value = item
-    return
-  }
   pending.value.push(item.ref)
   // Moved right away: a Jira move takes a few seconds and the card should not sit still.
   place({ ...item, status: to })
   try {
     // Not a reload, for the same reason as create.
     const moved = await call<Item>(
-      `/api/items/${item.ref}/${feedback === undefined ? 'transition' : 'rework'}`,
-      sendJson('POST', { from: item.status, to, feedback }),
+      `/api/items/${item.ref}/transition`,
+      sendJson('POST', { from: item.status, to }),
     )
     place(moved)
     remember(moved, item.ref, item)
@@ -620,7 +592,12 @@ onMounted(start)
                 trailing-icon="i-lucide-chevron-down"
               />
             </UDropdownMenu>
-            <UModal v-model:open="open" title="New item" :ui="{ content: 'sm:max-w-3xl' }">
+            <UModal
+              v-model:open="open"
+              title="New item"
+              :dismissible="false"
+              :ui="{ content: 'sm:max-w-3xl' }"
+            >
               <UButton label="New item" />
               <template #body>
                 <!-- Only the title is a form, so Enter there creates the item; the editor toolbar
@@ -647,7 +624,7 @@ onMounted(start)
                       <UEditorToolbar
                         :editor="editor"
                         :items="EDITOR_TOOLBAR"
-                        class="border-b border-default px-2 py-1"
+                        class="flex-wrap border-b border-default px-2 py-1"
                       />
                     </UEditor>
                   </div>
@@ -899,7 +876,7 @@ onMounted(start)
       </div>
       <!-- Keyed: each item gets a fresh editor, whose image extension is bound to its ref. -->
       <ItemDetail
-        v-if="detailRef && roles"
+        v-if="detailRef && columns.length > 0"
         :key="detailRef"
         v-model:open="detailOpen"
         :item-ref="detailRef"
@@ -908,7 +885,6 @@ onMounted(start)
         :initial="detailItem"
         :seen="detailSeen"
         :columns="columns"
-        :roles="roles"
         :approvals="waitingOn(detailRef)"
         :is-admin="isAdmin"
         @answered="load"
@@ -916,41 +892,6 @@ onMounted(start)
         @move="(to) => detailItem && move(detailItem, to)"
         @deleted="deleted"
       />
-      <!-- After ItemDetail: opened from its More menu, it has to sit above the detail. -->
-      <UModal
-        v-model:open="reworkOpen"
-        :title="`Send ${reworkOf?.ref ?? ''} back for rework`"
-        description="The agent makes new tasks from this alone, so say what is wrong and what you expect."
-      >
-        <template #body>
-          <form class="flex flex-col gap-3" @submit.prevent="sendRework">
-            <UFormField label="What to rework">
-              <UTextarea
-                v-model="reworkNote"
-                :rows="4"
-                autoresize
-                :ui="{ base: 'resize-y' }"
-                :maxrows="10"
-                autofocus
-                class="w-full"
-              />
-            </UFormField>
-            <span class="flex justify-end gap-2">
-              <UButton
-                label="Cancel"
-                color="neutral"
-                variant="outline"
-                @click="reworkOf = undefined"
-              />
-              <UButton
-                type="submit"
-                label="Send back for rework"
-                :disabled="reworkNote.trim() === ''"
-              />
-            </span>
-          </form>
-        </template>
-      </UModal>
     </template>
   </UApp>
 </template>

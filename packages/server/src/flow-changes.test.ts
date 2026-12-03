@@ -105,7 +105,6 @@ describe('describeChanges', () => {
         rules: rule({
           watch: 'refining',
           claim: 'ready',
-          needsFeedback: true,
           maxAttempts: 5,
           session: 'per-item',
           outcomes: { succeeded: 'ready', approve: 'done' },
@@ -114,7 +113,6 @@ describe('describeChanges', () => {
       [
         'Rule split watches: ready → refining',
         'Rule split while working: leave it where it is → ready',
-        'Rule split needs feedback: off → on',
         'Rule split attempts: default → 5',
         'Rule split session: fresh → per-item',
         'Rule split succeeded goes to: done → ready',

@@ -18,6 +18,7 @@ export default defineConfig({
           icons: [
             'i-lucide-arrow-down',
             'i-lucide-arrow-up',
+            'i-lucide-bot',
             'i-lucide-check',
             'i-lucide-chevron-down',
             'i-lucide-circle-user',
