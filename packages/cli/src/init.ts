@@ -1,7 +1,13 @@
 import * as p from '@clack/prompts'
-import { createStatusMap } from '@tasuki/core'
-import postgres from '@tasuki/postgres'
-import { configFileIn, expandHome, seedFlow, tasukiHome } from '@tasuki/server'
+import { createStatusMap, type OptionField } from '@tasuki/core'
+import {
+  configFileIn,
+  expandHome,
+  loadStore,
+  loadStoreForm,
+  seedFlow,
+  tasukiHome,
+} from '@tasuki/server'
 import {
   chmodSync,
   existsSync,
@@ -21,8 +27,8 @@ function answered<T>(value: T): Exclude<T, symbol> {
   return value as Exclude<T, symbol>
 }
 
-// Kept when the folder's data is cleared: .env holds the connection strings, and secret.key
-// decrypts the secrets a postgres store still holds when the config points back at it (D130).
+// Kept when the folder's data is cleared: .env holds the store's secrets, and secret.key
+// decrypts the secrets a store elsewhere still holds when the config points back at it (D130).
 const KEPT = new Set(['.env', 'secret.key'])
 
 // One line per name in the .env beside the config, readable by its owner only.
@@ -37,28 +43,119 @@ function writeEnv(home: string, name: string, value: string): void {
   chmodSync(file, 0o600)
 }
 
-// Asks until the database answers, so the config is never written pointing at one it cannot reach.
-async function askPostgres(): Promise<string> {
-  for (;;) {
-    const url = answered(
+const OTHER = '_other'
+const SQLITE = '@tasuki/sqlite'
+
+// The name a store's secret is kept under in .env, the config naming it: url -> TASUKI_STORE_URL.
+const envName = (key: string): string =>
+  `TASUKI_STORE_${key.toUpperCase().replace(/[^A-Z0-9]/g, '_')}`
+
+function setPath(options: Record<string, unknown>, key: string, value: unknown): void {
+  const parts = key.split('.')
+  let at = options
+  for (const part of parts.slice(0, -1)) at = (at[part] ??= {}) as Record<string, unknown>
+  at[parts.at(-1) ?? key] = value
+}
+
+// One answer per field the plugin describes; one init cannot ask is left to the config.
+async function askField(f: OptionField): Promise<string | undefined> {
+  const validate = (v: string | undefined) =>
+    f.required === true && !v?.trim() ? `${f.label} is required` : undefined
+  if (f.type === 'secret') return answered(await p.password({ message: f.label, validate }))
+  if (f.type === 'boolean')
+    return answered(await p.confirm({ message: f.label, initialValue: false })) ? 'true' : ''
+  if (f.type === 'select' && f.choices !== undefined)
+    return answered(
+      await p.select({
+        message: f.label,
+        options: f.choices.map((c) => ({ value: c.value, label: c.label })),
+      }),
+    )
+  if (f.type === 'text' || f.type === 'textarea')
+    return answered(
       await p.text({
-        message: 'Postgres connection string',
-        placeholder: 'postgres://user:password@host:5432/tasuki',
-        validate: (v) => (v?.trim() ? undefined : 'a connection string'),
+        message: f.label,
+        ...(f.placeholder === undefined ? {} : { placeholder: f.placeholder }),
+        validate,
       }),
     ).trim()
-    try {
-      const store = await postgres.store?.(
+  p.log.warn(`${f.label}: set it under "store" in the config, init does not ask this kind`)
+  return undefined
+}
+
+interface StoreAnswer {
+  plugin: string
+  // As the config writes them: a secret is ${TASUKI_STORE_...}, its value in secrets.
+  options: Record<string, unknown>
+  secrets: Record<string, string>
+}
+
+// Asks the store plugin's own form (D131) until the store opens with the answers, so the
+// config is never written pointing at one it cannot reach. A plugin with nothing to ask is
+// not opened here: sqlite would make its file before the last question is answered.
+async function askStore(home: string): Promise<StoreAnswer> {
+  const picked = answered(
+    await p.select({
+      message: 'Store',
+      options: [
+        { value: SQLITE, label: 'sqlite', hint: 'files in this folder' },
         {
-          clock: { now: () => new Date() },
-          configDir: '',
-          dataDir: '',
-          statuses: createStatusMap({}),
+          value: '@tasuki/postgres',
+          label: 'postgres',
+          hint: 'a database several machines can reach',
         },
-        { url },
-      )
-      await store?.isPaused()
-      return url
+        { value: OTHER, label: 'Another plugin', hint: 'an npm package or a built plugin folder' },
+      ],
+    }),
+  )
+  let plugin: string = picked
+  let fields: OptionField[] | undefined
+  while (fields === undefined) {
+    if (picked === OTHER)
+      plugin = answered(
+        await p.text({
+          message: 'Store plugin: package or folder',
+          placeholder: '@acme/tasuki-mysql',
+          validate: (v) => (v?.trim() ? undefined : 'a package or a folder'),
+        }),
+      ).trim()
+    try {
+      fields = (await loadStoreForm(plugin, home))?.fields ?? []
+    } catch (e) {
+      if (picked !== OTHER) throw e
+      p.log.warn(e instanceof Error ? e.message : String(e))
+    }
+  }
+  for (;;) {
+    const values: Record<string, string> = {}
+    for (const f of fields) {
+      if (f.showWhen !== undefined && values[f.showWhen.key] !== f.showWhen.value) continue
+      const v = await askField(f)
+      if (v !== undefined) values[f.key] = v
+    }
+    const options: Record<string, unknown> = {}
+    const opened: Record<string, unknown> = {}
+    const secrets: Record<string, string> = {}
+    for (const f of fields) {
+      const v = values[f.key]
+      if (v === undefined || v === '') continue
+      const value = f.type === 'boolean' ? true : v
+      setPath(opened, f.key, value)
+      if (f.type === 'secret') {
+        secrets[envName(f.key)] = v
+        setPath(options, f.key, `\${${envName(f.key)}}`)
+      } else setPath(options, f.key, value)
+    }
+    if (fields.length === 0) return { plugin, options, secrets }
+    try {
+      const store = await loadStore(plugin, opened, home, {
+        clock: { now: () => new Date() },
+        configDir: home,
+        dataDir: home,
+        statuses: createStatusMap({}),
+      })
+      await store.isPaused()
+      return { plugin, options, secrets }
     } catch (e) {
       p.log.warn(`could not use it: ${e instanceof Error ? e.message : String(e)}`)
     }
@@ -99,7 +196,7 @@ export async function init(): Promise<void> {
               {
                 value: 'clear',
                 label: 'Clear this folder and start over',
-                hint: 'deletes its items, Runs, board settings and clones; .env and secret.key stay; a postgres store is not touched',
+                hint: 'deletes its items, Runs, board settings and clones; .env and secret.key stay; a store elsewhere is not touched',
               },
             ],
           }),
@@ -109,16 +206,7 @@ export async function init(): Promise<void> {
     // Before the seed below points TASUKI_DATA_DIR at it.
     const found = tasukiHome() === home
     if (!reuse) {
-      const store = answered(
-        await p.select({
-          message: 'Store',
-          options: [
-            { value: 'sqlite', label: 'sqlite', hint: 'files in this folder' },
-            { value: 'postgres', label: 'postgres', hint: 'a database several machines can reach' },
-          ],
-        }),
-      )
-      const postgresUrl = store === 'postgres' ? await askPostgres() : undefined
+      const store = await askStore(home)
       const auth = answered(
         await p.select({
           message: 'Sign-in',
@@ -160,11 +248,9 @@ export async function init(): Promise<void> {
         '  // interval and the limits are picked on the board, under the gear.',
         '  "version": 1,',
         `  "server": { "host": "127.0.0.1", "port": ${port} },`,
-        ...(postgresUrl === undefined
+        ...(store.plugin === SQLITE && Object.keys(store.options).length === 0
           ? []
-          : [
-              '  "store": { "plugin": "@tasuki/postgres", "options": { "url": "${POSTGRES_URL}" } },',
-            ]),
+          : [`  "store": ${JSON.stringify({ plugin: store.plugin, options: store.options })},`]),
         ...(auth
           ? ['  "auth": { "plugin": "@tasuki/auth-builtin", "session": { "ttl": "7d" } },']
           : []),
@@ -175,16 +261,16 @@ export async function init(): Promise<void> {
         for (const entry of readdirSync(home))
           if (!KEPT.has(entry)) rmSync(join(home, entry), { recursive: true, force: true })
       mkdirSync(home, { recursive: true })
-      if (postgresUrl !== undefined) {
-        writeEnv(home, 'POSTGRES_URL', postgresUrl)
-        // The environment wins over .env (D49): seed the database just checked, and say when
-        // this shell would send tasuki start to another.
-        const shell = process.env['POSTGRES_URL']
-        if (shell !== undefined && shell !== postgresUrl)
+      for (const [name, value] of Object.entries(store.secrets)) {
+        writeEnv(home, name, value)
+        // The environment wins over .env (D49): seed the store just checked, and say when this
+        // shell would send tasuki start to another.
+        const shell = process.env[name]
+        if (shell !== undefined && shell !== value)
           p.log.warn(
-            'POSTGRES_URL is set in this shell to another database, and tasuki start would use that one. Unset it or change it.',
+            `${name} is set in this shell to something else, and tasuki start would use that. Unset it or change it.`,
           )
-        process.env['POSTGRES_URL'] = postgresUrl
+        process.env[name] = value
       }
       writeFileSync(configFileIn(home), `${lines.join('\n')}\n`)
       p.note(configFileIn(home), 'Written')

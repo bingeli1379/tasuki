@@ -47,7 +47,7 @@ export async function startEngine(
     statuses: NO_STATUSES,
   })
   const secrets = loadSecrets(config.dataDir)
-  const saved = await readTrackerSettings(store, secrets, config.configDir)
+  const saved = await readTrackerSettings(store, secrets, config.configDir, config.store.plugin)
   const instance = await loadInstance(store, pollDefaultFor(saved.settings.plugin))
   const savedAgents = await readAgentSettings(store, secrets, config.configDir)
   const repos = createLiveRepos(

@@ -143,7 +143,8 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
   }
   try {
     const secrets = loadSecrets(config.dataDir)
-    tracker = (await readTrackerSettings(store, secrets, config.configDir)).settings
+    tracker = (await readTrackerSettings(store, secrets, config.configDir, config.store.plugin))
+      .settings
     agents = (await readAgentSettings(store, secrets, config.configDir)).settings
     repos = (await readRepoSettings(store, secrets)).settings
     instance = await loadInstance(store, pollDefaultFor(tracker.plugin))

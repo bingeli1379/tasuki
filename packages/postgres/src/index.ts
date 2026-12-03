@@ -48,6 +48,17 @@ const plugin: Plugin = definePlugin({
     return createPostgresTracker(ctx, pool, refPrefix)
   },
   forms: {
+    store: {
+      fields: [
+        {
+          key: 'url',
+          label: 'Connection string',
+          type: 'secret',
+          required: true,
+          placeholder: 'postgres://user:password@host:5432/tasuki',
+        },
+      ],
+    },
     tracker: {
       fields: [
         {

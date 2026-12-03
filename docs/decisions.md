@@ -1479,5 +1479,21 @@
   - tracker 跟 store 同一個 package、同一個資料庫，表分開，版本記在 `tracker_migration`。sqlite 版靠單一連線不被插隊的地方都改成一句 SQL：label 存 `text[]`，加減用 `array_remove`／`array_append`；ref 的號碼用 sequence；rank 用一句 `UPDATE … WITH`。
   - sqlite 的 tracker 不寫心跳，因為只有一個 process 打得開那個檔案；postgres 好幾台機器都連得到，所以跟 Jira 一樣實作 `readHeartbeat`、`writeHeartbeat`，存在只有一列的 `tracker_heartbeat`（D66）。
   - 表單兩欄：`url` 是 secret、選填，留空時用 store 那條（engine 先開 store 再開 tracker，plugin 記下 store 的連線）；store 不在 postgres 又沒填時，存檔被拒並講明原因。`refPrefix` 跟 sqlite 一樣。
-- 實測（P2）：tracker 契約 34 條對 postgres 18 全過，心跳那條第一次真的跑到。另有三條：前綴格式不對在連線前就拒絕、ref 照前綴依序編號、`url` 留空時建在 store 的資料庫。手動：store 是 sqlite 的 engine，在 Tracker 頁選 Postgres，留空存檔看到「store 不在 postgres」被拒；填連線與前綴 `PG` 存檔，New item 建出 `PG-1`，重新整理還在，postgres 的 `work_unit` 與 `tracker_heartbeat` 都有資料，重啟 engine 後看板照樣讀到 `PG-1`。沒驗：兩台機器的 engine 接同一個 postgres tracker 時第二台被擋，心跳的讀寫有契約測試，擋人的邏輯跟 Jira 共用 `otherEngine`。
+- 實測（P2）：tracker 契約 34 條對 postgres 18 全過，心跳那條第一次真的跑到。另有三條：前綴格式不對在連線前就拒絕、ref 照前綴依序編號、`url` 留空時建在 store 的資料庫。手動：store 是 sqlite 的 engine，在 Tracker 頁選 Postgres，留空存檔看到「store 不在 postgres」被拒；填連線與前綴 `PG` 存檔，New item 建出 `PG-1`，重新整理還在，postgres 的 `work_unit` 與 `tracker_heartbeat` 都有資料，重啟 engine 後看板照樣讀到 `PG-1`。兩個 engine（不同 `dataDir`，store 與 tracker 都在同一個 postgres）：A 跑著時 B 的 `doctor` 報「another engine runs the rules on this project」並點名 A，`start` 也拒絕；A 用 Ctrl+C 關掉後 `tracker_heartbeat` 清空，B 馬上起得來。
+- Tracker 頁的用字（2026-12-03，作者同意，改 T1 定的「Local」）：多了 Postgres 之後，「Local」跟它並排會讓人以為 Postgres 不在本機，其實兩個都是資料庫，差在放哪裡。選項改成照技術叫：`SQLite`（Files in this folder）、`Postgres`、`Jira`、`Another plugin`，每個帶一句說明。欄位名稱跟視窗標題重複都叫 Tracker，改成 `Kind`。
+
+## D131 store 也能在介面上換，換過去就是那個 store 自己的世界
+
+- 背景：作者 2026-12-03 試 P2 時提出：tracker 與 store 想怎麼配都應該可以，而且都在介面上設定；Tracker 頁的 Another plugin 本來是要給一整包第三方資料庫（同時有 store 與 tracker）用的。D130 把 store 留在 `init` 與 config，理由是換 store 會把介面自己站的資料換掉。作者的回答是：換過去就當成重新 `init`，原本的狀態本來就不跟過去。
+- 決定（修改 D130「store 不在頁面上換」）：
+  - tracker 與 store 任意搭配。Tracker 頁的選項不跟著 store 過濾，存檔時真的載一次 plugin，連不上就擋。tracker 沒存過時，預設是 store 的那個 plugin（它也提供 tracker 的話），否則 sqlite。
+  - plugin 多一個 `forms.store`，格式跟 `forms.tracker` 一樣。`init` 與介面都照它畫 store 的表單，postgres 也改用它，`init` 裡不再寫死 postgres 的問題。secret 欄位的值在 `init` 寫進 config 旁的 `.env`，config 寫 `${VAR}`。
+  - 介面換 store 的語意是換到另一個世界：新 store 有什麼就是什麼，空的就跟剛 `init` 完一樣（預設流程、引擎暫停、沒有帳號）；換回原本的，原本的資料都還在（D130 的指標語意不變）。卡片在 tracker 裡，換 store 不會刪卡片，但「看板接哪個 tracker」存在 store 裡，所以會跟著變。
+  - 指標寫在 `dataDir`，比 config 的 `store` 優先；`start`、`doctor`、`pause`、`resume`、`status` 都從 config 載入那一層讀它，所以 CLI 跟介面看到的是同一個 store。
+  - 新 store 用 `auth-builtin` 又沒有 admin 時，setup token 只印在啟動 log，瀏覽器前的人看不到，所以換之前先在畫面上給 setup 連結。存檔後 engine 自己重開。
+- 理由：作者把換 store 定義成重新開始，D130 擔心的「狀態要搬家」就不存在了；剩下的是指標放哪裡、重開、拿到 admin 三件事，都做得到。`forms.store` 讓 sqlite、postgres 與第三方用同一套流程，第三方的 store 才真的接得進來。
+- 代價：store 的來源多一層（`dataDir` 的指標蓋過 config），config 寫的 `store` 不一定是正在用的，`doctor` 與啟動訊息要印出實際用的是哪個、從哪裡來。engine 要能自己重開。
+- 重新檢視：有人要換 store 時把資料一起搬過去時。
+- 實作（P3，2026-12-03）：`definePlugin` 的 `forms` 多一個 `store`，postgres 用它描述 `url`（secret、必填）。`init` 的 Store 是 sqlite、postgres、Another plugin（填套件或資料夾，找不到或不是 store 就重問）三選一，接著照 `forms.store` 問：`text`、`textarea`、`secret`、`boolean` 與有固定選項的 `select` 會問，其他種類請人自己寫進 config。問完用那些值開一次 store，開不起來整份重問；沒有欄位的（sqlite）不先開，不然最後一題還沒答就多出 `store.db`。secret 的值寫進 `.env`，名字是 `TASUKI_STORE_` 加欄位的點路徑轉大寫（P1 的 `POSTGRES_URL` 改成 `TASUKI_STORE_URL`，還沒上線，不留舊名）。tracker 沒存過時由 `readTrackerSettings` 看 store 的 plugin 有沒有 tracker 決定預設。
+- 實測（P3）：`pnpm check` 0 error，`pnpm test` 50 個檔案 668 條全過。`init` 多一條：Another plugin 先填不存在的套件會重問名字，token 錯會整份重問，config 寫 `${TASUKI_STORE_AUTH_TOKEN}`、`.env` 只有那個值，store 開的時候拿到真的值；postgres 那條改成 `TASUKI_STORE_URL`。tracker 設定多一條：同時有 store 與 tracker 的 plugin 當 store 時，沒存過的 tracker 預設是它，只有 store 的 plugin 時是 sqlite。手動：config 的 store 是 postgres、tracker 從沒存過，啟動印出 `tracker: @tasuki/postgres`，Tracker 頁顯示 Postgres，新卡 `TSK-1` 寫進 postgres，資料夾裡沒有 `tracker.db` 也沒有 `store.db`。
 

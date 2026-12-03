@@ -70,6 +70,23 @@ const setup = async (blocked?: string) => {
   return { dir, store, instance, live, block }
 }
 
+describe('the tracker a store never saved one to runs on (D131)', () => {
+  it("is the store's plugin when that is a tracker too, and sqlite when it is not", async () => {
+    const { dir, store } = await setup()
+    writeFileSync(
+      join(dir, 'both.mjs'),
+      "export default { name: 'both', apiVersion: 1, store: () => ({}), tracker: () => ({}) }\n",
+    )
+    writeFileSync(
+      join(dir, 'store-only.mjs'),
+      "export default { name: 'store-only', apiVersion: 1, store: () => ({}) }\n",
+    )
+    const read = (plugin: string) => readTrackerSettings(store, loadSecrets(dir), dir, plugin)
+    expect((await read('./both.mjs')).settings).toEqual({ plugin: './both.mjs', options: {} })
+    expect((await read('./store-only.mjs')).settings).toEqual(DEFAULT_TRACKER)
+  })
+})
+
 describe('the tracker settings (D105, D106)', () => {
   afterEach(() => {
     delete process.env['TASUKI_SECRET_KEY']
@@ -142,14 +159,16 @@ describe('the tracker settings (D105, D106)', () => {
 
     await live.save(admin, 1, './secret-tracker.mjs', { site: 'a', auth: { token: '' } })
     expect(builtWith()).toEqual({ site: 'a', auth: { token: 'secret-token-1' } })
-    expect((await readTrackerSettings(store, loadSecrets(dir), dir)).settings.options).toEqual({
+    expect(
+      (await readTrackerSettings(store, loadSecrets(dir), dir, '@tasuki/sqlite')).settings.options,
+    ).toEqual({
       site: 'a',
       auth: { token: 'secret-token-1' },
     })
     process.env['TASUKI_SECRET_KEY'] = 'another key'
-    await expect(readTrackerSettings(store, loadSecrets(dir), dir)).rejects.toThrow(
-      'a saved secret cannot be opened',
-    )
+    await expect(
+      readTrackerSettings(store, loadSecrets(dir), dir, '@tasuki/sqlite'),
+    ).rejects.toThrow('a saved secret cannot be opened')
   })
 
   it('a new token alone is the same tracker: no other engine to ask about, nothing to move', async () => {

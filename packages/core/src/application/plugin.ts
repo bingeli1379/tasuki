@@ -100,7 +100,7 @@ export interface Plugin {
   runner?: RunnerFactory
   auth?: AuthFactory
   // How the settings page asks for each role's options; a role without one gets no form.
-  forms?: { tracker?: OptionsForm; runner?: OptionsForm }
+  forms?: { tracker?: OptionsForm; runner?: OptionsForm; store?: OptionsForm }
 }
 
 export function definePlugin(plugin: Plugin): Plugin {

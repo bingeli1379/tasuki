@@ -160,6 +160,67 @@ describe('tasuki init', () => {
     expect(readFileSync(configFileIn(taken), 'utf8')).toBe('{}')
   })
 
+  it('asks another store plugin its own form, its secret into .env, until the store opens (D131)', async () => {
+    const home = folder()
+    // Remembers what it was opened with; refuses any token but the right one.
+    writeFileSync(
+      join(home, 'my-store.mjs'),
+      `const settings = []
+export default {
+  name: 'my-store',
+  apiVersion: 1,
+  store: (ctx, options) => {
+    if (options.auth?.token !== 'right') throw new Error('wrong token')
+    globalThis.openedWith = options
+    return {
+      isPaused: async () => true,
+      latestSettings: async () => settings.at(-1),
+      saveSettings: async (doc, expected, value, savedBy) => {
+        settings.push({ version: settings.length + 1, value, savedBy, savedAt: '' })
+        return settings.at(-1)
+      },
+    }
+  },
+  forms: {
+    store: {
+      fields: [
+        { key: 'site', label: 'Site', type: 'text', required: true },
+        { key: 'auth.token', label: 'Token', type: 'secret', required: true },
+      ],
+    },
+  },
+}
+`,
+    )
+    scripted([
+      home,
+      'Another plugin',
+      './nowhere.mjs',
+      './my-store.mjs',
+      'db.example',
+      'wrong',
+      'db.example',
+      'right',
+      'none',
+      '8787',
+      'claude',
+    ])
+    try {
+      await init()
+      expect(answers).toEqual([])
+      expect(readFileSync(configFileIn(home), 'utf8')).toContain(
+        '"store": {"plugin":"./my-store.mjs","options":{"site":"db.example","auth":{"token":"${TASUKI_STORE_AUTH_TOKEN}"}}}',
+      )
+      expect(readFileSync(join(home, '.env'), 'utf8')).toBe('TASUKI_STORE_AUTH_TOKEN=right\n')
+      expect((globalThis as { openedWith?: unknown }).openedWith).toEqual({
+        site: 'db.example',
+        auth: { token: 'right' },
+      })
+    } finally {
+      delete process.env['TASUKI_STORE_AUTH_TOKEN']
+    }
+  })
+
   it('rewrites the config and keeps the data beside it, its flow included (D130)', async () => {
     const home = folder()
     scripted([home, 'sqlite', 'none', '8787', 'codex'])
@@ -187,7 +248,7 @@ const pgUrl = process.env['POSTGRES_URL']
 describe.runIf(pgUrl !== undefined && pgUrl !== '')('tasuki init on postgres (D130)', () => {
   afterEach(() => {
     delete process.env['TASUKI_DATA_DIR']
-    process.env['POSTGRES_URL'] = pgUrl
+    delete process.env['TASUKI_STORE_URL']
   })
 
   it('writes a postgres store into the config, its connection only in .env, after one it can reach', async () => {
@@ -210,9 +271,9 @@ describe.runIf(pgUrl !== undefined && pgUrl !== '')('tasuki init on postgres (D1
       expect(answers).toEqual([])
       const config = readFileSync(configFileIn(home), 'utf8')
       expect(config).toContain('"@tasuki/postgres"')
-      expect(config).toContain('${POSTGRES_URL}')
+      expect(config).toContain('${TASUKI_STORE_URL}')
       expect(config).not.toContain(url)
-      expect(readFileSync(join(home, '.env'), 'utf8')).toBe(`POSTGRES_URL=${url}\n`)
+      expect(readFileSync(join(home, '.env'), 'utf8')).toBe(`TASUKI_STORE_URL=${url}\n`)
       expect(statSync(join(home, '.env')).mode & 0o777).toBe(0o600)
       expect(existsSync(join(home, 'store.db'))).toBe(false)
       const { rows } = await admin.query(
