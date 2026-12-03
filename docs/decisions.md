@@ -1469,3 +1469,9 @@
 - 理由：前台省的是部署的人寫一次連線，後台要是讓頁面換 store，得多一套跨 plugin 的搬資料機制與一個把 admin 帳號弄丟的坑，不划算。
 - 代價：跑一陣子才想從 sqlite 換到 postgres 的人，資料不會跟過去，要等搬家的功能。
 - 重新檢視：有人要把既有的 sqlite 資料搬到 postgres 時。
+- 實作（P1，2026-12-03）：
+  - driver 用 `pg`（node-postgres），pool 開 `allowExitOnIdle`，`tasuki pause` 這類開了 store 就結束的指令不會被閒置的連線卡住。plugin 的 options 只有 `url`。
+  - schema 直接寫成 sqlite store 現在的形狀，一支 migration；還沒上線，不重演 sqlite 的歷史。時間跟 sqlite 一樣存 ISO 字串，設定與 denials 存 JSON 文字，讀回來跟存進去的一字不差。`seq`（bigserial）代替 `rowid` 排同一毫秒寫進的列。版本記在 `store_migration` 表，跑之前拿 `pg_advisory_lock`。
+  - sqlite 是單一連線、同步執行，比較再寫入天生不會被插隊；postgres 的 compare-and-set 改成一句 SQL 或靠唯一鍵：`setItemStatus` 每種情況一句，`saveSettings` 撞到 `(doc, version)` 主鍵就是 `SettingsConflict`。
+  - `init` 問 postgres 的連線字串後先用 plugin 開一次 store，連不上就重問，所以寫出的 config 一定指向連得上的資料庫。值寫進 config 旁的 `.env`（權限 600，同名的行換掉），config 寫 `${POSTGRES_URL}`。環境變數優先於 `.env`（D49），shell 裡已經有不同的 `POSTGRES_URL` 時會警告，種預設流程時用的是剛問到的那個。
+- 實測（P1）：`pnpm check` 沒有錯誤，`pnpm test` 49 個檔案 629 條全過。`postgres` 的 store 契約 29 條對真的 postgres 18 全過，另有三條：沒給 `url` 先拒絕、兩個 pool 同時 migrate 只跑一次、同一個資料庫上第二個 engine 讀得到第一個寫的暫停旗標。`init` 多兩條：「只改設定」留下資料與原本的流程；postgres 先給連不上的網址會重問，config 只有 `${POSTGRES_URL}`、`.env` 權限 600、沒有 `store.db`、預設流程寫進 postgres。原本「重新開始」那條加上 `secret.key` 留著。手動：config 的 store 指向 postgres，`doctor` 0 errors，`tasuki start` 印出 `store: @tasuki/postgres`、看板 200，Resume 與 General 頁存檔後 postgres 的 `engine_state` 與 `settings_version` 都有，`dataDir` 沒有 `store.db`；重啟後 poll 還是存的 7 秒、引擎還開著。沒加 E2E：這片沒有新的畫面，E2E 換成 postgres 要另外一組環境，先不做。

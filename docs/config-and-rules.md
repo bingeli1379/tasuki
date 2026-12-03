@@ -9,7 +9,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 
 ## 形狀
 
-`tracker` 用 `plugin` 加 `options` 指定（D48，見 plugins.md），存在 store、在 Tracker 頁改，表單是 plugin 自己描述的（D111）；沒存過時是 `@tasuki/sqlite`（D1）。`store` 也是 `plugin` 加 `options`，省略時是 `@tasuki/sqlite`（D88）。`agents` 的每一個 agent 也是 `plugin` 加 `options`，指定一個 runner plugin（D63），存在 store、在 Agents 頁改，表單也是 plugin 自己描述的（D107、D111）；沒存過時是 `claude` 與 `codex` 兩個（D110）。
+`tracker` 用 `plugin` 加 `options` 指定（D48，見 plugins.md），存在 store、在 Tracker 頁改，表單是 plugin 自己描述的（D111）；沒存過時是 `@tasuki/sqlite`（D1）。`store` 也是 `plugin` 加 `options`，省略時是 `@tasuki/sqlite`（D88）；`@tasuki/postgres` 讀 `url`（連線字串，`init` 寫成 `${POSTGRES_URL}`，值放在旁邊的 `.env`，D130）。`agents` 的每一個 agent 也是 `plugin` 加 `options`，指定一個 runner plugin（D63），存在 store、在 Agents 頁改，表單也是 plugin 自己描述的（D107、D111）；沒存過時是 `claude` 與 `codex` 兩個（D110）。
 
 ```jsonc
 {

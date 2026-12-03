@@ -1,8 +1,10 @@
 import { configFileIn, runDoctor } from '@tasuki/server'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
+import pg from 'pg'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
 import { init } from './init'
 
@@ -19,6 +21,7 @@ const pick = (opts: { options: { value: unknown; label: string }[] }, label: unk
   return found.value
 }
 const CANCEL = Symbol('cancel')
+const CLEAR = 'Clear this folder and start over'
 const notes: string[] = []
 vi.mock('@clack/prompts', () => ({
   isCancel: (v: unknown) => v === CANCEL,
@@ -55,7 +58,7 @@ describe('tasuki init', () => {
   it('writes a config into the folder that doctor passes, the tracker and agents left to the board (D105)', async () => {
     const home = folder()
     process.env['TASUKI_DATA_DIR'] = home
-    scripted([home, 'none', '8787', 'claude'])
+    scripted([home, 'sqlite', 'none', '8787', 'claude'])
     await init()
     expect(answers).toEqual([])
     const text = readFileSync(configFileIn(home), 'utf8')
@@ -67,7 +70,7 @@ describe('tasuki init', () => {
 
   it('writes the port and the sign-in picked', async () => {
     const home = folder()
-    scripted([home, 'auth-builtin', '9000', 'claude'])
+    scripted([home, 'sqlite', 'auth-builtin', '9000', 'claude'])
     await init()
     const text = readFileSync(configFileIn(home), 'utf8')
     expect(text).toContain('"port": 9000')
@@ -76,26 +79,26 @@ describe('tasuki init', () => {
 
   it('makes a folder that is not there yet', async () => {
     const home = join(folder(), 'a', 'b')
-    scripted([home, 'none', '8787', 'claude'])
+    scripted([home, 'sqlite', 'none', '8787', 'claude'])
     await init()
     expect(existsSync(configFileIn(home))).toBe(true)
   })
 
   it('tells the shell variable only for a folder the other commands would not find (D112)', async () => {
     const home = folder()
-    scripted([home, 'none', '8787', 'claude'])
+    scripted([home, 'sqlite', 'none', '8787', 'claude'])
     await init()
     expect(notes).toContain(`export TASUKI_DATA_DIR=${JSON.stringify(home)}`)
     const other = folder()
     process.env['TASUKI_DATA_DIR'] = other
-    scripted([other, 'none', '8787', 'claude'])
+    scripted([other, 'sqlite', 'none', '8787', 'claude'])
     await init()
     expect(notes.some((n) => n.startsWith('export'))).toBe(false)
   })
 
   it('saves the default rules on the agent picked, the engine left paused (D114)', async () => {
     const home = folder()
-    scripted([home, 'none', '8787', 'codex'])
+    scripted([home, 'sqlite', 'none', '8787', 'codex'])
     await init()
     const db = new DatabaseSync(join(home, 'store.db'))
     const row = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").get() as {
@@ -117,18 +120,20 @@ describe('tasuki init', () => {
     expect(existsSync(configFileIn(home))).toBe(false)
   })
 
-  it('starts over in a folder that has a config, deleting all but .env, after a warning (D112)', async () => {
+  it('starts over in a folder that has a config, deleting all but .env and secret.key (D112, D130)', async () => {
     const home = folder()
-    scripted([home, 'none', '8787', 'codex'])
+    scripted([home, 'sqlite', 'none', '8787', 'codex'])
     await init()
     mkdirSync(join(home, 'repos', 'web.git'), { recursive: true })
     writeFileSync(join(home, '.env'), 'X=1\n')
-    scripted([home, true, 'none', '9000', 'claude'])
+    writeFileSync(join(home, 'secret.key'), 'k')
+    scripted([home, CLEAR, 'sqlite', 'none', '9000', 'claude'])
     await init()
     expect(answers).toEqual([])
     expect(readFileSync(configFileIn(home), 'utf8')).toContain('"port": 9000')
     expect(existsSync(join(home, 'repos'))).toBe(false)
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe('X=1\n')
+    expect(readFileSync(join(home, 'secret.key'), 'utf8')).toBe('k')
     const db = new DatabaseSync(join(home, 'store.db'))
     const rows = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").all() as {
       value: string
@@ -141,17 +146,82 @@ describe('tasuki init', () => {
   it('deletes nothing when cancelled after agreeing to start over', async () => {
     const home = folder()
     writeFileSync(configFileIn(home), '{}')
-    scripted([home, true, CANCEL])
+    scripted([home, CLEAR, CANCEL])
     await init()
     expect(readFileSync(configFileIn(home), 'utf8')).toBe('{}')
   })
 
-  it('keeps an existing config as it is when no new one is asked for', async () => {
+  it('changes nothing in a folder that has a config unless asked to', async () => {
     const taken = folder()
     writeFileSync(configFileIn(taken), '{}')
-    scripted([taken, false])
+    scripted([taken, 'Cancel'])
     await init()
     expect(answers).toEqual([])
     expect(readFileSync(configFileIn(taken), 'utf8')).toBe('{}')
+  })
+
+  it('rewrites the config and keeps the data beside it, its flow included (D130)', async () => {
+    const home = folder()
+    scripted([home, 'sqlite', 'none', '8787', 'codex'])
+    await init()
+    mkdirSync(join(home, 'repos', 'web.git'), { recursive: true })
+    scripted([home, 'Rewrite the config', 'sqlite', 'none', '9000', 'claude'])
+    await init()
+    expect(answers).toEqual([])
+    expect(readFileSync(configFileIn(home), 'utf8')).toContain('"port": 9000')
+    expect(existsSync(join(home, 'repos', 'web.git'))).toBe(true)
+    const db = new DatabaseSync(join(home, 'store.db'))
+    const rows = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").all() as {
+      value: string
+    }[]
+    db.close()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]?.value).toContain('"codex"')
+  })
+})
+
+// A schema of its own in the database POSTGRES_URL names, through the connection string.
+const envFile = new URL('../../../.env', import.meta.url)
+if (existsSync(envFile)) process.loadEnvFile(envFile)
+const pgUrl = process.env['POSTGRES_URL']
+describe.runIf(pgUrl !== undefined && pgUrl !== '')('tasuki init on postgres (D130)', () => {
+  afterEach(() => {
+    delete process.env['TASUKI_DATA_DIR']
+    process.env['POSTGRES_URL'] = pgUrl
+  })
+
+  it('writes a postgres store into the config, its connection only in .env, after one it can reach', async () => {
+    const schema = `t_${randomUUID().replaceAll('-', '')}`
+    const admin = new pg.Pool({ connectionString: pgUrl })
+    await admin.query(`CREATE SCHEMA ${schema}`)
+    const url = `${pgUrl}?options=${encodeURIComponent(`-c search_path=${schema}`)}`
+    const home = folder()
+    try {
+      scripted([
+        home,
+        'postgres',
+        'postgres://nobody@127.0.0.1:1/none',
+        url,
+        'none',
+        '8787',
+        'codex',
+      ])
+      await init()
+      expect(answers).toEqual([])
+      const config = readFileSync(configFileIn(home), 'utf8')
+      expect(config).toContain('"@tasuki/postgres"')
+      expect(config).toContain('${POSTGRES_URL}')
+      expect(config).not.toContain(url)
+      expect(readFileSync(join(home, '.env'), 'utf8')).toBe(`POSTGRES_URL=${url}\n`)
+      expect(statSync(join(home, '.env')).mode & 0o777).toBe(0o600)
+      expect(existsSync(join(home, 'store.db'))).toBe(false)
+      const { rows } = await admin.query(
+        `SELECT value FROM ${schema}.settings_version WHERE doc = 'flow'`,
+      )
+      expect(String(rows[0]?.value)).toContain('"codex"')
+    } finally {
+      await admin.query(`DROP SCHEMA ${schema} CASCADE`)
+      await admin.end()
+    }
   })
 })
