@@ -1568,3 +1568,24 @@
 - 實作（T8，2026-12-03）：Jira 的 `pushStatuses` 讀 `/workflows`（帶 `expand=values.transitions`），一次 `POST /workflows/update` 加 status 與轉移，既有 status 帶回原本的 `id`，新的用 UUID 當 `statusReference`（D59）；看板順序已經對就不打內部 API。REST 是 `POST /api/flow/push`，`preview` 預設是 true。
 - 實測（T8）：core 多 2 條（分類照角色、沒有 `pushStatuses` 的 tracker 回錯）。手動（8796，MID）：tasuki 加一站 AI Review 放在 In Progress 與 Done 之間，預覽列出「加 AI Review」與「留著 Probe」（審核中沒被列，因為 task 的 in-review 還用它）；確認後 Jira 多了 `10019 AI Review`，看板是 To Do > In Progress > AI Review > Done，之後才是沒有站用到的審核中與 Probe，沒有跳順序警告；存檔後把 MID-1 拖到 AI Review，Jira 上是 10019。試刪 status 時留下的 Probe 刪不掉，留在 MID 上。
 
+## D136 收掉幾條待釐清：lease 數字、規則欄位、config 的 JSON Schema
+
+- 背景：作者 2026-12-03 要把能收的待釐清收掉。
+- 決定：
+  - `leaseSeconds` 120、`softGraceSeconds` 300、`hardGraceSeconds` 10 不再是草稿，是預設值。W6a 之後它們在 General 頁改，續約每次重讀（D105），S8 接真的 claude 之後沒有出現 agent 還活著 lease 就過期的情況。plan.md「動工前要先定的」那張表拿掉。
+  - 規則欄位就是 `RULE_FIELDS` 那九個，跟 config-and-rules.md 一致，待釐清 1 關掉。config-and-rules.md 整份的「草稿」不動，那是整份文件的確認，不只規則。
+  - config 的 JSON Schema 不做：config 檔只剩開機要的幾個欄位，其他都在 store，表單由 plugin 描述（D111）。待釐清 13 關掉。
+  - 待釐清 14 的 `doctor` 提示補上：tracker 能推 status 時（D135），「不是 tracker 的 status」的警告多一句可以到 Workflow 頁推。`init` 已經不碰 tracker（D105），沒有東西要提示。
+- 重新檢視：真的 Run 出現 lease 在 agent 活著時過期；config 檔又長出要手寫的欄位。
+
+## D137 Run 記 agent 的 process group，下一個 engine 啟動時收掉上一個留下的
+
+- 背景：待釐清 7。三個 runner 都用 `detached` 開 CLI，自成一個 process group，engine 被 SIGKILL 或當掉時，agent 繼續跑、繼續寫 workspace 跟 tracker，沒人管。stop-and-recovery.md 原本寫「同一台機器上殘留的 process 一併終止」，但沒有 pid 可以找，其實沒做到。
+- 決定：
+  - `RunSpec` 多一個 `onSpawn(pid)`，runner 每次開 CLI 都回報（一個 Run 裡 session 接不回時會重開一次）。engine 用 `recordProcess` 把電腦名稱與 pid 記在 Run 上，store 兩個 plugin 各多兩欄。
+  - engine 啟動、確認沒有別的 engine 之後，對每個還是 `running`、記在這台電腦的 Run，用 `ps -o lstart=` 讀那個 pid 的開始時間；程序還在、開始時間不早於 Run 開始前一分鐘，就 SIGKILL 整個 group。之後照舊由 lease 復原處理 Run。
+- 理由：記電腦名稱，因為 postgres 的 store 可能好幾台共用，不能殺別台的 pid。比對開始時間，因為 pid 會被重用，engine 停很久之後同一個 pid 可能是別的程式。只用 SIGKILL：上一個 engine 已經不在，沒有人會等 SIGTERM 之後的收尾。
+- 代價：靠 `ps`，Windows 上不會收（`ps` 失敗就當作沒有程序）。第三方 runner 不呼叫 `onSpawn` 的就沒有這個保護。
+- 重新檢視：要支援 Windows；有 runner 把 agent 開在別台機器時（D66 的 runner 擴充）。
+- 實測（2026-12-03）：store 契約多兩次 `recordProcess`，後寫的蓋掉先寫的，sqlite 與 postgres 都過；claude runner 的測試驗 `onSpawn` 收到一個 pid；server 多一條用真的 `sleep` 程序驗：這台的、開始時間對得上的被結束，記在別台的、跟 pid 被重用（程序比 Run 早十分鐘）的都還活著。
+

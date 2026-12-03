@@ -53,7 +53,11 @@ export async function trackerChecks(
     const statuses = await unmatchedStatuses(tracker, flow.current().statuses)
     return statuses.map((s) => ({
       level: 'warning' as const,
-      message: `not a status in the tracker: ${s}; no agent starts until the settings page maps it`,
+      message: `not a status in the tracker: ${s}; no agent starts until the settings page maps it${
+        tracker.pushStatuses === undefined
+          ? ''
+          : ', or pushes the statuses to the tracker from the Workflow page (D135)'
+      }`,
     }))
   })
   if (tracker.doctor === undefined) return unmatched
