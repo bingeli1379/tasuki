@@ -1454,3 +1454,18 @@
 - 理由：只有一個選項的下拉沒有東西可選，讓人點一次只是多一步；KAN 上從要點三個下拉變成點一個。
 - 代價：site 有 `Blocks` 卻想用別的 link type 表示相依，頁面上選不到，要改 store 裡的 options。現在沒有這種需求。
 - 重新檢視：有人要用 `Blocks` 以外的 link type 表示相依時。
+
+## D130 postgres 同時當 store 與 tracker，store 在 `init` 選
+
+- 背景：作者 2026-12-03 想多支援一個資料庫，證明第三方能接自己的 DB。store 到現在只有 sqlite 一個實作，D88 之後的「真的第二個實作等 postgres」一直沒做；tracker 已經有 sqlite 與 Jira 兩個。
+- 決定：
+  - 新的 `@tasuki/postgres` 跟 `@tasuki/sqlite` 一樣，一個 package 提供 store 與 tracker 兩個角色。同一個 database 裡兩邊的表分開，各自帶 migration。先做 store（P1），tracker 下一片（P2）。
+  - 資料庫類 plugin 自己就能提供兩個角色；Jira 只當 tracker，store 用 config 裡設的那個，沒設是 sqlite。tracker 與 store 仍是兩個角色，因為 tracker 可能是別人的系統，放不了 Run、lease、暫停旗標。
+  - store 不在頁面上換。頁面上的帳號與每一頁的設定都存在 store 裡，從頁面換 store 等於要整包搬資料再重啟；server 寫回 config 檔也不行，container 裡常是唯讀的 ConfigMap，連線密碼會變成明文。store 照 D91、D105 留在啟動設定，由 `init` 問。
+  - 換 store 只是改 config 指向哪一個，不搬資料：從 postgres 改成 sqlite 再改回來，postgres 上原本的資料還在；sqlite 那段期間新增的留在 sqlite，不合併。
+  - 已經有 config 時重跑 `init` 改成三選一，預設是取消：取消什麼都不動；只改設定時重寫 config，資料夾不動；清掉本機資料時刪掉 `tracker.db`、`store.db` 與 clone，`secret.key` 與 `.env` 留著，不然切回 postgres 時存在那邊的 secret 解不開。原本的「Delete it all and start over?」會連 `secret.key` 一起刪。
+  - postgres 的 tracker 連線沒填時用 store 那條，同一個 postgres 不用填兩次。
+  - 契約測試比照 Jira（D66）：根目錄 `.env` 讀到 `POSTGRES_URL` 才跑，讀不到就 skip，CI 不跑。
+- 理由：前台省的是部署的人寫一次連線，後台要是讓頁面換 store，得多一套跨 plugin 的搬資料機制與一個把 admin 帳號弄丟的坑，不划算。
+- 代價：跑一陣子才想從 sqlite 換到 postgres 的人，資料不會跟過去，要等搬家的功能。
+- 重新檢視：有人要把既有的 sqlite 資料搬到 postgres 時。
