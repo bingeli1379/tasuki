@@ -166,7 +166,22 @@ Claude Code 與 Codex 不會填登入表單，也不適合放一個幾天就過�
 | `oauth-token` | 用訂閱的 OAuth token。 |
 
 三種都會支援，選哪種是使用者的事，README 要把風險寫清楚。
-官方的 legal and compliance 頁寫的是：OAuth 登入是給一般使用 Claude Code 這類原生應用，做產品或服務（包含 Agent SDK）應該用 API key。雲端、多人共用的 engine 落在「服務」那邊。有第三方文章說條款在 2026 年 2 月更新過，發版前要對原文。Codex 的條款沒查過。`claude setup-token` 這類繞法不寫進官方文件。
+2026-12-03 對過原文（頁面沒有標更新日期）。Claude Code 的 [legal and compliance](https://code.claude.com/docs/en/legal-and-compliance) 頁：
+
+- 「OAuth authentication is intended exclusively for purchasers of Claude Free, Pro, Max, Ultra, Team, and Enterprise subscription plans and is designed to support ordinary use of Claude Code and other native Anthropic applications.」
+- 「Developers building products or services that interact with Claude's capabilities, including those using the Agent SDK, should use API key authentication through Claude Console or a supported cloud provider.」
+- 「Anthropic does not permit third-party developers to offer Claude.ai login into their own applications, or to route requests through Free, Pro, Max, or Ultra plan credentials on behalf of their users.」以及「developers may not collect, store, or intermediate Claude.ai credentials or session tokens」。
+- 同頁也寫「Nor does it prevent an end user from signing in to the unmodified Claude Code binary with their own Claude subscription」，但「Advertised usage limits for Pro, Max, and Ultra plans assume ordinary, individual usage」，而且可以不先通知就執行限制。
+
+對 tasuki 的意思（README 照這個寫，是不是違規由使用者自己判斷，文件不下定論）：
+
+- 一個人在自己的機器上用 `inherit-login`：tasuki 跑的是沒改過的 `claude`，登入是本人自己做的，最接近原文允許的那句；但大量自動跑會碰到「ordinary, individual usage」的前提。
+- 團隊共用一台 engine、用某個人的訂閱替其他人跑：就是原文禁止的「on behalf of their users」，要用 `api-key`。
+- `oauth-token` 是使用者自己貼的 token，tasuki 把它存起來給 CLI 用；這在共用部署下碰到「collect, store, or intermediate」那句。README 要講明它只適合本人自用。
+
+Codex 的 [authentication](https://developers.openai.com/codex/auth) 頁（現在轉到 learn.chatgpt.com，只拿到摘要、沒拿到逐字原文）：自動化、CI、程式化的用法建議用 API key；用 ChatGPT 登入是互動式的訂閱用法；管理者發的 access token 給受信任的 script 與私有 CI runner。頁面沒有連到服務條款。OpenAI Terms of Use 對自動化的條文還沒對。
+
+`claude setup-token` 這類繞法不寫進官方文件。
 
 ## Jira 的身分
 

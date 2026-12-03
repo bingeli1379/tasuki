@@ -71,9 +71,9 @@
 | W7 | Agents 頁：agent 進 store、權限三段、settings JSON、認證三選一、偵測 CLI 給安裝指令、預設 claude 與 codex（已完成，D107、D108、D110） | 不碰檔案，在 Agents 頁把 claude 切成 auto，派一次 Run |
 | W8 | 被擋與核准：`--permission-prompt-tool` 接 tasuki MCP、看板的 Approve 與「以後都允許」、不會問人的被擋數到 3 次就停、`permission_denials` 掛在 Run 上、契約多一條（已完成，D107；只有 claude，codex 白名單外照舊拒絕） | 白名單外的指令讓卡片亮「等你核准」，按 Approve 後 agent 接著跑 |
 | W9 | 拿掉 mode：規則全部等於 `custom`、`dispatch` 變開關、預設 prompt 變範本（已完成，D109；rework 的行為變成 `needsFeedback` 開關） | 新增規則時從範本選 split，存完的規則沒有 mode 欄位，照樣跑完 |
-| T1 | 作者自測的回饋：`init` 問家目錄、指令不看工作目錄（D112）；預設流程最前面多一站 To Do（D113）；預設流程帶 split、execute、rework，`init` 選 agent，全新的 engine 先暫停（D114）；表單欄位的 `showWhen`（D111 後續）；General 頁對齊、textarea 封頂可拉、卡片換欄時飛過去而且舊位置不留殘影、新 agent 從 plugin 的 `defaults` 開始、同一欄可以拖拉排序而換欄的卡排到最下面（D115）、Tracker 與權限的選項改用大家熟的名字、plugin 可以填資料夾路徑與 `~`、換 tracker 被擋時講清楚原因、lease 續約跟著 General 頁改的值（進行中） | 新卡落在 To Do；Agents 頁只看到選中的登入方式要填的那格 |
+| T1 | 作者自測的回饋：`init` 問家目錄、指令不看工作目錄（D112）；預設流程最前面多一站 To Do（D113）；預設流程帶 split、execute、rework，`init` 選 agent，全新的 engine 先暫停（D114）；表單欄位的 `showWhen`（D111 後續）；General 頁對齊、textarea 封頂可拉、卡片換欄時飛過去而且舊位置不留殘影、新 agent 從 plugin 的 `defaults` 開始、同一欄可以拖拉排序而換欄的卡排到最下面（D115）、Tracker 與權限的選項改用大家熟的名字、plugin 可以填資料夾路徑與 `~`、換 tracker 被擋時講清楚原因、lease 續約跟著 General 頁改的值（已完成） | 新卡落在 To Do；Agents 頁只看到選中的登入方式要填的那格 |
 | T2 | 拿掉 `ready-to-rework`：打回與回答都是留言再移回去，agent 開跑前讀整張卡；dispatch 有新 note 時先起一個 Run 把它變成 task（已完成，D123） | 在 In Review 留言後按 → In Progress，agent 開一張新 task 做完，卡片回到 In Review |
-| T3 | 作者跑真的 claude 後的看板回饋：Activity 一行一筆、留言用編輯器、刪自己的留言、看得出誰在講、工具列加標題層級與 link（已完成，D125）；Needs Answers 與 Blocked 都能回覆並繼續（已完成，D124）；改到一半點外面不會關掉設定類視窗 | 在 Blocked 的卡上留言按一下就送回去，留錯的留言刪得掉 |
+| T3 | 作者跑真的 claude 後的看板回饋：Activity 一行一筆、留言用編輯器、刪自己的留言、看得出誰在講、工具列加標題層級與 link（已完成，D125）；Needs Answers 與 Blocked 都能回覆並繼續（已完成，D124）；改到一半點外面不會關掉設定類視窗（已完成） | 在 Blocked 的卡上留言按一下就送回去，留錯的留言刪得掉 |
 | T4 | engine 丟到背景跑：`tasuki start -d`、`stop`、`status`，pid 檔與 log 放在 data dir（已完成，D127） | `tasuki start -d` 回到提示字元，看板照樣開得起來，`tasuki stop` 之後 port 放掉 |
 | P1 | postgres store：`@tasuki/postgres` 提供 store 角色，自己帶 migration，通過 `testkit` 的 store 契約。`init` 多問 store 用 sqlite 還是 postgres，postgres 問連線，密碼寫進 `.env`。已經有 config 時重跑 `init` 改成三選一：取消（預設）、只改設定資料留著、清掉這台的本機資料（`secret.key` 與 `.env` 留著）。契約測試讀到 `POSTGRES_URL` 才跑（已完成，D130） | `init` 選 postgres 後 `tasuki start`，帳號與設定都存在 postgres；`init` 改回 sqlite 再改回 postgres，原本的帳號與設定還在 |
 | P2 | postgres tracker：同一個 package 提供 tracker 角色，連線沒填時用 store 那條，通過 tracker 契約；Tracker 頁的內建選項多一個 Postgres（已完成，D130） | Tracker 頁選 Postgres，新增的卡重新整理後還在，資料在 postgres 裡 |
@@ -152,4 +152,4 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 - auto 的 classifier 擋下的工具會不會寫進 `permission_denials`（D107）。2026-11-23 試了兩輪都沒輪到 classifier 出手：prompt 叫的它全放行，檔案叫的模型自己先拒絕。
 - codex 的 `--approve-for-me` 跟 runner 寫死的 `approval_policy=never` 能不能一起用（D107）。never 不發審核，自動審查可能沒東西可接，八成要改 `on-request`；白名單那段在 codex 要怎麼翻也一起看。
 - Repositories 的 SSH key 實際 push（D120）：設定與 `core.sshCommand` 有單元測試，沒有用貼上去的 key 對 GitHub push 過；`SSH_AUTH_SOCK` 對只放在 agent 的 key（1Password、硬體金鑰）也沒驗到；帳號（`owner/*`）與 plugin 用 Repositories 頁的 key 拉 private repo，也只有假的 ssh 指令的單元測試。codex 的 `--add-dir` 加 `workspace-write` 沙盒能不能在 `<dataDir>/repos` 開 worktree，也沒跑過真的（作者沒有 Codex 帳號），而且沙盒預設不能連網，fetch 與 push 可能本來就不行。
-- Claude 與 Codex 的服務條款（訂閱帳號用於自動化與服務）。S14 寫 README 前要查（D97）。
+- Codex 的條款（Claude 的已對過原文，見 security-and-auth.md）：Codex authentication 頁的逐字原文（2026-12-03 只拿到摘要），以及 OpenAI Terms of Use 對用 ChatGPT 登入跑自動化的條文。S14 寫 README 前要查（D97）。
