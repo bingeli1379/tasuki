@@ -83,7 +83,7 @@
 | T6 | 只接某個人的卡：Jira 的 Tracker 頁選 assignee，engine 只認領與接回他的 item，看板列他的與沒指派的、切「Everyone's」看全部；詳情頁與使用者 MCP 改指派；跑到一半被改指派視為人接手；心跳照 assignee 分開記（已完成，D133） | Tracker 頁選自己，兩張卡都進 In Progress 只有自己的開跑；詳情頁把它改成沒人，Run 收掉，把另一張指派給自己，它開跑 |
 | T7 | 從 Jira 補站：Workflow 頁一鍵把沒對到任何一站的 Jira status 各補一站，照 Jira 看板欄位的順序；流程多一個角色 `unmapped`：沒對到的卡放哪一站，預設跟新卡一樣（已完成，D134） | Jira 有 4 個 status、tasuki 只對到 3 個，沒對到的卡出現在 To Do；按一下補成 4 站，存檔後卡跑到新的那一欄 |
 | T8 | 把站推到 Jira：team-managed 的 project 照 tasuki 的站補上 status 與轉移，先預覽要人確認，看板欄位用內部 API 排成站的順序、排完重讀確認，排不好就列出順序請人自己拖；沒有站用到的 status 只列出來，Jira 的公開 API 刪不掉（已完成，D135） | tasuki 多一站 AI Review，按一下 Jira 多一個 status，看板順序跟 tasuki 一樣，卡片拖得過去 |
-| S14 | 對外發佈：license、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97） | 在一台乾淨的機器上從 npm 與 registry 裝起來，照 README 跑得起來 |
+| S14 | 對外發佈：每個 AGPL 套件的 tarball 帶上 `LICENSE`、README 加授權段落（D138）、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97） | 在一台乾淨的機器上從 npm 與 registry 裝起來，照 README 跑得起來 |
 
 S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整。調整照 S7e 的方式插成切片，全部定了才進 S14（D97）。所有對外發佈的事只放在 S14，前面的切片做到本機裝得起來為止。
 
@@ -117,7 +117,7 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 6. （已定，D30、D76）splitter 遇到 item 底下已經有 task 時的冪等準則：engine 不判斷，預設 prompt 叫 agent 保留現有的 task、只補缺的。
 7. （已定，D137）Run 記 agent 的 process group 與電腦名稱，engine 啟動時把上一個 engine 留下的結束掉。
 8. （已定）UI 的細節範圍：kanban 直接改 status（S2）；task 在 `split-review` 能改 title、body 與刪除，blockedBy 不能改（D70）。
-9. license。S14 發佈前要定（D97）。
+9. （已定，D138）license：主體 AGPLv3，`@tasuki/core` 與 `@tasuki/testkit` 用 Apache-2.0，外部貢獻要同意可重新授權。
 10. webhook 驅動端。
 11. （已定，D69）不變量 3：Run 結束（`cancelled` 除外）或被 `abandoned` 時，engine 把殘留的 `in-progress` task 送回 `to-do`，每張留一則原因。
 12. （已定，D70，D74 改）engine 與 agent 不重開 `done` 的 task。人可以改回 `to-do` 或 `manual`，但只在 item 沒有存活的 Run 時。

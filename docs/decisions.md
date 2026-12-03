@@ -1589,3 +1589,18 @@
 - 重新檢視：要支援 Windows；有 runner 把 agent 開在別台機器時（D66 的 runner 擴充）。
 - 實測（2026-12-03）：store 契約多兩次 `recordProcess`，後寫的蓋掉先寫的，sqlite 與 postgres 都過；claude runner 的測試驗 `onSpawn` 收到一個 pid；server 多一條用真的 `sleep` 程序驗：這台的、開始時間對得上的被結束，記在別台的、跟 pid 被重用（程序比 Run 早十分鐘）的都還活著。
 
+## D138 主體 AGPLv3，plugin 會 import 的兩個套件 Apache-2.0，外部貢獻要可重新授權
+
+- 背景：待釐清 9，S14 前要定。作者 2026-12-03 想要程式碼公開、誰都能自架，不想被打包拿去賣；營利不是目標，但想留一點可能。
+- 決定：
+  - engine、CLI、看板與內建 plugin 用 AGPL-3.0-only，根目錄 `LICENSE`。
+  - `@tasuki/core` 與 `@tasuki/testkit` 用 Apache-2.0，各自帶 `LICENSE`。第三方 plugin import 的是它們，plugin 的授權不受 AGPL 影響。
+  - 外部的 PR 合併前，作者要同意 tasuki 的著作權人可以另外授權他的貢獻（`CONTRIBUTING.md`）。現在只有作者一人，先寫一句，有外部貢獻時再換成正式的 CLA。
+  - 每個套件的 `package.json` 寫 `license`。README 的授權段落與每個 AGPL 套件 tarball 裡的 `LICENSE` 留到 S14。
+- 理由：
+  - 跟 Grafana 同一種配法：Grafana、Loki、Tempo 2021 年從 Apache 改 AGPLv3，plugin 與部分 library 留在 Apache；Elastic 2024 年也把 AGPLv3 加回選項。AGPL 是 OSI 認可的開源授權，不會有「這不算開源」的爭議。
+  - 考慮過 ELv2：直接禁止當託管服務提供，最貼「不要被拿去賣」，但不在 OSI 的清單上。Elastic 2021 年改 ELv2 被社群反彈，作者不想背這個。
+  - 營利的那一點可能靠著作權留著，不靠授權條文：著作權人可以雙授權，賣不想公開修改的公司一份商業授權，也能替之後的版本換授權。所以外部貢獻要能重新授權。
+- 代價：AGPL 不禁止別人拿去架成服務收錢，只要求公開改過的原始碼；有些公司的法務不准用 AGPL，會少掉一部分使用者。
+- 重新檢視：有人真的拿去包成服務賣、作者想擋時（考慮換 ELv2 一類）；第一個外部 PR 來時（正式的 CLA）。
+
