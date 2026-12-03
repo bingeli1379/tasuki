@@ -15,6 +15,8 @@ export interface Comment {
   kind: 'note' | 'question' | 'system'
   body: string
   createdAt: string
+  // Written by the person reading, so they may delete it.
+  mine?: boolean
 }
 
 export interface Attachment {

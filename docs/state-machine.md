@@ -127,7 +127,7 @@ stateDiagram-v2
 
 - engine 不重開 `done`，agent 也不行。打回的工作一律開新 task。
 - 人走的邊：`to-do`、`in-progress` 接手成 `manual`，`manual` 交回 `to-do` 或做完成 `done`，按錯時把 `done` 改回 `to-do` 或 `manual`。改回去只在 item 沒有存活的 Run 時可以，agent 可能正依賴它是 done（D74）。不在這些邊上的移動拒絕（domain 的 `personMoveRefusal`）。
-- 人在看板或使用者 MCP 的每個操作（移動 item 或 task、hold、release、Stop）都留一則 author 是人、kind 是 `system` 的 comment，例如「Moved **Manual** → **Done**.」（D82）。誰、什麼時候由 comment 本身記著。用 `system` 不用 `note`，因為 agent 把上次 Run 之後人寫的 note 當成要改的東西（D74、D123）。
+- 人在看板或使用者 MCP 的每個操作（移動 item 或 task、hold、release、Stop、刪留言）都留一則 author 是人、kind 是 `system` 的 comment，例如「Moved **Manual** → **Done**.」（D82）。誰、什麼時候由 comment 本身記著。用 `system` 不用 `note`，因為 agent 把上次 Run 之後人寫的 note 當成要改的東西（D74、D123）。
 - 人改 task 的 title、body 或刪掉 task，只在 item 沒有存活的 Run 時可以，在哪一站都行。有 agent 在跑就先 Stop（D86，原本只限 `split-review`，D70）。
 - execute（M1）一個 item 起一個 orchestrator，engine 看不到裡面的 subagent。把執行中的 task 改成 `manual` 只是 soft stop，之後不再派它。要立刻停掉那張 task，只能 hard stop 整個 orchestrator。dispatch（M2）每張 task 是自己的 Run，可以只停那一張（stop-and-recovery.md）。
 - task 層重做幾次：execute 由 orchestrator 的 prompt 約束，engine 管不到；dispatch 是每張 task 的 attempt 加上規則的 `maxAttempts`。item 層用 Run 的重試次數與用量設上限。

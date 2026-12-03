@@ -82,6 +82,7 @@ interface TrackerPort {
   transition(ref: Ref, expectedFrom: string, to: string): Promise<WorkUnit>
   rank(ref: Ref, place: { before: Ref } | { after: Ref }): Promise<void>  // the item's place in the order, version untouched (D115)
   addComment(c: NewComment): Promise<Comment>
+  deleteComment(target: Ref, id: string): Promise<void>
   // compare-and-set on version: throws EditConflict (with the unit as it is now)
   updateItem(ref: Ref, expectedVersion: string, patch: ItemPatch): Promise<WorkUnit>
   attachments(target: Ref): Promise<Attachment[]>

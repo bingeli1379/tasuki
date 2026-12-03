@@ -117,7 +117,7 @@ const toast = useToast()
 // Height and padding go on the editable element, so all of the box takes a click.
 const newItemEditorUi = {
   content:
-    'markdown numbered [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+    'markdown numbered h-auto [&_.ProseMirror]:min-h-40 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
 }
 const detailOpen = ref(false)
 const detailRef = ref('')
@@ -592,7 +592,12 @@ onMounted(start)
                 trailing-icon="i-lucide-chevron-down"
               />
             </UDropdownMenu>
-            <UModal v-model:open="open" title="New item" :ui="{ content: 'sm:max-w-3xl' }">
+            <UModal
+              v-model:open="open"
+              title="New item"
+              :dismissible="false"
+              :ui="{ content: 'sm:max-w-3xl' }"
+            >
               <UButton label="New item" />
               <template #body>
                 <!-- Only the title is a form, so Enter there creates the item; the editor toolbar

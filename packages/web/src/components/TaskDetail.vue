@@ -8,9 +8,11 @@ import {
   EDITOR_TOOLBAR,
   Embed,
   MARKDOWN_OPTIONS,
+  TASK_COMMENT_PROPS,
   toStoredMarkdown,
 } from '../editor'
 import { renderMarkdown } from '../markdown'
+import { SPEAKER } from '../speaker'
 import { TASK_COLOR } from '../task-status'
 
 const props = defineProps<{
@@ -31,11 +33,18 @@ const draftTitle = ref('')
 const draftBody = ref('')
 const confirmingDelete = ref(false)
 const commentDraft = ref('')
+// The comment whose delete waits for a second click.
+const confirmingComment = ref<string>()
 const toast = useToast()
 
 const extensions = [Embed, AttachmentImage.configure({ itemRef: props.taskRef })]
 const editorUi = {
-  content: 'markdown [&_.ProseMirror]:min-h-[30vh] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+  content:
+    'markdown h-auto [&_.ProseMirror]:min-h-[30vh] [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
+}
+const commentExtensions = [Embed]
+const commentUi = {
+  content: 'markdown h-auto [&_.ProseMirror]:min-h-20 [&_.ProseMirror]:px-3 [&_.ProseMirror]:py-2',
 }
 
 const body = computed(() =>
@@ -186,6 +195,24 @@ async function remove(): Promise<void> {
   if (error.value === '') open.value = false
 }
 
+async function removeComment(id: string): Promise<void> {
+  busy.value = true
+  try {
+    await call(
+      `/api/tasks/${encodeURIComponent(props.taskRef)}/comments/${encodeURIComponent(id)}`,
+      { method: 'DELETE' },
+    )
+    edits++
+    confirmingComment.value = undefined
+    // Read again: the deletion left a line among the comments.
+    await load()
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  } finally {
+    busy.value = false
+  }
+}
+
 async function addComment(): Promise<void> {
   const current = detail.value
   if (!current) return
@@ -193,7 +220,7 @@ async function addComment(): Promise<void> {
   try {
     const comment = await call<Comment>(
       `/api/tasks/${encodeURIComponent(current.task.ref)}/comments`,
-      sendJson('POST', { body: commentDraft.value }),
+      sendJson('POST', { body: toStoredMarkdown(commentDraft.value) }),
     )
     detail.value?.comments.push(comment)
     edits++
@@ -214,6 +241,7 @@ const authorOf = (c: Comment): string =>
   <UModal
     v-model:open="open"
     :title="detail?.task.ref ?? taskRef"
+    :dismissible="!editing && commentDraft.trim() === ''"
     :description="detail ? `Task of ${detail.task.parent}` : 'Loading…'"
     :ui="{ content: 'sm:max-w-3xl' }"
   >
@@ -349,36 +377,75 @@ const authorOf = (c: Comment): string =>
 
           <section aria-labelledby="task-comments-heading" class="flex flex-col gap-3">
             <h3 id="task-comments-heading" class="text-sm font-medium">Comments</h3>
-            <form class="flex flex-col gap-2" @submit.prevent="addComment">
-              <UFormField label="Add a comment">
-                <UTextarea
-                  v-model="commentDraft"
-                  :rows="2"
-                  autoresize
-                  :ui="{ base: 'resize-y' }"
-                  :maxrows="10"
-                  class="w-full"
+            <!-- Not a <form>: the editor toolbar buttons would submit it. -->
+            <div class="flex flex-col gap-2">
+              <span id="task-comment-label" class="text-sm font-medium">Add a comment</span>
+              <UEditor
+                v-slot="{ editor }"
+                v-model="commentDraft"
+                content-type="markdown"
+                :markdown="MARKDOWN_OPTIONS"
+                :image="false"
+                :mention="false"
+                :extensions="commentExtensions"
+                :editor-props="TASK_COMMENT_PROPS"
+                class="rounded-md border border-default"
+                :ui="commentUi"
+              >
+                <UEditorToolbar
+                  :editor="editor"
+                  :items="EDITOR_TOOLBAR"
+                  class="border-b border-default px-2 py-1"
                 />
-              </UFormField>
+              </UEditor>
               <UButton
-                type="submit"
                 label="Comment"
                 :loading="busy"
                 :disabled="commentDraft.trim() === ''"
                 class="self-end"
+                @click="addComment"
               />
-            </form>
+            </div>
             <p v-if="comments.length === 0" class="text-sm text-muted">No comments yet.</p>
             <article
               v-for="c in comments"
               :key="c.id"
               :aria-label="`Comment by ${authorOf(c)}`"
-              class="rounded-md border border-default p-3"
+              class="rounded-md border p-3"
+              :class="SPEAKER[c.author].card"
             >
-              <p class="mb-1 flex items-center gap-2 text-xs text-muted">
-                <span class="font-medium text-default">{{ authorOf(c) }}</span>
+              <p class="mb-2 flex items-center gap-2 text-xs text-muted">
+                <UIcon :name="SPEAKER[c.author].icon" class="size-4 shrink-0" />
+                <span class="text-sm font-semibold text-highlighted">{{ authorOf(c) }}</span>
                 <UBadge v-if="c.kind !== 'note'" :label="c.kind" size="sm" variant="subtle" />
                 <time :datetime="c.createdAt">{{ new Date(c.createdAt).toLocaleString() }}</time>
+                <span v-if="c.mine" class="ms-auto flex gap-1">
+                  <template v-if="confirmingComment === c.id">
+                    <UButton
+                      label="Delete"
+                      color="error"
+                      size="xs"
+                      :loading="busy"
+                      @click="removeComment(c.id)"
+                    />
+                    <UButton
+                      label="Keep"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      @click="confirmingComment = undefined"
+                    />
+                  </template>
+                  <UButton
+                    v-else
+                    icon="i-lucide-trash-2"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    aria-label="Delete comment"
+                    @click="confirmingComment = c.id"
+                  />
+                </span>
               </p>
               <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
               <div class="markdown" v-html="c.html" />

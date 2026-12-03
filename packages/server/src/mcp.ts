@@ -1,6 +1,7 @@
 import {
   addAttachment,
   deleteAttachment,
+  deleteComment,
   addComment,
   createItem,
   deleteItem,
@@ -322,6 +323,19 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
       inputSchema: { ref: z.string(), body: z.string() },
     },
     async ({ ref, body }) => json(await addComment(tracker, { ref, body })),
+  )
+  server.registerTool(
+    'delete_comment',
+    {
+      description:
+        "Delete a comment on an item or a task. Only the user's own notes can be deleted, never " +
+        "an agent's or the engine's. Cannot be undone; leaves a line saying a comment was deleted.",
+      inputSchema: { ref: z.string(), id: z.string().describe('The comment id') },
+    },
+    async ({ ref, id }) => {
+      await deleteComment(tracker, { ref, id, by: actor.displayName })
+      return json({ deleted: id })
+    },
   )
   server.registerTool(
     'add_attachment',

@@ -52,6 +52,10 @@ test('a new item shows up in To Do and is still there after a reload', async ({
   await dialog.getByRole('button', { name: 'Bold' }).click()
   await expect(editor).toBeFocused()
   await page.keyboard.type('loud')
+  // A click beside it or Escape keeps what was typed: only Cancel or the X throw it away.
+  await page.mouse.click(5, 5)
+  await page.keyboard.press('Escape')
+  await expect(dialog.getByLabel('Title')).toHaveValue(title)
   await dialog.getByRole('button', { name: 'Create' }).click()
   await expect(dialog).toBeHidden()
 
@@ -388,7 +392,8 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   const editor = dialog.getByLabel('Body')
   // A toolbar button hands focus back to the editor a frame later; wait before typing on.
   const bold = async (): Promise<void> => {
-    await dialog.getByRole('button', { name: 'Bold' }).click()
+    // The body's toolbar, above the comment box's own.
+    await dialog.getByRole('button', { name: 'Bold' }).first().click()
     await expect(editor).toBeFocused()
   }
   await editor.click()
@@ -406,14 +411,17 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   // On Jira a save is several round trips (re-read, image media id, write, read back).
   await expect(dialog.getByRole('button', { name: 'Edit' })).toBeVisible({ timeout: 20_000 })
   await expect(dialog.locator('.markdown strong')).toHaveText('care')
-  await expect(dialog.locator('.markdown br')).toHaveCount(1)
+  await expect(dialog.locator('.markdown br:not(.ProseMirror-trailingBreak)')).toHaveCount(1)
   await expect(image).toBeVisible()
   await expect.poll(() => image.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(1)
 
-  await dialog.getByLabel('Add a comment').fill('Looks _fine_')
-  await dialog.getByRole('button', { name: 'Comment' }).click()
+  // Typed is what shows: a line starting with > stays text, not a quote.
+  await dialog.getByLabel('Add a comment').fill('>=22.12 is fine')
+  await dialog.getByRole('button', { name: 'Comment', exact: true }).click()
   // The author is "You" on sqlite and the Jira account's name on Jira.
-  await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText('Looks fine')
+  await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText(
+    '>=22.12 is fine',
+  )
   // The thread folds away and back; adding a comment stays at hand either way.
   await dialog.getByRole('button', { name: '1 comment · Hide' }).click()
   await expect(dialog.getByRole('article', { name: /^Comment by / })).toBeHidden()
@@ -426,7 +434,18 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   await toDo.getByRole('button', { name: title, exact: true }).click()
   await expect(dialog.locator('.markdown strong')).toHaveText('care')
   await expect(dialog.locator('.markdown img')).toBeVisible()
-  await expect(dialog.locator('.markdown em')).toHaveText('fine')
+  await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText(
+    '>=22.12 is fine',
+  )
+  // One's own note can be taken back, after a second click; the activity says so.
+  await dialog.getByRole('button', { name: 'Delete comment' }).click()
+  await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
+  await expect(dialog.getByText('No comments yet.')).toBeVisible()
+  await expect(
+    dialog
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: 'Deleted a comment.' }),
+  ).toBeVisible()
 
   // An image the body still shows is not deleted; a file nothing shows is, after asking.
   await dialog.getByRole('button', { name: 'Delete dot.png', exact: true }).click()
@@ -587,7 +606,7 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   await task.getByRole('button', { name: 'Take over' }).click()
   await expect(task.getByRole('button', { name: 'Hand back' })).toBeVisible()
   await task.getByLabel('Add a comment').fill('Doing this one myself.')
-  await task.getByRole('button', { name: 'Comment' }).click()
+  await task.getByRole('button', { name: 'Comment', exact: true }).click()
   // Taking it over left its own line too (D74).
   await expect(
     task

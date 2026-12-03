@@ -1391,3 +1391,17 @@
 - 理由：D123 之後 agent 開跑先讀整張卡，留言再送回去在這四種情況都是對的動作。不用站上的 `outcomes`：`blocked` 可能是 split 送來的，固定一顆 `→ In Progress` 會送錯規則。
 - 代價：`blocked_manual` 時 manual task 還沒做完就按下去，agent 讀完留言照樣可能再回 `blocked`。
 - 重新檢視：有人要在手拖進 `blocked` 的 item 上也有按鈕時（那時要讓人選送去哪）。
+
+## D125 看板試用回饋：Activity 一行一筆、留言用編輯器、刪自己的留言、看得出誰在講
+
+- 背景：作者 2026-12-03 用真的 claude 把一張卡從 Ready to Split 跑到 Done，回饋六點，第 5 點（agent 留言全是 list）是 prompt 的事，先不動。
+- 決定：
+  - Activity：Run 那一筆跟人的移動同一個樣子，一行寫規則、結果、從哪站到哪站，下一行時間。attempt 只在大於 1 時寫。Run 的英文 summary 不再顯示，agent 的留言講的是同一件事。
+  - 留言框換成跟 Body 一樣的編輯器（item 與 task 都是）。原本是純文字框，存的卻當 markdown 顯示，開頭打 `>=22.12` 會變成引用、`>` 不見。編輯器的 label 用 `aria-labelledby` 指到看得見的那行字，因為傳給 UEditor 的 props 換物件就會重建編輯器。
+  - 刪留言：`TrackerPort.deleteComment(target, id)`，sqlite、Jira、範例的 memory tracker 都實作，契約測試多一條（只有自己那張 unit 刪得到、版本不動）。use case `deleteComment` 只讓人刪自己寫的 `note`：有登入時 comment 的 `authorName` 要等於登入者的 displayName；沒開登入時只有一個人在用，人留的 note 都算他的，因為 Jira 會把 tasuki 寫的留言掛在 engine 的 Jira 帳號名下，比名字對不起來。agent、engine 的留言與按鈕留下的 `system` 不給刪。刪完留一則「Deleted a comment.」（D74）。看板的詳情回傳每則留言帶 `mine`，只有自己的有垃圾桶，按兩次才刪。REST 是 `DELETE /api/items|tasks/:ref/comments/:id`，使用者 MCP 加 `delete_comment`（D57）。
+  - 誰在講：留言卡片前面有圖示（人、bot、engine 齒輪），名字加粗；agent 的卡片是淡淡的主色底，engine 的是灰底。
+  - 編輯器工具列：H2 換成「Text / H1 / H2 / H3」下拉，加 Link 與分隔線。task list、表格、文字顏色不做：task list 轉不成 Jira 的 ADF。
+- 理由：前台每一點都是作者跑一次真的流程就卡到的；後台多的只有刪留言的一個 port 方法，兩個 tracker 各幾行。
+- 代價：ownership 靠顯示名稱比對，改了名字的人刪不到自己以前的留言。沒開登入時，別人直接在 Jira 寫的 note 也會有垃圾桶，engine 的 Jira 帳號沒有權限刪時照 Jira 回的錯誤顯示。
+- 重新檢視：有人需要刪別人的留言（管理員）時；Jira 使用者要 task list 時（要先讓 ADF 轉換認得它）。
+

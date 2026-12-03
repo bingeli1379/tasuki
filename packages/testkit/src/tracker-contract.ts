@@ -365,6 +365,33 @@ export function describeTrackerContract(name: string, setup: () => Promise<Track
       )
     })
 
+    it('a deleted comment is gone, and only its own unit can delete it', async () => {
+      const owner = await newItem('comment to delete')
+      const other = await newItem('comment bystander')
+      const kept = await fixture.tracker.addComment({
+        target: owner.ref,
+        author: 'human',
+        kind: 'note',
+        body: 'keep',
+      })
+      const gone = await fixture.tracker.addComment({
+        target: owner.ref,
+        author: 'human',
+        kind: 'note',
+        body: 'gone',
+      })
+      await expect(fixture.tracker.deleteComment(other.ref, gone.id)).rejects.toBeInstanceOf(
+        NotFound,
+      )
+      const before = (await fixture.tracker.get(owner.ref)).version
+      await fixture.tracker.deleteComment(owner.ref, gone.id)
+      expect((await fixture.tracker.comments(owner.ref)).map((c) => c.id)).toEqual([kept.id])
+      await expect(fixture.tracker.deleteComment(owner.ref, gone.id)).rejects.toBeInstanceOf(
+        NotFound,
+      )
+      expect((await fixture.tracker.get(owner.ref)).version).toBe(before)
+    })
+
     it('a deleted attachment is gone, and only its own unit can delete it', async () => {
       const owner = await newItem('attachment to delete')
       const other = await newItem('attachment bystander')
