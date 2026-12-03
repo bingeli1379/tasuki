@@ -1475,3 +1475,9 @@
   - sqlite 是單一連線、同步執行，比較再寫入天生不會被插隊；postgres 的 compare-and-set 改成一句 SQL 或靠唯一鍵：`setItemStatus` 每種情況一句，`saveSettings` 撞到 `(doc, version)` 主鍵就是 `SettingsConflict`。
   - `init` 問 postgres 的連線字串後先用 plugin 開一次 store，連不上就重問，所以寫出的 config 一定指向連得上的資料庫。值寫進 config 旁的 `.env`（權限 600，同名的行換掉），config 寫 `${POSTGRES_URL}`。環境變數優先於 `.env`（D49），shell 裡已經有不同的 `POSTGRES_URL` 時會警告，種預設流程時用的是剛問到的那個。
 - 實測（P1）：`pnpm check` 沒有錯誤，`pnpm test` 49 個檔案 629 條全過。`postgres` 的 store 契約 29 條對真的 postgres 18 全過，另有三條：沒給 `url` 先拒絕、兩個 pool 同時 migrate 只跑一次、同一個資料庫上第二個 engine 讀得到第一個寫的暫停旗標。`init` 多兩條：「只改設定」留下資料與原本的流程；postgres 先給連不上的網址會重問，config 只有 `${POSTGRES_URL}`、`.env` 權限 600、沒有 `store.db`、預設流程寫進 postgres。原本「重新開始」那條加上 `secret.key` 留著。手動：config 的 store 指向 postgres，`doctor` 0 errors，`tasuki start` 印出 `store: @tasuki/postgres`、看板 200，Resume 與 General 頁存檔後 postgres 的 `engine_state` 與 `settings_version` 都有，`dataDir` 沒有 `store.db`；重啟後 poll 還是存的 7 秒、引擎還開著。沒加 E2E：這片沒有新的畫面，E2E 換成 postgres 要另外一組環境，先不做。
+- 實作（P2，2026-12-03）：
+  - tracker 跟 store 同一個 package、同一個資料庫，表分開，版本記在 `tracker_migration`。sqlite 版靠單一連線不被插隊的地方都改成一句 SQL：label 存 `text[]`，加減用 `array_remove`／`array_append`；ref 的號碼用 sequence；rank 用一句 `UPDATE … WITH`。
+  - sqlite 的 tracker 不寫心跳，因為只有一個 process 打得開那個檔案；postgres 好幾台機器都連得到，所以跟 Jira 一樣實作 `readHeartbeat`、`writeHeartbeat`，存在只有一列的 `tracker_heartbeat`（D66）。
+  - 表單兩欄：`url` 是 secret、選填，留空時用 store 那條（engine 先開 store 再開 tracker，plugin 記下 store 的連線）；store 不在 postgres 又沒填時，存檔被拒並講明原因。`refPrefix` 跟 sqlite 一樣。
+- 實測（P2）：tracker 契約 34 條對 postgres 18 全過，心跳那條第一次真的跑到。另有三條：前綴格式不對在連線前就拒絕、ref 照前綴依序編號、`url` 留空時建在 store 的資料庫。手動：store 是 sqlite 的 engine，在 Tracker 頁選 Postgres，留空存檔看到「store 不在 postgres」被拒；填連線與前綴 `PG` 存檔，New item 建出 `PG-1`，重新整理還在，postgres 的 `work_unit` 與 `tracker_heartbeat` 都有資料，重啟 engine 後看板照樣讀到 `PG-1`。沒驗：兩台機器的 engine 接同一個 postgres tracker 時第二台被擋，心跳的讀寫有契約測試，擋人的邏輯跟 Jira 共用 `otherEngine`。
+

@@ -7,7 +7,7 @@ tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套�
 ## 確認的方向
 
 - plugin 是 in-process 的 npm 套件，與 engine 同一個 process。不做獨立 process 加協定的版本。
-- 四個角色：tracker（對應 TrackerPort）、store（StorePort，engine 自己的狀態：Run、暫停旗標、帳號、session、個人 API token）、runner（RunnerPort）、auth（AuthPort，只回答身分；帳號的 access、session、個人 API token 在 store，D89）。一個套件可以提供一個以上的角色，內建的 `sqlite` 同時是 tracker 與 store（D88），`postgres` 現在只有 store，tracker 在 P2（D130）。
+- 四個角色：tracker（對應 TrackerPort）、store（StorePort，engine 自己的狀態：Run、暫停旗標、帳號、session、個人 API token）、runner（RunnerPort）、auth（AuthPort，只回答身分；帳號的 access、session、個人 API token 在 store，D89）。一個套件可以提供一個以上的角色，內建的 `sqlite` 同時是 tracker 與 store（D88），`postgres` 也是兩個都有，tracker 的 `url` 留空時用 store 那條；它跟 Jira 一樣寫心跳，因為好幾台機器連得到同一個資料庫（D66、D130）。
 - store 的 migration 由 plugin 自己帶，engine 不寫任何 SQL。
 - 一個技術一個套件：`sqlite`、`jira-cloud`、`claude-cli`、`codex-cli`。不按角色切，因為同一個技術可能同時提供多個角色。
 - `core` 是公開契約。plugin 只相依 `core`，不 import `server` 或其他 plugin。ports 與它們引用的型別都是公開 API，改簽名是 breaking change。

@@ -32,7 +32,7 @@ flowchart LR
   end
 
   subgraph Driven["Driven adapters"]
-    ST["TrackerPort: sqlite or jira-cloud"]
+    ST["TrackerPort: sqlite, postgres or jira-cloud"]
     RT["StorePort: sqlite or postgres"]
     RUN["RunnerPort: claude-cli, codex-cli"]
     AUTH["AuthPort: auth-builtin, auth-http"]
@@ -203,7 +203,7 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  subgraph TS["Tracker (sqlite or Jira)"]
+  subgraph TS["Tracker (sqlite, postgres or Jira)"]
     WU["WorkUnit"]
     DEP["Dependency"]
     CM["Comment"]
@@ -223,7 +223,7 @@ Jira 模式下 ticket 在 Jira，Run 在 store，兩邊靠 key 互指。tracker 
 |---|---|---|
 | 怎麼跑 | npm CLI，一個 process | container image |
 | agent 認證 | 沿用使用者已登入的 claude / codex CLI | API key |
-| tracker | sqlite 或 Jira | 通常 Jira |
+| tracker | sqlite 或 Jira | Jira，或跟 store 同一個 postgres |
 | store | sqlite | 共用機器時 postgres（D130） |
 | 登入 | 預設不登入，只綁 127.0.0.1 | 設 auth，或放在反向代理後面 |
 | 單 instance | 是 | 是，一個 tracker project 一個 engine（D66） |
@@ -245,7 +245,7 @@ packages/
   testkit/      contract tests that every tracker / store / runner / auth plugin has to pass
   sqlite/       tracker and store plugin
   jira-cloud/   tracker plugin
-  postgres/     store plugin; tracker too from P2 (D130)
+  postgres/     tracker and store plugin (D130)
   claude-cli/   runner plugin
   codex-cli/    runner plugin
   fake-runner/  runner plugin that stands in for an agent, for trying the engine without an LLM

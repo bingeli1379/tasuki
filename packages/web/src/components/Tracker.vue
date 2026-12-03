@@ -21,6 +21,7 @@ interface TrackerView {
 const BUILT_IN = [
   { label: 'Local', value: '@tasuki/sqlite' },
   { label: 'Jira', value: '@tasuki/jira-cloud' },
+  { label: 'Postgres', value: '@tasuki/postgres' },
 ]
 const OTHER = '_other'
 

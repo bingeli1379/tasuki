@@ -20,6 +20,8 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
   // The tracker is the instance's, kept in the store and picked on the Tracker page (D105);
   // written out here only to show its shape. A secret field (apiToken) is kept encrypted.
   // sqlite: { "plugin": "@tasuki/sqlite", "options": { "refPrefix": "TSK" } }   // refs become TSK-1, TSK-2...
+  // postgres: { "plugin": "@tasuki/postgres", "options": { "url": "postgres://…", "refPrefix": "TSK" } }
+  //   url is a secret, and left out it is the store's when the store is on postgres (D130).
   "tracker": {
     "plugin": "@tasuki/jira-cloud",
     "options": {                               // handed to the plugin as-is

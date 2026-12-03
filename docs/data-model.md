@@ -4,7 +4,7 @@
 
 | store | 內容 | 後端 |
 |---|---|---|
-| tracker | WorkUnit、Dependency、Comment、Attachment | sqlite 或 Jira，二選一，不同步 |
+| tracker | WorkUnit、Dependency、Comment、Attachment | sqlite、postgres 或 Jira，選一個，不同步 |
 | store | Run、engine_state、帳號與 session、流程設定的每一版、共用 key 時 item 在哪站（D104） | 預設 sqlite，可換成 postgres 或別的 store plugin（D88、D130） |
 
 兩邊只靠 `ref`（key）互相指，不做外鍵。Jira 模式下 ticket 全看 Jira，但 Run 沒地方放，所以一定有 store。
@@ -174,6 +174,8 @@ CREATE INDEX attachment_by_target ON attachment(target, id);
 -- S7: the last number handed out. MAX(rowid) + 1 gave a deleted last row's ref out again.
 CREATE TABLE ref_counter (last INTEGER NOT NULL);
 ```
+
+postgres 的 tracker 是同一個形狀加上一張 `tracker_heartbeat`，跟 store 放在同一個資料庫、各自的表，見 `packages/postgres/src/tracker-migrations.ts`。label 存成 `text[]`，一次只改一個 label 是一句 `array_remove`／`array_append`；ref 的號碼從 sequence 拿，刪掉的號碼不會再發（D130）。
 
 store（S4 建了 `run` 表、只建了用到的欄位，S5 加了 `produced_questions`、`produced_tasks`，S7c 加了 cancel 的三欄，S7d 建了 `engine_state` 並重建 `run` 讓 `cancel_requested_by` 多收 `pause`，S8 加了 `session_id`，D82 加了 `from_status`、`to_status`，W3 拿掉 `log_path`（log 由 engine 命名，D88），S13 加了 `item`（D102），W5 建了 `item_status`（D104），見 `packages/sqlite/src/store-migrations.ts`；usage 的欄位等用到的切片再加）：
 
