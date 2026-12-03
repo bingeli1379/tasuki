@@ -17,7 +17,11 @@ function configWith(plugins: Record<string, string>, config: unknown): string {
     writeFileSync(join(pkg, 'package.json'), JSON.stringify({ name, main: 'index.mjs' }))
     writeFileSync(join(pkg, 'index.mjs'), `export default ${source}`)
   }
-  writeFileSync(join(dir, 'tasuki.config.jsonc'), JSON.stringify(config))
+  // Its own data folder: the real ~/.tasuki may hold a store picked on the Store page.
+  writeFileSync(
+    join(dir, 'tasuki.config.jsonc'),
+    JSON.stringify({ dataDir: '.', ...(config as object) }),
+  )
   return join(dir, 'tasuki.config.jsonc')
 }
 
