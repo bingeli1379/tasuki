@@ -7,6 +7,7 @@ import { describe, expect, it } from 'vite-plus/test'
 import { configFileIn, loadConfig } from './config'
 import { loadSecrets } from './secrets'
 import { createSetupToken } from './sign-ins'
+import { defaultFlow } from './flow'
 import { createStoreSettings } from './store-settings'
 
 const actor = (access: Account['access']): Account => ({
@@ -27,7 +28,13 @@ const MEM_STORE = `export default {
   store: (ctx, options) => {
     if (options.auth?.token !== 'right') throw new Error('wrong token')
     globalThis.openedWith = options
-    return { listAccounts: async () => [], liveRuns: async () => [] }
+    return {
+      listAccounts: async () => [],
+      liveRuns: async () => [],
+      latestSettings: async () => globalThis.memFlow,
+      saveSettings: async (doc, expected, value, savedBy) =>
+        (globalThis.memFlow = { version: 1, value, savedBy, savedAt: '' }),
+    }
   },
   forms: {
     store: {
@@ -40,6 +47,8 @@ const MEM_STORE = `export default {
 }
 `
 const openedWith = () => (globalThis as { openedWith?: unknown }).openedWith
+
+const memFlow = () => (globalThis as { memFlow?: { value: unknown; savedBy: string } }).memFlow
 
 const setup = (opts: { running?: boolean; signsIn?: boolean } = {}) => {
   const dir = mkdtempSync(join(tmpdir(), 'tasuki-store-'))
@@ -66,7 +75,8 @@ const setup = (opts: { running?: boolean; signsIn?: boolean } = {}) => {
         restarted++
       },
     })
-  return { dir, settings, restarted: () => restarted }
+  delete (globalThis as { memFlow?: unknown }).memFlow
+  return { dir, store, settings, restarted: () => restarted }
 }
 
 describe('the Store page (D131)', () => {
@@ -74,7 +84,7 @@ describe('the Store page (D131)', () => {
     const { settings } = setup()
     expect(await settings().view(admin)).toMatchObject({
       plugin: '@tasuki/sqlite',
-      source: 'config',
+      source: 'default',
       fields: [],
     })
     await expect(settings().view(actor('maintainer'))).rejects.toBeInstanceOf(Forbidden)
@@ -104,6 +114,22 @@ describe('the Store page (D131)', () => {
     })
     await page.save(admin, './mem-store.mjs', { site: 'b', auth: { token: '' } })
     expect(openedWith()).toEqual({ site: 'b', auth: { token: 'right' } })
+  })
+
+  it('gives an empty store the default rules on the agent the rules here run on, and leaves a store that has a flow (D132)', async () => {
+    const { store, settings } = setup()
+    await store.saveSettings('flow', undefined, defaultFlow('codex'), 'tasuki init')
+    await settings().save(admin, './mem-store.mjs', { site: 'a', auth: { token: 'right' } })
+    expect(memFlow()).toEqual({
+      version: 1,
+      value: defaultFlow('codex'),
+      savedBy: 'Eli',
+      savedAt: '',
+    })
+    const theirs = { value: { rules: [] }, savedBy: 'someone' }
+    ;(globalThis as { memFlow?: unknown }).memFlow = theirs
+    await settings().save(admin, './mem-store.mjs', { site: 'a', auth: { token: 'right' } })
+    expect(memFlow()).toBe(theirs)
   })
 
   it('refuses while agents run: their Runs live in the store being left', async () => {

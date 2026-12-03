@@ -8,6 +8,7 @@ import {
   type StorePort,
 } from '@tasuki/core'
 import type { PluginRef } from './config'
+import { defaultFlow } from './flow'
 import {
   checkRequired,
   getPath,
@@ -25,8 +26,8 @@ import { writeStorePointer } from './store-pointer'
 // What the Store page shows: never a secret, only whether it is set.
 export interface StoreView {
   plugin: string
-  // board: picked on this page; config: the config file's, or the default.
-  source: 'board' | 'config'
+  // board: picked on this page; config: the config file's; default: neither says, so sqlite.
+  source: 'board' | 'config' | 'default'
   options: Raw
   secretsSet: string[]
   fields: OptionField[]
@@ -42,7 +43,7 @@ export interface StoreSettings {
 
 export interface StoreDeps {
   store: StorePort
-  current: PluginRef & { source: 'board' | 'config' }
+  current: PluginRef & { source: 'board' | 'config' | 'default' }
   secrets: Secrets
   clock: Clock
   configDir: string
@@ -112,6 +113,13 @@ export function createStoreSettings(deps: StoreDeps): StoreSettings {
       // The token the next start reads back, shown here because nobody at the board sees its log.
       const setup =
         deps.signsIn && (await needsSetup(opened)) ? setupTokenFor(deps.dataDir) : undefined
+      // A store with no flow starts like a fresh init, its default rules on the agent init picked:
+      // the one the rules here run on (D114, D132). Nothing else comes over (D131).
+      const agent = (
+        (await deps.store.latestSettings('flow'))?.value as { rules?: { agent?: unknown }[] }
+      )?.rules?.[0]?.agent
+      if (typeof agent === 'string' && (await opened.latestSettings('flow')) === undefined)
+        await opened.saveSettings('flow', undefined, defaultFlow(agent), actor.displayName)
       writeStorePointer(deps.dataDir, deps.secrets, { plugin: rawPlugin, options: next })
       deps.restart()
       return setup === undefined ? {} : { setup: `/?setup=${encodeURIComponent(setup)}` }

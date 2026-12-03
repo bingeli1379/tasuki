@@ -1504,3 +1504,19 @@
   - 舊的 session 屬於離開的那個 store，看板在重開後打 API 會拿到 401、自己切到登入頁，連 Store 視窗一起卸掉，所以 setup 連結不顯示在視窗裡，而是等 `/api/health` 回來後直接開它；沒有 setup 就回首頁。
 - 實測（P4）：`pnpm check` 0 error，`pnpm test` 51 個檔案 672 條全過；Store 頁的單元測試四條：只有 admin、開不起來就不換也不重開、換了以後 `loadConfig` 讀到指標而且 secret 不回傳、留空沿用、有 agent 在跑就擋、沒有 admin 的 store 給的 setup 連結跟下次開機用的是同一把。手動（`auth-builtin`）：在 sqlite 建 admin `onsqlite`；Store 頁換 Postgres，engine 重開成 `store: @tasuki/postgres (picked on the Store page)`、tracker 跟著預設成 postgres，畫面自己開到 setup 並帶好 token，建 `onpg` 進 postgres；Store 頁上連線字串只顯示「Saved. The value can't be shown again.」，`store.json` 裡搜不到明文；換回 SQLite，engine 回到 sqlite、不要 setup，用 `onsqlite` 登得進去。第一次手動時視窗被 401 卸掉、看不到 setup 連結，所以改成直接開連結。
 
+## D132 `init` 不問 store，一律從 sqlite 開始
+
+- 背景：作者 2026-12-03 看到 P4 之後 `init` 還在問 store，提出直接預設 sqlite、要換再到介面上換。
+- 決定（修改 D130「store 由 `init` 問」與 D131 的 `init` 問答）：
+  - `init` 拿掉 Store 那題，寫出的 config 沒有 `store`，起來就是家目錄裡的 sqlite。
+  - 換 store 只有 Store 頁一個入口（D131）。config 的 `store` 照樣讀，給不跑 `init` 的部署（container、手寫 config）用，secret 自己用 `${VAR}` 放環境或 `.env`。
+  - `init` 不再寫 `.env`。重跑 `init` 的三選一不變，「清掉重來」照樣留 `.env` 與 `secret.key`：`.env` 可能有人自己放的變數，`secret.key` 解得開 Store 頁存過的別的 store。
+- 理由：P4 之後換 store 本來就等於換到另一個世界，`init` 先問一次是同一件事的第二個入口。前台少一題、少記一個 `TASUKI_STORE_*` 的命名規則；後台少一套表單問答、`.env` 寫入與連線重試，Store 頁已經有一樣的表單與「先連一次」。
+- 代價：一開始就想用 postgres 又開了登入的人，要先在 sqlite 建一次 admin，換過去再照 setup 連結建一次。
+- 重新檢視：有人要 `init` 一次就落在別的 store、不想先過一次 sqlite 時。
+- 實作（T5，2026-12-03）：
+  - `init.ts` 拿掉 store 問答、`.env` 寫入與 `TASUKI_STORE_` 的命名；`loadStoreForm`、`loadStore` 照樣由 Store 頁使用。`@tasuki/cli` 拿掉只有那條 postgres 測試在用的 `pg`、`@types/pg`。
+  - `init` 選的 agent 只種進 sqlite 的流程。Store 頁換到還沒有流程的 store 時，用目前流程第一條規則的 agent 種預設流程，不然新的 store 會照「沒存過就跟著第一個 agent」變回 claude（D114）。已經有流程的 store 不動，其他東西照 D131 都不帶過去。
+  - `storeSource` 多一個 `default`：config 沒寫 `store`、也沒有指標時，Store 頁寫「Now the default」，不再說是 config 檔的。
+  - 測試不讀真的 `~/.tasuki`：`config.test` 每條先把 `TASUKI_DATA_DIR` 指到暫存資料夾，`doctor.test` 的 config 帶自己的 `dataDir`。P4 之後家目錄有 `store.json` 時，這些測試會讀到它而失敗。
+- 實測（T5）：`pnpm check` 0 error（`repos.ts` 一個原本就有的 warning），`pnpm test` 51 個檔案 672 條全過。`init` 的測試拿掉 Another plugin 與 postgres 兩條，其他的答案少掉 Store 那格；第一條多驗 config 沒有 `store`，`doctor` 照樣過。Store 頁多一條：目前流程用 codex 時，換到空的 store 會種 codex 的預設流程，換到已經有流程的不動。config 多驗 `default` 與 `config` 兩種來源。手動：`init` 只改設定後起 engine，在 Store 頁把 SQLite 換成 Postgres（空的 schema），看板空、引擎暫停、postgres 建出 14 張表；換回 SQLite，原本的卡還在、引擎沒暫停。

@@ -1,7 +1,7 @@
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { afterEach, describe, expect, it } from 'vite-plus/test'
+import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test'
 import { loadConfig } from './config'
 
 const write = (config: string, env?: string): string => {
@@ -14,17 +14,27 @@ const write = (config: string, env?: string): string => {
 const ENV = ['TASUKI_DATA_DIR', 'TASUKI_HOST', 'TASUKI_PORT', 'TASUKI_PUBLIC_URL']
 
 describe('loadConfig', () => {
+  // The real ~/.tasuki may hold a store picked on the Store page, which wins over the file.
+  beforeEach(() => {
+    process.env['TASUKI_DATA_DIR'] = mkdtempSync(join(tmpdir(), 'tasuki-data-'))
+  })
   afterEach(() => {
     for (const name of ENV) delete process.env[name]
   })
 
-  it('defaults to the sqlite store, and keeps the data in ~/.tasuki', () => {
+  it('defaults to the sqlite store', () => {
     const config = loadConfig(write('{ "version": 1, }'))
     expect(config.store).toEqual({ plugin: '@tasuki/sqlite', options: {} })
-    expect(config.dataDir).toBe(join(homedir(), '.tasuki'))
+    expect(config.storeSource).toBe('default')
+  })
+
+  it('keeps the data in ~/.tasuki', () => {
+    delete process.env['TASUKI_DATA_DIR']
+    expect(loadConfig(write('{ "version": 1, }')).dataDir).toBe(join(homedir(), '.tasuki'))
   })
 
   it('resolves dataDir against the config folder', () => {
+    delete process.env['TASUKI_DATA_DIR']
     const config = loadConfig(write('{ "dataDir": "./data" }'))
     expect(config.dataDir).toBe(join(config.configDir, 'data'))
   })
@@ -126,6 +136,7 @@ describe('loadConfig', () => {
       'TASUKI_TEST_TOKEN=from-env-file\n',
     )
     expect(loadConfig(path).store.options).toEqual({ token: 'from-env-file' })
+    expect(loadConfig(path).storeSource).toBe('config')
   })
 
   it('names the variable and where it is used when it is missing', () => {

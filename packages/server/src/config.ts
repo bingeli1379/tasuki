@@ -27,9 +27,9 @@ export interface Config {
   publicUrl?: string
   // Where the engine keeps its Runs, the pause and the settings (D78, D91, D105).
   store: PluginRef
-  // board: picked on the Store page, which wins over the file (D131); config: the file's or
-  // the default.
-  storeSource: 'board' | 'config'
+  // board: picked on the Store page, which wins over the file (D131); config: the file's;
+  // default: neither names one, so sqlite (D132).
+  storeSource: 'board' | 'config' | 'default'
   // Unset: nobody signs in (security-and-auth.md).
   auth?: AuthConfig
 }
@@ -180,7 +180,7 @@ export function loadConfig(path?: string, workingDir: string = process.cwd()): C
     ...checkBinding(server, raw['auth'] !== undefined),
     port,
     store: picked ?? store,
-    storeSource: picked === undefined ? 'config' : 'board',
+    storeSource: picked !== undefined ? 'board' : raw['store'] !== undefined ? 'config' : 'default',
     ...(raw['auth'] === undefined ? {} : { auth: parseAuth(raw['auth']) as AuthConfig }),
   }
 }
