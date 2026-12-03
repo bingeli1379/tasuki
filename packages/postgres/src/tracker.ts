@@ -318,11 +318,12 @@ export function createPostgresTracker(
         : 0
       if (n === 0) throw new NotFound(`${target} has no attachment ${id}`)
     },
-    async readHeartbeat() {
+    // No assignees here, so one engine takes everyone's items and keeps the one heartbeat.
+    async readHeartbeats() {
       const row = await first('SELECT engine_id, last_seen FROM tracker_heartbeat')
       return row === undefined
-        ? undefined
-        : { engineId: String(row['engine_id']), lastSeen: String(row['last_seen']) }
+        ? []
+        : [{ engineId: String(row['engine_id']), lastSeen: String(row['last_seen']) }]
     },
     async writeHeartbeat(beat) {
       if (beat === undefined) await pool.query('DELETE FROM tracker_heartbeat')

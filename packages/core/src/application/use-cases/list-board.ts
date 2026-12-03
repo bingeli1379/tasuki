@@ -30,6 +30,9 @@ export interface Board {
   // The engine starts no new Run while paused.
   paused: boolean
   roles: Roles
+  // Set when the engine takes only this person's items (D133). The board then shows theirs
+  // and the unassigned ones, everyone's when asked.
+  assignee?: string
 }
 
 // One column per station, in the order the workflow lists them. Tasks come from one more
@@ -41,14 +44,20 @@ export async function listBoard(
   taskStatuses: readonly string[],
   rules: readonly Rule[],
   holdLabel: string,
+  everyone = false,
 ): Promise<Board> {
-  const [items, tasks] = await Promise.all([
+  const { assignee } = tracker
+  const [all, tasks] = await Promise.all([
     tracker.list(
       'item',
       workflow.statuses.map((s) => s.id),
     ),
     tracker.list('task', taskStatuses),
   ])
+  const items =
+    assignee === undefined || everyone
+      ? all
+      : all.filter((i) => i.assignee === undefined || i.assignee === assignee)
   // After the tracker, which takes seconds on Jira: read alongside it, a Run that ended
   // meanwhile shows as Running on a card already in its outcome's column.
   const [live, paused, failedRuns, gaveUp] = await Promise.all([
@@ -99,5 +108,6 @@ export async function listBoard(
     holdLabel,
     paused,
     roles: workflow.roles,
+    ...(assignee === undefined ? {} : { assignee }),
   }
 }

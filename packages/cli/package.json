@@ -27,8 +27,6 @@
     "@tasuki/sqlite": "workspace:*"
   },
   "devDependencies": {
-    "@tasuki/web": "workspace:*",
-    "@types/pg": "8.23.1",
-    "pg": "8.23.1"
+    "@tasuki/web": "workspace:*"
   }
 }

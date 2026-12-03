@@ -52,6 +52,31 @@ export interface Heartbeat {
   // The same across restarts of one engine: its machine and data dir.
   engineId: string
   lastSeen: string
+  // Whose items it takes, as the tracker's assignee; unset: everyone's (D133).
+  assignee?: string
+}
+
+// A station as pushed to the tracker's own statuses (D135): key when it has one already.
+export interface StationToPush {
+  id: string
+  name: string
+  key?: string
+  category: 'todo' | 'in-progress' | 'done'
+}
+
+// What pushing the stations does, or did: the statuses added, keyed once they exist; the
+// tracker's statuses no station has, which stay; whether its board shows them in order.
+export interface StatusPush {
+  added: { id: string; name: string; key?: string }[]
+  left: TrackerStatus[]
+  // Unset on a preview.
+  ordered?: boolean
+}
+
+// Someone an item can be assigned to.
+export interface Person {
+  id: string
+  name: string
 }
 
 // Each call takes effect on its own; there is no transaction across calls (D47).
@@ -104,6 +129,13 @@ export interface TrackerPort {
   readAttachment(target: Ref, id: string): Promise<{ attachment: Attachment; data: Uint8Array }>
   // Throws NotFound when the id is not an attachment of target. Does not touch the version.
   deleteAttachment(target: Ref, id: string): Promise<void>
+  // Adds a status, with a transition from anywhere, for each station the tracker lacks, then
+  // puts its board's columns in the stations' order (D135). preview changes nothing. Left out
+  // by a tracker whose statuses are its stations, as sqlite.
+  pushStatuses?(stations: readonly StationToPush[], preview: boolean): Promise<StatusPush>
+  // Items in a status no station is keyed to, with the tracker's own key as their status
+  // (D134). Left out by a tracker that takes any key, as sqlite does.
+  listUnkeyed?(): Promise<WorkUnit[]>
   // The statuses units of this kind can be in. Left out by a tracker that takes any key,
   // as sqlite does (D91).
   listStatuses?(kind: Kind): Promise<TrackerStatus[]>
@@ -111,8 +143,18 @@ export interface TrackerPort {
   // workflow allows, in logical statuses; one keyed to a status it lacks is left to
   // listStatuses. Left out by a tracker that allows any move.
   doctor?(transitions: readonly Transition[]): Promise<DoctorFinding[]>
-  // Left out, with writeHeartbeat, by a tracker only one process can have open, as sqlite.
-  readHeartbeat?(): Promise<Heartbeat | undefined>
-  // undefined clears it, so the next engine need not wait for it to go stale.
+  // Whose items the engine takes: an assignee id. Unset: everyone's. The board shows the
+  // unassigned ones too, so a person can assign them (D133).
+  readonly assignee?: string
+  // Left out, with people, by a tracker with no assignees. undefined unassigns. Does not
+  // touch the version. Throws NotFound when ref is not an item.
+  assign?(ref: Ref, assignee: string | undefined): Promise<WorkUnit>
+  // Who items can be assigned to.
+  people?(): Promise<Person[]>
+  // Every engine's heartbeat on the project, one per whose items it takes (D133). Left out,
+  // with writeHeartbeat, by a tracker only one process can have open, as sqlite.
+  readHeartbeats?(): Promise<Heartbeat[]>
+  // Written where heartbeats of the same assignee go; undefined clears that one, so the next
+  // engine need not wait for it to go stale.
   writeHeartbeat?(beat: Heartbeat | undefined): Promise<void>
 }

@@ -13,7 +13,10 @@ export interface WorkUnit {
   title: string
   body: string
   status: string
+  // The tracker's id for the person it is assigned to, and their name. Unset when nobody is,
+  // or the tracker has no assignees (sqlite, postgres).
   assignee?: string
+  assigneeName?: string
   labels: string[]
   // Tasks only.
   origin?: Origin

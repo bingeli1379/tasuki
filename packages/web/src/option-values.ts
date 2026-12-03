@@ -85,14 +85,17 @@ export function toValues(
   )
 }
 
-// After a lookup, a field left empty with a single choice has nothing to pick (D129).
+// After a lookup, a required field left empty with a single choice has nothing to pick
+// (D129). An optional one stays empty: empty is a choice of its own there (D133).
 export function pickOnlyChoices(
   values: Record<string, string>,
   choices: Record<string, { value: string }[]>,
+  required: ReadonlySet<string>,
 ): Record<string, string> {
   const out = { ...values }
   for (const [key, list] of Object.entries(choices))
-    if ((out[key] ?? '') === '' && list.length === 1) out[key] = list[0]?.value ?? ''
+    if (required.has(key) && (out[key] ?? '') === '' && list.length === 1)
+      out[key] = list[0]?.value ?? ''
   return out
 }
 

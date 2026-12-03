@@ -103,6 +103,12 @@ describe('a plugin form as the page edits it (D111)', () => {
       b: [{ value: '10008' }, { value: '10009' }],
       c: [{ value: '10000' }],
     }
-    expect(pickOnlyChoices(values, choices)).toEqual({ a: '10007', b: '', c: 'kept' })
+    expect(pickOnlyChoices(values, choices, new Set(['a', 'b', 'c']))).toEqual({
+      a: '10007',
+      b: '',
+      c: 'kept',
+    })
+    // An optional one, empty, means none (D133).
+    expect(pickOnlyChoices({ a: '' }, { a: [{ value: 'eli' }] }, new Set())).toEqual({ a: '' })
   })
 })

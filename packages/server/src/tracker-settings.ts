@@ -6,6 +6,8 @@ import {
   unmatchedStatuses,
   withRanking,
   withSharedStatuses,
+  withUnkeyedItems,
+  unkeyedStation,
   type Account,
   type OptionChoice,
   type OptionField,
@@ -111,10 +113,14 @@ export async function createLiveTracker(
   const build = async (settings: TrackerSettings): Promise<TrackerPort> =>
     withRanking(
       withSharedStatuses(
-        await loadTracker(settings.plugin, settings.options, ctx.configDir, {
-          ...ctx,
-          statuses: flow.statuses,
-        }),
+        withUnkeyedItems(
+          await loadTracker(settings.plugin, settings.options, ctx.configDir, {
+            ...ctx,
+            statuses: flow.statuses,
+          }),
+          flow.statuses,
+          () => unkeyedStation(flow.current().workflow.roles),
+        ),
         store,
         flow.statuses,
       ),
@@ -187,9 +193,17 @@ export async function createLiveTracker(
       const missing = checkRequired(next.options, form)
       if (missing !== undefined) throw new InvalidInput(missing)
       // Only the secrets changed: the same tracker with a new token, nothing to move off it.
-      const moves =
+      // A field that only narrows whose items are taken moves nothing either, but it picks
+      // another heartbeat to keep (D133).
+      const narrowing = (form?.fields ?? []).filter((f) => f.narrows === true).map((f) => f.key)
+      const differs = (ignored: string[]) =>
         next.plugin !== settings.plugin ||
-        !sameOptions(withoutSecrets(next.options, secret), withoutSecrets(settings.options, secret))
+        !sameOptions(
+          withoutSecrets(next.options, ignored),
+          withoutSecrets(settings.options, ignored),
+        )
+      const moves = differs([...secret, ...narrowing])
+      const retargets = differs(secret)
       if (moves) {
         if ((await store.liveRuns()).length > 0)
           throw new InvalidInput('agents are running: stop them before changing the tracker')
@@ -213,7 +227,7 @@ export async function createLiveTracker(
       } catch (e) {
         throw new InvalidInput(e instanceof Error ? e.message : String(e))
       }
-      if (moves) {
+      if (retargets) {
         const other = await deps.otherEngine(built)
         if (other !== undefined) throw new InvalidInput(other)
       }
@@ -225,8 +239,8 @@ export async function createLiveTracker(
       target = built
       settings = next
       version = saved.version
+      if (retargets) await clearHeartbeat(before, deps.engineId).catch(() => {})
       if (moves) {
-        await clearHeartbeat(before, deps.engineId).catch(() => {})
         instance.rebase(pollDefaultFor(next.plugin))
       }
       flow.unmatched = await unmatchedStatuses(port, flow.current().statuses)

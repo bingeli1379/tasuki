@@ -1,4 +1,5 @@
 import {
+  assignedOnly,
   beat,
   claimItems,
   detectOverrides,
@@ -83,6 +84,8 @@ export interface Engine {
 
 export function createEngine(deps: EngineDeps): Engine {
   const { tracker, store, clock, limits, tokens, log = console.error } = deps
+  // Claims and resumes only the items of whoever the tracker is set to, if anyone (D133).
+  const mine = assignedOnly(tracker)
   const inFlight = new Set<Promise<void>>()
   // The agents this engine started that have not exited yet, by Run id.
   const agents = new Map<string, { handle: RunHandle; termAt?: number; killed?: boolean }>()
@@ -230,10 +233,10 @@ export function createEngine(deps: EngineDeps): Engine {
         await recoverRuns({ tracker, store, clock, named }, rules)
         await detectOverrides({ tracker, store }, rules, holdLabel)
         // Before claiming, so an item resumed this round is picked up in the same round.
-        await resumeBlocked({ tracker, store, named }, rules, holdLabel)
-        await resumeReleased({ tracker, store, named }, rules, holdLabel)
+        await resumeBlocked({ tracker: mine, store, named }, rules, holdLabel)
+        await resumeReleased({ tracker: mine, store, named }, rules, holdLabel)
         // No agent behind it, so a paused engine still moves an item whose tasks are through.
-        await settleDispatched({ tracker, store, named }, rules, {
+        await settleDispatched({ tracker: mine, store, named }, rules, {
           leaseSeconds: limits().leaseSeconds,
           workspaceRoot: deps.workspaceRoot,
           holdLabel,
@@ -245,7 +248,7 @@ export function createEngine(deps: EngineDeps): Engine {
         if (await store.isPaused()) return
         const blocked = deps.blockedAgents?.() ?? new Set<string>()
         const ready = rules.filter((r) => !blocked.has(r.agent))
-        const claimed = await claimItems({ tracker, store, named }, ready, {
+        const claimed = await claimItems({ tracker: mine, store, named }, ready, {
           maxConcurrentRuns: limits().maxConcurrentRuns,
           leaseSeconds: limits().leaseSeconds,
           workspaceRoot: deps.workspaceRoot,

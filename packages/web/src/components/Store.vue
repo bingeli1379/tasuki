@@ -10,7 +10,7 @@ const open = defineModel<boolean>('open', { required: true })
 
 interface StoreView {
   plugin: string
-  source: 'board' | 'config'
+  source: 'board' | 'config' | 'default'
   options: Record<string, unknown>
   secretsSet: string[]
   fields: Field[]
@@ -138,9 +138,11 @@ async function save(): Promise<void> {
         <UFormField
           label="Kind"
           :description="
-            loaded.source === 'config'
-              ? 'Now the one in the config file.'
-              : 'Now the one picked here, over the config file.'
+            loaded.source === 'board'
+              ? 'Now the one picked here, over the config file.'
+              : loaded.source === 'config'
+                ? 'Now the one in the config file.'
+                : 'Now the default, SQLite in the data folder.'
           "
         >
           <USelect

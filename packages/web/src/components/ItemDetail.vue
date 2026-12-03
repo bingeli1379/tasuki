@@ -118,6 +118,28 @@ const commentUi = {
 }
 
 const item = computed(() => detail.value?.item ?? props.initial)
+// Who it can be assigned to; nobody when the tracker has no assignees (D133). A select item
+// cannot carry an empty value, so unassigned has one of its own.
+const UNASSIGNED = '-'
+const people = ref<{ id: string; name: string }[]>([])
+call<{ id: string; name: string }[]>('/api/people')
+  .then((list) => (people.value = list))
+  .catch(() => {})
+
+async function assign(to: string): Promise<void> {
+  const current = detail.value
+  if (!current) return
+  try {
+    const assigned = await call<Item>(
+      `/api/items/${encodeURIComponent(current.item.ref)}/assignee`,
+      sendJson('PUT', { assignee: to === UNASSIGNED ? null : to }),
+    )
+    current.item = assigned
+    emit('updated', assigned)
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  }
+}
 const held = computed(() => item.value?.labels.includes(props.holdLabel) ?? false)
 // Runs come newest first; once Stop was pressed on it there is nothing more to press.
 const stoppable = computed(() => {
@@ -545,6 +567,18 @@ const DOT: Record<ReturnType<typeof outcomeColor>, string> = {
           color="neutral"
           variant="subtle"
           size="sm"
+        />
+        <USelect
+          v-if="item && detail && people.length > 0"
+          :model-value="item.assignee ?? UNASSIGNED"
+          :items="[
+            { label: 'Unassigned', value: UNASSIGNED },
+            ...people.map((p) => ({ label: p.name, value: p.id })),
+          ]"
+          icon="i-lucide-user"
+          size="xs"
+          variant="ghost"
+          @update:model-value="(v) => assign(String(v))"
         />
       </span>
     </template>

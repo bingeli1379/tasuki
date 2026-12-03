@@ -23,7 +23,8 @@ interface WorkUnit {
   title: string
   body: string                          // markdown
   status: string                        // logical name, validated per kind by config
-  assignee?: string                     // nullable from day one
+  assignee?: string                     // the tracker's id of who it is assigned to (D133)
+  assigneeName?: string                 // their name, for the board
   labels: string[]                      // 'hold' lives here
   origin?: 'refine' | 'splitter' | 'human'   // tasks only
   version: string                       // opaque; changes with title, body or status (D61)
@@ -104,7 +105,7 @@ type Outcome =
 | task 的 origin | 欄位 | issue property `tasuki`（`{ origin }`），建 task 時一起寫。沒有 property 的 sub-task 是人在 Jira 上建的，當成 `human`（D65） |
 | Comment | `comment` 表 | comment |
 | labels | JSON 欄位 | labels |
-| assignee | 欄位 | assignee |
+| assignee | 沒有人可以指派，一律空（postgres 一樣） | assignee 的 `accountId` 與 `displayName`。改指派不動 version（D133） |
 | comment 的 author / kind | 欄位 | agent 與 engine 的 comment 帶 comment property `tasuki`（`{ author, kind }`），內文第一行是看得見的「tasuki · agent」之類的標記；人按按鈕留的 `system` 紀錄也帶 property，但沒有標記（D74）；登入的人寫的 comment 帶 property，`name` 是他的顯示名（D89）；沒有 property 的是人寫的 note（D61） |
 | body | markdown | ADF，adapter 負責 markdown 與 ADF 互轉（D61） |
 | Attachment | `attachment` 表，內容是 BLOB | issue 的附件 |

@@ -54,6 +54,10 @@ const waitingOn = (ref: string): Approval[] => approvals.value.filter((a) => a.i
 const loaded = ref(false)
 const holdLabel = ref('hold')
 const paused = ref(false)
+// Set when the engine takes only this person's items; the board then hides everyone else's
+// unless asked (D133).
+const assignee = ref<string>()
+const everyone = ref(false)
 // Agents whose last check found an error: their rules start nothing (D119).
 const blockedAgents = ref<string[]>([])
 // Statuses keyed to something the tracker lacks: the engine starts nothing until they are
@@ -273,7 +277,8 @@ async function load(): Promise<void> {
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
       approvals: Approval[]
       blockedAgents: string[]
-    }>('/api/board')
+      assignee?: string
+    }>(everyone.value ? '/api/board?everyone=1' : '/api/board')
     const before = columnOf(columns.value)
     notifyChanges(before, board.columns, board.approvals)
     const after = columnOf(board.columns)
@@ -298,6 +303,7 @@ async function load(): Promise<void> {
     approvals.value = board.approvals
     holdLabel.value = board.holdLabel
     paused.value = board.paused
+    assignee.value = board.assignee
     blockedAgents.value = board.blockedAgents
     unmatched.value = board.unmatched
     failed.value = board.failed
@@ -568,6 +574,13 @@ onMounted(start)
             <span class="sr-only sm:not-sr-only">Tasuki</span>
           </h1>
           <span class="flex items-center gap-2">
+            <USwitch
+              v-if="assignee !== undefined"
+              v-model="everyone"
+              label="Everyone's"
+              size="sm"
+              @update:model-value="load"
+            />
             <UButton
               v-if="paused"
               label="Resume"
@@ -831,6 +844,14 @@ onMounted(start)
                             class="relative z-10"
                           />
                         </UTooltip>
+                        <UBadge
+                          v-if="item.assignee !== undefined && item.assignee !== assignee"
+                          :label="item.assigneeName ?? item.assignee"
+                          icon="i-lucide-user"
+                          color="neutral"
+                          variant="outline"
+                          size="sm"
+                        />
                         <UBadge
                           v-if="item.labels.includes(holdLabel)"
                           label="On hold"

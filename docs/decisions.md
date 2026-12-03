@@ -1504,3 +1504,66 @@
   - 舊的 session 屬於離開的那個 store，看板在重開後打 API 會拿到 401、自己切到登入頁，連 Store 視窗一起卸掉，所以 setup 連結不顯示在視窗裡，而是等 `/api/health` 回來後直接開它；沒有 setup 就回首頁。
 - 實測（P4）：`pnpm check` 0 error，`pnpm test` 51 個檔案 672 條全過；Store 頁的單元測試四條：只有 admin、開不起來就不換也不重開、換了以後 `loadConfig` 讀到指標而且 secret 不回傳、留空沿用、有 agent 在跑就擋、沒有 admin 的 store 給的 setup 連結跟下次開機用的是同一把。手動（`auth-builtin`）：在 sqlite 建 admin `onsqlite`；Store 頁換 Postgres，engine 重開成 `store: @tasuki/postgres (picked on the Store page)`、tracker 跟著預設成 postgres，畫面自己開到 setup 並帶好 token，建 `onpg` 進 postgres；Store 頁上連線字串只顯示「Saved. The value can't be shown again.」，`store.json` 裡搜不到明文；換回 SQLite，engine 回到 sqlite、不要 setup，用 `onsqlite` 登得進去。第一次手動時視窗被 401 卸掉、看不到 setup 連結，所以改成直接開連結。
 
+## D132 `init` 不問 store，一律從 sqlite 開始
+
+- 背景：作者 2026-12-03 看到 P4 之後 `init` 還在問 store，提出直接預設 sqlite、要換再到介面上換。
+- 決定（修改 D130「store 由 `init` 問」與 D131 的 `init` 問答）：
+  - `init` 拿掉 Store 那題，寫出的 config 沒有 `store`，起來就是家目錄裡的 sqlite。
+  - 換 store 只有 Store 頁一個入口（D131）。config 的 `store` 照樣讀，給不跑 `init` 的部署（container、手寫 config）用，secret 自己用 `${VAR}` 放環境或 `.env`。
+  - `init` 不再寫 `.env`。重跑 `init` 的三選一不變，「清掉重來」照樣留 `.env` 與 `secret.key`：`.env` 可能有人自己放的變數，`secret.key` 解得開 Store 頁存過的別的 store。
+- 理由：P4 之後換 store 本來就等於換到另一個世界，`init` 先問一次是同一件事的第二個入口。前台少一題、少記一個 `TASUKI_STORE_*` 的命名規則；後台少一套表單問答、`.env` 寫入與連線重試，Store 頁已經有一樣的表單與「先連一次」。
+- 代價：一開始就想用 postgres 又開了登入的人，要先在 sqlite 建一次 admin，換過去再照 setup 連結建一次。
+- 重新檢視：有人要 `init` 一次就落在別的 store、不想先過一次 sqlite 時。
+- 實作（T5，2026-12-03）：
+  - `init.ts` 拿掉 store 問答、`.env` 寫入與 `TASUKI_STORE_` 的命名；`loadStoreForm`、`loadStore` 照樣由 Store 頁使用。`@tasuki/cli` 拿掉只有那條 postgres 測試在用的 `pg`、`@types/pg`。
+  - `init` 選的 agent 只種進 sqlite 的流程。Store 頁換到還沒有流程的 store 時，用目前流程第一條規則的 agent 種預設流程，不然新的 store 會照「沒存過就跟著第一個 agent」變回 claude（D114）。已經有流程的 store 不動，其他東西照 D131 都不帶過去。
+  - `storeSource` 多一個 `default`：config 沒寫 `store`、也沒有指標時，Store 頁寫「Now the default」，不再說是 config 檔的。
+  - 測試不讀真的 `~/.tasuki`：`config.test` 每條先把 `TASUKI_DATA_DIR` 指到暫存資料夾，`doctor.test` 的 config 帶自己的 `dataDir`。P4 之後家目錄有 `store.json` 時，這些測試會讀到它而失敗。
+- 實測（T5）：`pnpm check` 0 error（`repos.ts` 一個原本就有的 warning），`pnpm test` 51 個檔案 672 條全過。`init` 的測試拿掉 Another plugin 與 postgres 兩條，其他的答案少掉 Store 那格；第一條多驗 config 沒有 `store`，`doctor` 照樣過。Store 頁多一條：目前流程用 codex 時，換到空的 store 會種 codex 的預設流程，換到已經有流程的不動。config 多驗 `default` 與 `config` 兩種來源。手動：`init` 只改設定後起 engine，在 Store 頁把 SQLite 換成 Postgres（空的 schema），看板空、引擎暫停、postgres 建出 14 張表；換回 SQLite，原本的卡還在、引擎沒暫停。
+
+## D133 tracker 可以只接某個人的 item，心跳照 assignee 分開記
+
+- 背景：作者 2026-12-03 想在金店的 Jira project 上用 tasuki 跑自己的卡，別人照原本的方式工作。Jira tracker 讀整個 project，別人在 In Progress 的卡會被 execute 認領。作者有兩種用法：一個 tasuki 大家一起用（不篩），或只有自己用 tasuki（只接自己的）。
+- 決定（修改 D66 的「一個 project 只有一個心跳」）：
+  - TrackerPort 多一個選用的 `assignee`。設了之後 engine 認領、接回、dispatch 讀 item 時只看指派給他的；看板列他的與沒指派的，切「Everyone's」看全部。task 不篩，跟著它的 item 走。沒設跟原本一樣。
+  - 新建的 item 不指派。要讓 engine 接，就在詳情頁或使用者 MCP（`assign_item`、`list_people`）指派給那個人。tracker 有 `assign` 與 `people` 才有這個功能，sqlite 與 postgres 沒有。
+  - Run 跑到一半，item 被改指派給別人或沒人，跟被移走一樣是 soft cancel，原因記成 `moved`，不自動接回。
+  - 心跳帶它接誰的 item，每個 assignee 寫在自己的地方（Jira 是 `tasuki.heartbeat.<accountId>`，沒設的是 `tasuki.heartbeat`）。兩個 engine 會搶同一批 item 才擋：其中一個沒設，或兩個設同一個人。判斷在 core，tracker 只負責讀寫。
+  - 表單欄位多一個 `narrows`：只縮小範圍的欄位改了不算換 tracker，看板有卡也能存；但新的範圍有別的 engine 在跑時照樣擋，舊的心跳照樣清掉。
+- 理由：「看得到」跟「會去跑」拆開，新建的卡不會一建就被自己的篩選濾掉，別人的卡也不會被搶。心跳照範圍分開，才撐得起「各自開、各接各的」；照 engine 數擋會把不會撞的也擋掉。
+- 代價：TrackerPort 多 `assignee`、`assign`、`people`，`readHeartbeat` 換成 `readHeartbeats`（testkit 契約跟著改）；engine 多包一層 tracker；選填的下拉多一個清空的選項，D129 的自動選只對必填的格子。
+- 重新檢視：要照 label、component 或 JQL 篩，不只指派人時；sqlite 或 postgres 要有使用者與指派時；task 也要各自指派時。
+- 實作（T6，2026-12-03）：core 的 `assignedOnly` 包 engine 用的 tracker，每次 `list` 都重讀 assignee，因為 Tracker 頁存檔會換掉正在用的 tracker；第一次手動時 engine 啟動時還沒設，包裝就固定成不篩，B 卡被認領後才被收掉，改成每次重讀。Jira 讀 `assignee` 欄位、`PUT /issue/{key}/assignee`、`/user/assignable/search` 只留 `accountType` 是 `atlassian` 的人；心跳先列 project property 再讀每一顆。Tracker 頁的指派那格查完停在「Everyone's items」，選填的下拉在還沒查之前顯示 placeholder，不顯示清空的值。
+- 實測（T6）：`pnpm check` 0 error（`repos.ts` 原本就有的 warning），`pnpm test` 全過。core 多 4 條（engine 只讀那個人的 item、看板列他的與沒指派的、被改指派的 Run 記 `moved`、包好之後才設 assignee 也照篩）、心跳多 1 條（篩不同人放行、有一邊沒篩或同一個人擋）；testkit 的 tracker 契約多 1 條（指派與取消指派不動 version），心跳那條改成讀回的清單裡有它，在真的 KAN 上跑過；Jira 多 1 條（設了 assignee 的心跳跟沒設的分開、清掉一個不影響另一個）；Tracker 頁多 1 條（看板有卡時改 `narrows` 的欄位可以存，新範圍有別的 engine 時擋）；web 多 1 條（選填的格子不自動選）。手動（8795 另起一台、fake runner、KAN）：Tracker 頁查完指派停在 Everyone's，選自己存檔，看板上有兩張卡也存得進去，右上角出現「Everyone's」；兩張卡進 In Progress 後 Resume，只有指派給自己的那張開跑；詳情頁把它改成 Unassigned，Run 標成 `moved` 收掉、留下「Unassigned.」；把另一張指派給自己，下一輪開跑、留下「Assigned to bingyi Ye.」。這個 Jira 站只有一個人能指派，「別人的卡被濾掉」只在單元測試驗過。沒加 E2E：只有 Jira 有這個功能，KAN 只有一個人。
+
+## D134 沒對到任何一站的 tracker status：讀成一站，也能一鍵補站
+
+- 背景：作者 2026-12-03 提出兩種情況：Jira 的 status 比 tasuki 的站多，想讓 tasuki 補成一樣多；還有沒補之前，那些卡要有地方放。原本 Jira tracker 只查對照裡的 status，沒對到的卡在看板上直接看不到，只有 `doctor` 會警告看板欄位。
+- 決定：
+  - 流程的 `roles` 多一個選填的 `unmapped`：tracker 上 status 沒對到任何一站的 item 出現在那站，沒設是 `entry`。
+  - core 包一層（`withUnkeyedItems`）：要那站的 item 時，多問 tracker 一次 `listUnkeyed`，讀回來的當成那站；從那站移走時，用 item 在 tracker 真正的 status 當 `expectedFrom`。tracker 只要多一個選用的 `listUnkeyed`，sqlite 收任何 key，沒有這種 item，不用實作。
+  - Jira 的 `transition` 收到不是任何一站的 `expectedFrom` 時，當成 Jira 自己的 status id。
+  - Workflow 頁多一顆按鈕，把沒有站用到的 tracker status 各補一站，插在「tracker 順序比它前面的最後一站」後面，所以站的順序跟 tracker 一樣。補的只是草稿，名字、角色、規則都還要人自己接，按 Save 才存，照原本的檢查走。Jira 的 `listStatuses` 改成照第一個看板的欄位排，看板上沒有的放最後。
+- 理由：卡不能消失，這是前台最大的認知負擔；包一層讓 tracker plugin 只多一個查詢，移動的語意不變。補站放前端草稿，不另開 API，存檔的檢查一條都不用多寫。
+- 代價：要那站時 Jira 多一次搜尋；站的 ID 從名字轉，中文名字轉不出來，退回 `status-<id>`，要自己改。
+- 重新檢視：同一組共用 key（D104）的站被當成 `unmapped` 時，從那站在組裡移動只寫 store、不動 Jira，卡在 Jira 上留在原本沒對到的 status；有人在意時再處理。
+- 實作（T7，2026-12-03）：core 的 `withUnkeyedItems` 包在 `withSharedStatuses` 裡面；`get`、`updateItem`、加減 label、`assign` 回來的 item 也照樣換站。Workflow 頁的角色多一格「Cards in a status no station has show in」，只有 tracker 有 status 清單時出現。
+- 實測（T7）：core 多 3 條（只在要那站時出現、從那站移走照 tracker 真正的 status、沒有 `listUnkeyed` 的 tracker 不包）。手動（8796 另起一台，接新開的 team-managed project `MID`，status 是待辦事項、進行中、審核中、完成，跟金店一樣）：tasuki 只設 To Do、In Progress、Done 三站，`MID-1` 放在 Jira 的審核中，看板上出現在 To Do；Workflow 頁按「Add the tracker's other status」，審核中插在 In Progress 與 Done 之間，存檔後卡跑到新的那一欄。存回三站、卡移回審核中，從 To Do 拖到 In Progress，Jira 上變成進行中。第一次手動時這一拖會失敗：Jira 的 `transition` 把原始 status id 丟給對照轉換，對照裡沒有它，所以補了上面那條。
+
+## D135 從 Workflow 頁把站推到 Jira：補 status、排看板，不刪
+
+- 背景：作者 2026-12-03 想讓 Jira 的 status 跟 tasuki 的站一樣多，順序也一樣，改之前要有警告（待釐清 14 的「代為去改 Jira」）。
+- 決定：
+  - TrackerPort 多一個選用的 `pushStatuses(stations, preview)`。預覽只讀；真的做時，每個在 Jira 沒有 status 的站加一個（同名的直接用），各一條從任何 status 都能進來的轉移，再把第一個看板的欄位排成站的順序，回傳新的 key 與看板有沒有排好。
+  - 站的分類：新卡那站是待辦、完成那站是完成、其他是進行中，照 Jira 的三種分類。
+  - Workflow 頁的「Push the statuses to the tracker」只給 admin，因為改的是別人系統的 workflow，比改 tasuki 的流程重。先預覽，警告這會影響所有用這個 project 的人，確認後才改；新的 key 填進草稿，按 Save 才存。不進使用者 MCP，跟流程設定一樣。
+  - 只支援 team-managed；company-managed 的 workflow 是跨 project 共用的，回錯請人找 Jira admin。
+  - 不刪 status。沒有站用到、task 也沒用到的 status 列在預覽裡，請人在 Jira 自己刪。
+- 理由：
+  - 刪不掉是 Jira 公開 API 的限制，不是取捨：2026-12-03 在 MID（team-managed）上試 `POST /workflows/update` 拿掉 status，不給 `statusMappings` 說缺 project 的對照；每個 issue type 都給，`statusMigrations` 空的說不能空，不空的說「這個 status 不在原本的 workflow」，連建 project 時就有的 In Review 也一樣，`/workflows/update/validation` 給的錯一樣。
+  - 看板欄位只有內部 API `PUT /rest/greenhopper/1.0/rapidviewconfig/columns` 能排，回 500 但會存（待釐清 14 的紀錄），所以排完一定重讀看板確認，排不好就在畫面上列出順序請人自己拖。
+- 代價：內部 API 沒有文件、隨時會變；刪 status 要去 Jira。
+- 重新檢視：Jira 的公開 API 能刪 team-managed 的 status 時；要支援 company-managed 時；內部 API 不能用時。
+- 實作（T8，2026-12-03）：Jira 的 `pushStatuses` 讀 `/workflows`（帶 `expand=values.transitions`），一次 `POST /workflows/update` 加 status 與轉移，既有 status 帶回原本的 `id`，新的用 UUID 當 `statusReference`（D59）；看板順序已經對就不打內部 API。REST 是 `POST /api/flow/push`，`preview` 預設是 true。
+- 實測（T8）：core 多 2 條（分類照角色、沒有 `pushStatuses` 的 tracker 回錯）。手動（8796，MID）：tasuki 加一站 AI Review 放在 In Progress 與 Done 之間，預覽列出「加 AI Review」與「留著 Probe」（審核中沒被列，因為 task 的 in-review 還用它）；確認後 Jira 多了 `10019 AI Review`，看板是 To Do > In Progress > AI Review > Done，之後才是沒有站用到的審核中與 Probe，沒有跳順序警告；存檔後把 MID-1 拖到 AI Review，Jira 上是 10019。試刪 status 時留下的 Probe 刪不掉，留在 MID 上。
+

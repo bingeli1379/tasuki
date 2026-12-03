@@ -8,6 +8,8 @@ export interface JiraOptions {
   issueTypes: { item: string; task: string }
   // The issue link type id for "blocks" between tasks.
   dependencyLinkType: string
+  // The account id whose items the engine takes; unset: everyone's (D133).
+  assignee?: string
 }
 
 function requireString(value: unknown, path: string): string {
@@ -29,5 +31,8 @@ export function parseOptions(raw: unknown): JiraOptions {
       task: requireString(types['task'], 'issueTypes.task'),
     },
     dependencyLinkType: requireString(o['dependencyLinkType'], 'dependencyLinkType'),
+    ...(typeof o['assignee'] === 'string' && o['assignee'] !== ''
+      ? { assignee: o['assignee'] }
+      : {}),
   }
 }

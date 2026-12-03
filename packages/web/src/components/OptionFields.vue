@@ -11,7 +11,7 @@ import {
 // The fields of a plugin's own form (D111). A secret already saved is never sent back; it
 // shows as set, and left blank it is kept (D106).
 const values = defineModel<Record<string, string>>({ required: true })
-defineProps<{
+const props = defineProps<{
   fields: OptionField[]
   // Choices a lookup brought for the select fields, over the field's own.
   choices?: Record<string, { value: string; label: string }[]>
@@ -21,6 +21,16 @@ defineProps<{
 
 // A saved secret shows as saved, like a secrets row; Replace brings the box to paste a new one.
 const replacing = ref(new Set<string>())
+
+// An optional select can go back to empty: a select item cannot carry an empty value, so
+// that choice has one of its own, named by the field's placeholder (D133).
+const NONE = '\u0000none'
+const selectItems = (f: OptionField): { value: string; label: string }[] => {
+  const listed = props.choices?.[f.key] ?? f.choices ?? []
+  return f.required || listed.length === 0
+    ? listed
+    : [{ value: NONE, label: f.placeholder ?? 'None' }, ...listed]
+}
 
 const shown = (f: OptionField): boolean =>
   f.showWhen === undefined || values.value[f.showWhen.key] === f.showWhen.value
@@ -115,11 +125,11 @@ const rows = (f: OptionField): number =>
     />
     <USelect
       v-else-if="f.type === 'select'"
-      :model-value="values[f.key] ?? ''"
-      :items="choices?.[f.key] ?? f.choices ?? []"
+      :model-value="values[f.key] || (selectItems(f)[0]?.value === NONE ? NONE : '')"
+      :items="selectItems(f)"
       :placeholder="lookup ? 'Look up first' : (f.placeholder ?? '')"
       class="w-full"
-      @update:model-value="(v) => (values[f.key] = String(v))"
+      @update:model-value="(v) => (values[f.key] = v === NONE ? '' : String(v))"
     />
     <div v-else-if="f.type === 'secrets'" class="flex flex-col gap-2">
       <div
