@@ -404,6 +404,7 @@ function dropOutcome(rule: RuleDraft, name: string): void {
   <UModal
     v-model:open="open"
     title="Workflow"
+    :dismissible="false"
     description="Statuses and rules. Saved, the engine follows them from its next round."
     :ui="{ content: 'sm:max-w-4xl', description: 'pe-8' }"
   >

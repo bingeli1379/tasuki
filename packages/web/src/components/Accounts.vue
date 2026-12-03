@@ -141,6 +141,7 @@ async function reset(): Promise<void> {
   <UModal
     v-model:open="open"
     title="Accounts"
+    :dismissible="false"
     :description="
       keepsAccounts
         ? 'Everyone who can sign in, and what they may do.'

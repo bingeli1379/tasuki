@@ -82,6 +82,7 @@ const day = (iso: string): string => new Date(iso).toLocaleDateString()
   <UModal
     v-model:open="open"
     title="API tokens"
+    :dismissible="false"
     description="For your own AI client on /mcp, such as Claude Code. It acts as you."
   >
     <template #body>

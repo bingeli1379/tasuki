@@ -45,7 +45,7 @@ test('the first admin comes from the setup token, adds a member, and the member 
   await accounts.getByLabel('Confirm password').fill('member password')
   await accounts.getByRole('button', { name: 'Add account' }).click()
   await expect(accounts.getByRole('listitem', { name: 'amy' })).toContainText('Member')
-  await page.keyboard.press('Escape')
+  await accounts.getByRole('button', { name: 'Close' }).click()
 
   // A personal API token lets /mcp in until it is revoked.
   await page.getByRole('button', { name: 'Account' }).click()
@@ -63,7 +63,7 @@ test('the first admin comes from the setup token, adds a member, and the member 
   await tokens.getByRole('button', { name: 'Revoke laptop' }).click()
   await expect(tokens.getByText('No tokens yet.')).toBeVisible()
   expect((await mcp(token)).status()).toBe(401)
-  await page.keyboard.press('Escape')
+  await tokens.getByRole('button', { name: 'Close' }).click()
 
   await page.getByRole('button', { name: 'Account' }).click()
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
@@ -93,6 +93,6 @@ test('the first admin comes from the setup token, adds a member, and the member 
   const detail = page.getByRole('dialog')
   await expect(detail.getByRole('heading', { name: 'signed in' })).toBeVisible()
   await detail.getByLabel('Add a comment').fill('mine')
-  await detail.getByRole('button', { name: 'Comment' }).click()
+  await detail.getByRole('button', { name: 'Comment', exact: true }).click()
   await expect(detail.getByRole('article', { name: 'Comment by amy' })).toContainText('mine')
 })

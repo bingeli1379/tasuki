@@ -169,6 +169,7 @@ function removeKey(i: number): void {
   <UModal
     v-model:open="open"
     title="Repositories"
+    :dismissible="false"
     description="What agents work in. tasuki keeps a clone of each and fetches it before a Run; an agent adds a worktree from it, and an item names it by its name. An account stands for all its repositories, each cloned the first time an agent needs it."
     :ui="{ content: 'sm:max-w-3xl', description: 'pe-8' }"
   >

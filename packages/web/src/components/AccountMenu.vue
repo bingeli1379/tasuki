@@ -57,7 +57,7 @@ async function signOut(): Promise<void> {
     </UButton>
   </UDropdownMenu>
   <ApiTokens v-model:open="tokensOpen" />
-  <UModal v-model:open="passwordOpen" title="Change password">
+  <UModal v-model:open="passwordOpen" title="Change password" :dismissible="false">
     <template #body>
       <form class="flex flex-col gap-4" @submit.prevent="changePassword">
         <UFormField label="Current password" required>
