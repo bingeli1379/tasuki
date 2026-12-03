@@ -123,7 +123,21 @@ describe('answerItem', () => {
     ])
   })
 
-  it('refuses an item no agent asked on, a blank answer, and a stale status', async () => {
+  it('answers a Run that failed or left manual work just the same (D124)', async () => {
+    for (const outcome of ['failed', 'max_attempts', 'blocked_manual'] as const) {
+      const { tracker, store } = setup([
+        { rule: 'split', from: 'ready-to-split', to: 'needs-answers', outcome },
+      ])
+      const moved = await answerItem(tracker, store, flow, {
+        ref: 'X-1',
+        from: 'needs-answers',
+        answer: 'Try the other branch.',
+      })
+      expect(moved.status).toBe('to-split')
+    }
+  })
+
+  it('refuses an item no Run left waiting, a blank answer, and a stale status', async () => {
     // Moved elsewhere, or moved here by a Run that finished its work: nothing waits on an answer.
     for (const run of [
       { rule: 'split', from: 'ready-to-split', to: 'done', outcome: 'needs_input' as const },
@@ -136,7 +150,7 @@ describe('answerItem', () => {
           from: 'needs-answers',
           answer: 'a',
         }),
-      ).rejects.toThrow('no agent is waiting on an answer for X-1')
+      ).rejects.toThrow('no Run left X-1 waiting on a person')
       expect(moved.log).toEqual([])
     }
     const asked = setup([

@@ -119,11 +119,12 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
     'answer_item',
     {
       description:
-        'Answer the questions an agent stopped on, and let it carry on: leaves your answer as a ' +
-        'comment, then moves the item to the status the rule of the Run that asked watches, ' +
-        'where it picks the item up again. get_item says where as answerTo. Fails unless the ' +
-        'last Run ended in needs_input and moved the item where it is; then add a comment and ' +
-        'move it yourself. `from` is as in move_item. Returns the moved item.',
+        'Answer what a Run stopped on, and let its rule carry on: leaves your answer as a ' +
+        'comment, then moves the item to the status the rule of that Run watches, where it ' +
+        'picks the item up again. get_item says where as answerTo. Fails unless the last Run ' +
+        'ended in needs_input, blocked_manual, failed or max_attempts and moved the item where ' +
+        'it is; then add a comment and move it yourself. `from` is as in move_item. Returns the ' +
+        'moved item.',
       inputSchema: {
         ref: z.string().describe('The item ref'),
         from: z.string().describe('Logical status the item is in now'),

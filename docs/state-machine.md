@@ -79,7 +79,7 @@ engine 每輪 poll 在復原之後、認領之前檢查，接回到那條規則�
 - `cancelled` 的 Run 不動 status。item 停在原地，由人決定下一步。按 Stop 會順手貼上 `hold`，不然下一輪又會被認領（D72）。`hold` 拿掉後，停在 claim status 的 item 由 engine 送回 watch status，停在 watch status 的直接被 Poller 撿起。
 - 規則 A 要能容忍 item 底下已經有 task（refine 階段建立的 manual task）。
 - 打回：人在 `in-review` 留 note、移回 `in-progress`，execute 的 agent 讀到上次 Run 之後的 note，沒有 task 涵蓋的先開新 task 再做，done 的 task 不動（D123）。沒有留言就拉回去，task 全 done，agent 報 succeeded，item 回 `in-review`。
-- agent 問了問題、item 停在 `needs-answers` 時，人可以「回覆並繼續」：留言後 item 回到那個 Run 的規則盯的站（split 是 `ready-to-split`；只有回報 `needs_input` 的才有這顆按鈕），規則再撿起來。看板是留言框旁的按鈕，使用者 MCP 是 `answer_item`（D122）。
+- Run 把 item 停在等人的站時，人可以「回覆並繼續」：留言後 item 回到那個 Run 的規則盯的站（split 是 `ready-to-split`，execute 是 `in-progress`），規則再撿起來。最近一次 Run 是 `needs_input`、`blocked_manual`、`failed` 或 `max_attempts`，而且是它把 item 送來現在這站時才有這顆按鈕，所以 `needs-answers` 與 `blocked` 都有；手拖進來的沒有，不知道要送回哪條規則。看板是留言框旁的按鈕，使用者 MCP 是 `answer_item`（D122、D124）。
 
 ### Dispatch（M2）
 

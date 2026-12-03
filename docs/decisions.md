@@ -1383,3 +1383,11 @@
 - 代價：沒有東西強制打回要寫回饋，忘了留言就拉回去，execute 會看到 task 全 done 直接報 succeeded，卡片彈回 `in-review`。新開的 task 不經過 `split-review`。dispatch 的 note agent 用內建 prompt，使用者改不到。
 - 取代：D32 的 `ready-to-rework` 站、D33、D75、D86 與 D109 的 `rework` 角色與 `needsFeedback`、D71 的打回按鈕、D114 預設規則裡的 rework。
 - 重新檢視：常有人忘了留言就打回時（考慮看板在移回 watch 站時提示留言）；有人要改 dispatch note agent 的 prompt 時（考慮規則上加第二份 prompt）。
+
+## D124 「回覆並繼續」不只給問問題的 Run
+
+- 背景：作者要 `needs-answers` 與 `blocked` 都有那顆按鈕（2026-12-03）。D122 只在最近一次 Run 回報 `needs_input` 時出現，split 失敗、execute 只剩 manual task、試到放棄而進 `blocked` 的都沒有，人得自己留言再拖回去。
+- 決定：`answerTarget` 認的結果從 `needs_input` 放寬到 `needs_input`、`blocked_manual`、`failed`、`max_attempts`，條件照舊是那個 Run 把 item 送到現在這站，送回那條規則現在盯的站。按鈕與 `answer_item` 的字不變。`succeeded` 與規則自己宣告的結果不算：成功送進 `in-review` 的有站上的 `→ In Progress`，D122 擋掉的就是這種。
+- 理由：D123 之後 agent 開跑先讀整張卡，留言再送回去在這四種情況都是對的動作。不用站上的 `outcomes`：`blocked` 可能是 split 送來的，固定一顆 `→ In Progress` 會送錯規則。
+- 代價：`blocked_manual` 時 manual task 還沒做完就按下去，agent 讀完留言照樣可能再回 `blocked`。
+- 重新檢視：有人要在手拖進 `blocked` 的 item 上也有按鈕時（那時要讓人選送去哪）。
