@@ -9,7 +9,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 
 ## 形狀
 
-`tracker` 用 `plugin` 加 `options` 指定（D48，見 plugins.md），存在 store、在 Tracker 頁改，表單是 plugin 自己描述的（D111）；沒存過時是 store 的那個 plugin（它也提供 tracker 的話），不然是 `@tasuki/sqlite`（D1、D131）。`store` 也是 `plugin` 加 `options`，省略時是 `@tasuki/sqlite`（D88）；`@tasuki/postgres` 讀 `url`（連線字串，D130）。`init` 照 store plugin 的 `forms.store` 問 options，secret 欄位寫成 `${TASUKI_STORE_<欄位>}`（`url` 是 `TASUKI_STORE_URL`，`auth.token` 是 `TASUKI_STORE_AUTH_TOKEN`），值放在旁邊的 `.env`（D131）。`agents` 的每一個 agent 也是 `plugin` 加 `options`，指定一個 runner plugin（D63），存在 store、在 Agents 頁改，表單也是 plugin 自己描述的（D107、D111）；沒存過時是 `claude` 與 `codex` 兩個（D110）。
+`tracker` 用 `plugin` 加 `options` 指定（D48，見 plugins.md），存在 store、在 Tracker 頁改，表單是 plugin 自己描述的（D111）；沒存過時是 store 的那個 plugin（它也提供 tracker 的話），不然是 `@tasuki/sqlite`（D1、D131）。`store` 也是 `plugin` 加 `options`，省略時是 `@tasuki/sqlite`（D88）；`@tasuki/postgres` 讀 `url`（連線字串，D130）。`init` 不問 store，在 Store 頁換，表單是 plugin 的 `forms.store`，選的存在 `<dataDir>/store.json`，比 config 的 `store` 優先（D131、D132）。不跑 `init` 的部署（例如 container）照樣在 config 寫 `store`，secret 用 `${VAR}` 從環境或 `.env` 讀。`agents` 的每一個 agent 也是 `plugin` 加 `options`，指定一個 runner plugin（D63），存在 store、在 Agents 頁改，表單也是 plugin 自己描述的（D107、D111）；沒存過時是 `claude` 與 `codex` 兩個（D110）。
 
 ```jsonc
 {
@@ -130,7 +130,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 ## 路徑
 
 - config 檔是選用的（D105）。用 `--config <path>` 指定時一定要存在，找不到就報錯；沒給就找家目錄（`TASUKI_DATA_DIR`，沒設是 `~/.tasuki`）裡的 `tasuki.config.jsonc`，不看工作目錄，在哪個資料夾打指令都是同一台（D112）。家目錄也沒有 config 就全部用預設值與環境變數，`tasuki start` 照樣起得來。
-- `tasuki init` 先問家目錄（Enter 是 `TASUKI_DATA_DIR` 或 `~/.tasuki`），再問要不要登入、port 與預設規則用哪個 agent（claude 或 codex），把 config 寫進那裡，不寫 `dataDir`，資料跟 config 在同一個資料夾；tracker 與 agent 都在看板上設（D105）。選的資料夾已經有 config 就先警告，再問要不要全部刪掉重來：不要就原封不動結束，要就照常問完，刪掉資料夾裡 `.env` 以外的東西再寫新的（D112）。選的資料夾不是其他指令找得到的那個，結束時印出要加進 shell 的 `export TASUKI_DATA_DIR=...`。新寫的 config 會順便把用選定 agent 的預設流程存成 store 的第一版（D114）。
+- `tasuki init` 先問家目錄（Enter 是 `TASUKI_DATA_DIR` 或 `~/.tasuki`），再問要不要登入、port 與預設規則用哪個 agent（claude 或 codex），把 config 寫進那裡，不寫 `dataDir`，資料跟 config 在同一個資料夾；store、tracker 與 agent 都在看板上設，store 一開始是 sqlite（D105、D132）。選的資料夾已經有 config 就先警告，再三選一，預設是取消：取消就原封不動結束；只改設定就照常問完、重寫 config，資料不動；清掉重來就照常問完，刪掉資料夾裡 `.env` 與 `secret.key` 以外的東西再寫新的（D112、D130）。選的資料夾不是其他指令找得到的那個，結束時印出要加進 shell 的 `export TASUKI_DATA_DIR=...`。新寫的 config 會順便把用選定 agent 的預設流程存成 store 的第一版（D114）。
 - config 裡所有相對路徑都相對於 config 檔所在的資料夾，不是 process 的工作目錄。
 - `dataDir` 預設是家目錄（D105、D112），寫在檔案裡的相對路徑相對於 config 所在的資料夾。tracker 是 sqlite 時，檔案固定在 `<dataDir>/tracker.db`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`，`workspace.root` 沒設時是 `<dataDir>/workspaces`。
 - 啟動時印出解析後的絕對路徑。

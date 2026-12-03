@@ -93,7 +93,7 @@ export async function loadTrackerForm(
   return p.forms?.tracker
 }
 
-// The form init and the Store page ask a store plugin's options with (D131); none when it
+// The form the Store page asks a store plugin's options with (D131, D132); none when it
 // gives none.
 export async function loadStoreForm(
   name: string,
