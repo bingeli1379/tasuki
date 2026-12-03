@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ApiError, call, messageOf, sendJson } from '../api'
-import { toOptions, toValues, type OptionField as Field } from '../option-values'
+import { pickOnlyChoices, toOptions, toValues, type OptionField as Field } from '../option-values'
 import OptionFields from './OptionFields.vue'
 
 // Which tracker the engine runs on, for an admin (D105). The form is the plugin's own; a
@@ -106,6 +106,7 @@ async function lookUp(): Promise<void> {
         options: toOptions(fields.value, values.value, switched.value ? {} : loaded.value?.options),
       }),
     )
+    values.value = pickOnlyChoices(values.value, choices.value)
   } catch (e) {
     toast.add({ title: messageOf(e), color: 'error' })
   } finally {
