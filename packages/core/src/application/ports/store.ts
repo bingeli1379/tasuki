@@ -74,6 +74,8 @@ export interface StorePort {
   // The agent did something: lastActivityAt becomes now.
   touch(id: string): Promise<void>
   recordSession(id: string, sessionId: string): Promise<void>
+  // The agent's latest process group: a runner may start its CLI again within one Run (D137).
+  recordProcess(id: string, host: string, pid: number): Promise<void>
   // What the agent's CLI refused it, as the runner read it when the agent exited (D107).
   recordDenials(id: string, denials: Denial[]): Promise<void>
   // Keeps the first report; throws InvalidInput on a second one or once the Run is over.

@@ -34,6 +34,9 @@ export interface Run {
   to?: string
   // The agent session this Run ran in, once the runner knows it.
   sessionId?: string
+  // The agent's process group and the machine it runs on, for the next engine there to end it
+  // when this one died without doing so (D137).
+  process?: { host: string; pid: number }
   workspace: string
   state: 'running' | 'finished'
   outcome?: Outcome

@@ -46,6 +46,9 @@ function toRun(row: Row): Run {
     ...optional('from', row['from_status']),
     ...optional('to', row['to_status']),
     ...optional('sessionId', row['session_id']),
+    ...(typeof row['process_host'] === 'string' && typeof row['process_pid'] === 'number'
+      ? { process: { host: row['process_host'], pid: row['process_pid'] } }
+      : {}),
     workspace: String(row['workspace']),
     state: row['state'] as Run['state'],
     ...(optional('outcome', row['outcome']) as { outcome?: Outcome }),
@@ -158,6 +161,13 @@ export function createPostgresStore(pool: pg.Pool, clock: Clock): StorePort {
     },
     async recordSession(id, sessionId) {
       await changed('UPDATE run SET session_id = $1 WHERE id = $2', [sessionId, id])
+    },
+    async recordProcess(id, host, pid) {
+      await changed('UPDATE run SET process_host = $1, process_pid = $2 WHERE id = $3', [
+        host,
+        pid,
+        id,
+      ])
     },
     async recordDenials(id, denials) {
       await changed('UPDATE run SET denials = $1 WHERE id = $2', [JSON.stringify(denials), id])

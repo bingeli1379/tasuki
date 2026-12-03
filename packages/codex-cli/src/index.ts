@@ -242,6 +242,7 @@ const plugin: Plugin = definePlugin({
               stdio: ['pipe', 'pipe', 'pipe'],
             })
             child = proc
+            if (proc.pid !== undefined) spec.onSpawn(proc.pid)
             proc.stdin.on('error', () => {})
             proc.stdin.end(
               options.appendSystemPrompt === undefined

@@ -155,6 +155,7 @@ interface RunSpec {
   logPath: string                    // <dataDir>/logs/<runId>.log, named by the engine; the runner writes the agent's output here
   onActivity(): void                 // output seen: lastActivityAt (D34)
   onSession(id: string): void        // the session this Run is in, kept on the Run
+  onSpawn(pid: number): void         // the CLI's process group, kept on the Run for the next engine (D137)
 }
 interface RunHandle {
   readonly exit: Promise<{ code: number | null; signal: string | null }>

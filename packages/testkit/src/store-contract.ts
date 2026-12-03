@@ -96,10 +96,13 @@ export function describeStoreContract(
       await store.renewLease(run.id, 120)
       await store.touch(run.id)
       await store.recordSession(run.id, 'session-1')
+      await store.recordProcess(run.id, 'box', 4242)
+      await store.recordProcess(run.id, 'box', 4343)
       expect(await store.getRun(run.id)).toMatchObject({
         leaseUntil: at(T0 + 180_000),
         lastActivityAt: at(T0 + 60_000),
         sessionId: 'session-1',
+        process: { host: 'box', pid: 4343 },
       })
     })
 

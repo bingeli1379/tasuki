@@ -74,4 +74,6 @@ export const STORE_MIGRATIONS: readonly string[] = [
     saved_at TEXT NOT NULL,
     PRIMARY KEY (doc, version)
   );`,
+  // D137: the agent's process group and its machine, for the next engine to end it.
+  `ALTER TABLE run ADD COLUMN process_host text, ADD COLUMN process_pid integer;`,
 ]
