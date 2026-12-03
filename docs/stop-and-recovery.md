@@ -69,6 +69,12 @@
 
 暫停只擋認領。lease 復原、偵測 hold 與移走、自動接回、取消與寬限都照跑，它們不會開新的 Run，停掉反而讓 item 卡在半路。旗標存在 store，server 重開還是暫停的。全新的 store 一開始就是暫停的，人看過規則按 Resume 才開始跑，所以連上一個已經有卡的 Jira project 時不會馬上動到它們（D114）。看板上方有 Pause（含 Pause and stop all agents）與 Resume，暫停中顯示一條提示；使用者 MCP 是 `pause_engine`（`kill` 可選）與 `resume_engine`。CLI 是 `tasuki pause [--kill]` 與 `tasuki resume`，直接開 store 呼叫同一個 use case，不用連到 engine（D73、D98）。
 
+### 關掉 engine
+
+`tasuki stop` 讀 `<dataDir>/tasuki.pid`，送 SIGTERM 給 engine，跟在終端機按 Ctrl+C 一樣：清掉 tracker 上的心跳、刪掉 pid 檔後結束。10 秒內沒結束就送 SIGKILL，心跳留著，三輪 poll 後過期（D95）。不管哪一種，跑到一半的 Run 都沒有收尾，下次啟動時由下面的 lease 復原接手。只想停 agent、不關 engine 用 `pause --kill`。
+
+`tasuki start -d` 把同一個 `start` 丟進背景，輸出寫到 `<dataDir>/tasuki.log`，engine 起好（pid 檔出現）才回到提示字元；啟動中掛了就印出這次寫進 log 的內容並 exit 1。pid 檔裡的 engine 還活著時拒絕再起一個。`tasuki status` 在跑時 exit 0，沒在跑時 exit 3（D127）。
+
 ## Lease 與當機復原
 
 - Run 建立時帶 `leaseUntil = now + leaseSeconds`（草稿：120 秒）。

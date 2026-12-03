@@ -253,7 +253,7 @@ packages/
                 engine (Poller and Run supervision), plugin loader, config loading, doctor (D95),
                 the built board served at /
   web/          Vue 3 + Vite SPA
-  cli/          the `tasuki` bin: start, doctor, pause, resume, init; depends on every
+  cli/          the `tasuki` bin: start [-d], stop, status, doctor, pause, resume, init; depends on every
                 built-in plugin and carries the built board (D98)
 Dockerfile      the container image: the CLI from its tarballs, plus the claude and codex CLIs (D100)
 docker/         compose.yaml and the config it mounts, an example to start from

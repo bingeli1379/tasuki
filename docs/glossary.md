@@ -44,6 +44,8 @@
 | workspace | engine 給每張 item 的工作目錄，Run 的 cwd。 |
 | repository | Repositories 頁上的一個 git repo，有名字、網址與登入方式。tasuki 在 `<dataDir>/repos/<名字>.git` 留一份 clone，Run 前 fetch，agent 從它開 worktree（D120）。網址結尾是 `/*` 的一列是帳號，代表底下所有 repo，agent 用 `open_repository` 叫到哪個才 clone 哪個。 |
 | heartbeat | engine 每輪寫在 tracker 上的 `{ engineId, lastSeen }`，第二個 engine 看到它還新鮮就拒絕啟動（D66、D95）。sqlite 沒有。 |
+| pid 檔 | `<dataDir>/tasuki.pid`，engine 起好之後寫下自己的 pid，正常結束時刪掉。`tasuki stop`、`status` 與 `start -d` 的防重複都靠它，pid 已經不在的檔案當作沒在跑（D127）。 |
+| `tasuki stop` / Stop | `tasuki stop` 關掉整個 engine。看板與詳情上的 Stop 是停一個 Run，engine 照跑。 |
 | doctor | 啟動前的檢查：config、plugin 載入、流程對 tracker 的 workflow、agent preflight、另一個 engine。全部列完才結束，有錯就 exit 1（D95）。 |
 
 ## Agent

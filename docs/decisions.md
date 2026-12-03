@@ -1417,3 +1417,17 @@
 - 代價：灰字只在行尾出現，行中間打不會提示；鏡像跟 textarea 要同字型同大小，改其中一邊的樣式要一起改。
 - 重新檢視：要列機器設定或 repo 裡的 skill 時；有人要在行中間也能補完時。
 
+## D127 `tasuki start -d`、`stop`、`status`
+
+- 背景：作者 2026-12-03 想讓 `tasuki start` 不佔著終端機，要停的時候也有指令。之前只能自己 `nohup ... &`，停要找 pid 去 kill。
+- 決定：
+  - 照 `pg_ctl` 的形狀：一個 data dir 一個 engine，pid 檔放 `<dataDir>/tasuki.pid`，背景的輸出 append 到 `<dataDir>/tasuki.log`，等真的起好才回來。
+  - pid 檔由 engine 自己寫，在 port 開始聽、啟動訊息印完之後；收到 SIGINT、SIGTERM 時只刪內容是自己 pid 的檔（`pnpm dev` 重啟時下一個可能已經寫了）。前景的 `tasuki start` 也寫，所以 `stop`、`status` 對它一樣有效。
+  - `start -d` 用同一組參數（`--config` 照帶）spawn 一個 detached 的自己，看到 pid 檔變成子程序的 pid 才算起好，印出子程序這次寫進 log 的內容（data dir、setup token、看板網址都在裡面）。子程序先結束就印同一段並 exit 1；60 秒還沒起好就說它還在起、去看 log。pid 檔裡的 engine 還活著就拒絕。
+  - `stop` 照 Docker：SIGTERM，10 秒後還在就 SIGKILL。沒在跑時印一行、exit 0，跟 `docker stop` 一樣能重複打。
+  - `status` 照 `pg_ctl status`：在跑 exit 0，沒在跑 exit 3。
+  - 程式放在 `server` 的 `engine-process.ts`，CLI 照 D98 只做參數解析。
+- 理由：tasuki 的 `engineId` 本來就是「主機名:dataDir」，一個 data dir 就是一個 instance，pid 檔跟著放最自然。沒照 Caddy 拆成 `run`（前景）與 `start`（背景）：現在的 `start` 是前景，拆了等於翻掉它的意思。沒照 pm2 另養一個常駐的管理 process：一個 instance 只有一個 process，不值得。`stop` 不無限等，因為 agent 卡住時 engine 可能遲遲不結束。
+- 代價：pid 被系統重新分配給別的 process 時，`status` 會誤以為還在跑，`stop` 會送訊號給那個 process。engine 被 SIGKILL 時跑著的 agent CLI 不會被一起收掉（跟 Ctrl+C 一樣，待釐清 7）。前景的 `tasuki start` 不檢查 pid 檔，同一個 data dir 起兩個前景 engine 仍然只有 tracker 的心跳擋（sqlite 沒有心跳）。
+- 實測：`engine-process.test.ts` 四條（認得自己寫的 pid 且只刪自己的、crash 留下的檔算沒在跑、第二次 `start -d` 被拒、啟動中掛掉只印這次的 log）。`pnpm verify:cli-install` 用 tarball 裝好的 `tasuki` 多跑一段：`start -d` 回來、`status` 是 0、`/api/board` 有回應、第二次 `start -d` 被拒、`stop` 之後 `status` 是 3、port 不再回應。SIGKILL 那條沒有實測。
+- 重新檢視：要開機自動起、掛了自動重啟時（改成產生 launchd 或 systemd 的設定，不是自己寫 supervisor）；Windows 要支援時（沒有 SIGTERM，`process.kill` 會直接殺掉）。
