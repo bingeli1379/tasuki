@@ -46,15 +46,18 @@ const mapping = {
   task: TASK_STATUS_DISPLAY,
 }
 const statuses = createStatusMap(mapping)
-// What parseFlow derives from the rework rule.
-const workflow = {
-  ...DEFAULT_WORKFLOW,
-  roles: { ...DEFAULT_WORKFLOW.roles, rework: 'ready-to-rework' },
-}
 const liveFlow = (rules: Rule[]) =>
   createLiveFlow(
     { agents: ['fake'], defaultMaxAttempts: 3 },
-    { flow: { workflow, statuses: mapping, rules, holdLabel: 'hold' } satisfies Flow, raw: {} },
+    {
+      flow: {
+        workflow: DEFAULT_WORKFLOW,
+        statuses: mapping,
+        rules,
+        holdLabel: 'hold',
+      } satisfies Flow,
+      raw: {},
+    },
   )
 
 // Config fills these in from the failure role.
@@ -66,7 +69,6 @@ const split: Rule = {
   claim: 'splitting',
   agent: 'fake',
   dispatch: false,
-  needsFeedback: false,
   maxAttempts: 2,
   prompt: '',
   session: 'fresh',
@@ -79,7 +81,6 @@ const execute: Rule = {
   watch: 'in-progress',
   agent: 'fake',
   dispatch: false,
-  needsFeedback: false,
   maxAttempts: 2,
   prompt: '',
   session: 'fresh',
@@ -91,33 +92,18 @@ const execute: Rule = {
   },
 }
 
-// Rule C: same claim status as split, and its new tasks go through split-review too.
-const rework: Rule = {
-  id: 'rework',
-  watch: 'ready-to-rework',
-  claim: 'splitting',
-  agent: 'fake',
-  dispatch: false,
-  needsFeedback: true,
-  maxAttempts: 2,
-  prompt: '',
-  session: 'fresh',
-  outcomes: { succeeded: 'split-review', needs_input: 'blocked', ...toFailure },
-}
-
 // An AI review station: nothing of its own to check, so its rule names every way out.
 const review: Rule = {
   id: 'ai-review',
   watch: 'in-review',
   agent: 'fake',
   dispatch: false,
-  needsFeedback: false,
   maxAttempts: 2,
   prompt: '',
   session: 'fresh',
   outcomes: {
     approve: 'done',
-    changes: 'ready-to-rework',
+    changes: 'in-progress',
     needs_input: 'blocked',
     ...toFailure,
   },
@@ -213,7 +199,7 @@ function setup(
   const app = createApp({
     tracker,
     store,
-    flow: liveFlow([split, execute, rework, review, executeOrDesign]),
+    flow: liveFlow([split, execute, review, executeOrDesign]),
     instance: createLiveInstance({ pollSeconds: 5 }),
     trackerSettings: PINNED,
     agentSettings: AGENTS,
@@ -651,7 +637,6 @@ describe('rule execute on a fake agent', () => {
       watch: 'in-progress',
       agent: 'fake',
       dispatch: false,
-      needsFeedback: false,
       maxAttempts: 3,
       outcomes: {
         succeeded: 'done',
@@ -748,7 +733,6 @@ const dispatch: Rule = {
   watch: 'in-progress',
   agent: 'fake',
   dispatch: true,
-  needsFeedback: false,
   maxAttempts: 2,
   prompt: '',
   session: 'fresh',
@@ -998,6 +982,89 @@ describe('rule dispatch: one Run per task (D102)', () => {
     })
     expect((await t.tracker.comments(ref(schema))).map((c) => c.body)).toContain('On it.')
   })
+
+  // Finished work a person sent back with a note: every task done, the item in in-progress.
+  const sentBack = async (t: ReturnType<typeof setup>, note?: string): Promise<WorkUnit[]> => {
+    const units = await dispatchItem(t, ['Schema', []])
+    const [item, schema] = units
+    await t.tracker.transition(ref(schema), 'to-do', 'done')
+    await t.tracker.transition(ref(item), 'in-progress', 'in-review')
+    if (note !== undefined)
+      await t.app.request(`/api/items/${ref(item)}/comments`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ body: note }),
+      })
+    await t.app.request(`/api/items/${ref(item)}/transition`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ from: 'in-review', to: 'in-progress' }),
+    })
+    return units
+  }
+
+  it("turns a person's note into tasks on the item first, then runs them (D123)", async () => {
+    const t = setup()
+    let tools: string[] = []
+    t.scripts.push(async (mcp, spec) => {
+      tools = (await mcp.listTools()).tools.map((tool) => tool.name)
+      const comments = JSON.parse(
+        text(await mcp.callTool({ name: 'list_comments', arguments: {} })),
+      ) as { author: string; kind: string; body: string }[]
+      const note = comments.findLast((c) => c.author === 'human' && c.kind === 'note')
+      await mcp.callTool({ name: 'create_task', arguments: { title: 'Fix it', body: note?.body } })
+      return report('succeeded')(mcp, spec)
+    }, report('succeeded'))
+    const [item] = await sentBack(t, 'The button is the wrong colour.')
+    const engine = t.engine([dispatch])
+    await engine.tick()
+    expect(t.started.map((s) => s.target)).toEqual([ref(item)])
+    expect(t.started[0]?.prompt).toContain('turn the notes into tasks')
+    await engine.settled()
+    expect(tools).toContain('create_task')
+    expect(tools).not.toContain('set_task_status')
+    expect(await statusOf(t, item)).toBe('in-progress')
+    const [planned] = await t.store.runsFor(ref(item))
+    expect([planned?.outcome, planned?.to]).toEqual(['succeeded', undefined])
+    expect((await t.tracker.comments(ref(item))).at(-1)?.body).toBe(
+      'Rule `dispatch`, attempt 1: `succeeded`. Stays in **In Progress**; the engine runs its tasks next.\n\nsaid succeeded',
+    )
+
+    await engine.tick()
+    await engine.settled()
+    const fix = (await t.tracker.children(ref(item))).find((c) => c.title === 'Fix it')
+    expect(t.started.map((s) => s.target)).toEqual([ref(item), ref(fix)])
+    expect(fix?.body).toBe('The button is the wrong colour.')
+    await engine.tick()
+    expect(await statusOf(t, item)).toBe('in-review')
+  })
+
+  it('sent back with no note, it goes straight back to review with no agent', async () => {
+    const t = setup()
+    const [item] = await sentBack(t)
+    await t.engine([dispatch]).tick()
+    expect(t.started).toHaveLength(0)
+    expect(await statusOf(t, item)).toBe('in-review')
+  })
+
+  it('an agent on the note that stopped answering leaves the note unread for the next attempt', async () => {
+    const first = setup()
+    first.scripts.push(hang)
+    const [item] = await sentBack(first, 'Rename it.')
+    await first.engine([dispatch]).tick()
+
+    const second = setup(first.storeDb, first.trackerDb, first.now)
+    second.scripts.push(report('succeeded'))
+    second.now.t += 121_000
+    const engine = second.engine([dispatch])
+    await engine.tick()
+    await engine.settled()
+    expect((await second.store.runsFor(ref(item))).map((r) => [r.attempt, r.outcome])).toEqual([
+      [2, 'succeeded'],
+      [1, 'abandoned'],
+    ])
+    expect(await statusOf(second, item)).toBe('in-progress')
+  })
 })
 
 describe('an outcome a rule adds', () => {
@@ -1109,17 +1176,17 @@ describe('rule review on a fake agent', () => {
     await engine.tick()
     await engine.settled()
 
-    expect((await t.tracker.get(item.ref)).status).toBe('ready-to-rework')
+    expect((await t.tracker.get(item.ref)).status).toBe('in-progress')
     const [run] = await t.store.runsFor(item.ref)
     expect([run?.verdict, run?.outcome, run?.from, run?.to]).toEqual([
       'changes',
       'changes',
       'in-review',
-      'ready-to-rework',
+      'in-progress',
     ])
     expect((await t.tracker.comments(item.ref)).map((c) => c.body)).toEqual([
       'The error message leaks the user id.',
-      expect.stringContaining('`changes`. **In Review** → **Ready to Rework**.'),
+      expect.stringContaining('`changes`. **In Review** → **In Progress**.'),
     ])
   })
 
@@ -1146,82 +1213,6 @@ describe('rule review on a fake agent', () => {
       expect((await t.store.runsFor(item.ref))[0]?.outcome).toBe('failed')
     },
   )
-})
-
-describe('rule rework on a fake agent', () => {
-  // Finished work a person did not accept: every task done, the item in in-review.
-  const reviewedItem = async (t: ReturnType<typeof setup>): Promise<WorkUnit> => {
-    const [item, ...tasks] = await t.approvedItem(['Schema', 'done'])
-    for (const task of tasks) expect(task.status).toBe('done')
-    return t.tracker.transition(item?.ref ?? '', 'in-progress', 'in-review')
-  }
-  const send = (t: ReturnType<typeof setup>, ref: string, feedback: string) =>
-    t.app.request(`/api/items/${ref}/rework`, {
-      method: 'POST',
-      body: JSON.stringify({ from: 'in-review', feedback }),
-    })
-
-  it("makes new tasks from the person's feedback and sends them to split-review", async () => {
-    const t = setup()
-    let feedback = ''
-    t.scripts.push(async (mcp, spec) => {
-      const comments = JSON.parse(
-        text(await mcp.callTool({ name: 'list_comments', arguments: {} })),
-      ) as { author: string; kind: string; body: string }[]
-      feedback = comments.findLast((c) => c.author === 'human' && c.kind === 'note')?.body ?? ''
-      await mcp.callTool({ name: 'create_task', arguments: { title: 'Fix it', body: feedback } })
-      return report('succeeded')(mcp, spec)
-    })
-    const item = await reviewedItem(t)
-    expect((await send(t, item.ref, 'The button is the wrong colour.')).status).toBe(200)
-    expect((await t.tracker.get(item.ref)).status).toBe('ready-to-rework')
-
-    const engine = t.engine([rework])
-    await engine.tick()
-    await engine.settled()
-    expect(feedback).toBe('The button is the wrong colour.')
-    expect((await t.tracker.get(item.ref)).status).toBe('split-review')
-    // The done task stays done; the fix is a new task (invariant 4).
-    expect((await t.tracker.children(item.ref)).map((c) => [c.title, c.status])).toEqual([
-      ['Schema', 'done'],
-      ['Fix it', 'to-do'],
-    ])
-  })
-
-  it('moved there in the tracker with no word on what to fix, it waits in blocked for one', async () => {
-    const t = setup()
-    const item = await reviewedItem(t)
-    await t.tracker.transition(item.ref, 'in-review', 'ready-to-rework')
-    const engine = t.engine([rework])
-    await engine.tick()
-    expect(t.started).toHaveLength(0)
-    expect((await t.tracker.get(item.ref)).status).toBe('blocked')
-    expect((await t.tracker.comments(item.ref)).at(-1)?.body).toBe(
-      'Rule `rework` needs a comment saying what to rework, and none was left since the last run. Moved **Ready to Rework** → **Blocked**: write one, then move it back to **Ready to Rework**.',
-    )
-
-    // A note written straight in the tracker is feedback too.
-    t.scripts.push(splitInto('Fix it'))
-    await t.tracker.addComment({
-      target: item.ref,
-      author: 'human',
-      kind: 'note',
-      body: 'Fix the colour.',
-    })
-    await t.tracker.transition(item.ref, 'blocked', 'ready-to-rework')
-    await engine.tick()
-    await engine.settled()
-    expect(t.started).toHaveLength(1)
-    expect((await t.tracker.get(item.ref)).status).toBe('split-review')
-  })
-
-  it('a send-back without feedback is a 400 and the item stays', async () => {
-    const t = setup()
-    const item = await reviewedItem(t)
-    const res = await send(t, item.ref, ' ')
-    expect(res.status).toBe(400)
-    expect((await t.tracker.get(item.ref)).status).toBe('in-review')
-  })
 })
 
 describe('lease expiry (stop-and-recovery.md, D38)', () => {

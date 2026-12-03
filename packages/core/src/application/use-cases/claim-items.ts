@@ -5,7 +5,7 @@ import { RunConflict } from '../run-conflict'
 import type { StorePort } from '../ports/store'
 import type { TrackerPort } from '../ports/tracker'
 import { StatusConflict } from '../status-conflict'
-import { claimTasks } from './dispatch'
+import { claimTasks, hasNewNote } from './dispatch'
 
 export interface ClaimDeps {
   tracker: TrackerPort
@@ -49,6 +49,21 @@ export async function claimItems(
       if (slots <= 0) return claimed
       if (rule.dispatch) {
         if (busy.has(item.ref) || item.labels.includes(limits.holdLabel)) continue
+        // A person wrote since the item's last Run: an agent reads the whole item and turns
+        // it into tasks before the engine runs any more of them (D123).
+        if (!busyItems.has(item.ref)) {
+          const runs = await store.runsFor(item.ref)
+          if (await hasNewNote(tracker, item.ref, runs)) {
+            const run = await claimItem({ tracker, store, named }, rule, item.ref, runs, limits)
+            if (run !== undefined) {
+              busy.add(item.ref)
+              busyItems.add(item.ref)
+              slots--
+              claimed.push({ run, rule })
+            }
+            continue
+          }
+        }
         const runs = await claimTasks({ tracker, store }, rule, item, busy, slots, limits)
         for (const run of runs) busy.add(run.target)
         slots -= runs.length
@@ -56,47 +71,16 @@ export async function claimItems(
         continue
       }
       if (busyItems.has(item.ref) || item.labels.includes(limits.holdLabel)) continue
-      const runs = await store.runsFor(item.ref)
-      if (rule.needsFeedback && !(await hasFeedback(tracker, item.ref, runs[0]))) {
-        await askForFeedback(tracker, named, rule, item.ref)
-        continue
-      }
-      const previous = runs.find((r) => r.rule === rule.id)
-      const attempt = nextAttempt(previous)
-      // The Run goes first: a crash before the claim leaves only a lease that expires,
-      // with the item still where it was (architecture.md).
-      let run: Run
-      try {
-        run = await store.createRun({
-          target: item.ref,
-          item: item.ref,
-          rule: rule.id,
-          agent: rule.agent,
-          attempt,
-          from: rule.watch,
-          workspace: `${limits.workspaceRoot}/${item.ref}`,
-          leaseSeconds: limits.leaseSeconds,
-        })
-      } catch (e) {
-        if (e instanceof RunConflict) continue
-        throw e
-      }
+      const run = await claimItem(
+        { tracker, store, named },
+        rule,
+        item.ref,
+        await store.runsFor(item.ref),
+        limits,
+      )
+      if (run === undefined) continue
       busy.add(item.ref)
       busyItems.add(item.ref)
-      if (attempt > rule.maxAttempts) {
-        await giveUp(tracker, store, named, rule, run)
-        continue
-      }
-      if (rule.claim !== undefined) {
-        try {
-          await tracker.transition(item.ref, rule.watch, rule.claim)
-        } catch (e) {
-          // Someone moved it since the list: theirs wins.
-          if (!(e instanceof StatusConflict)) throw e
-          await store.finishRun(run.id, 'cancelled')
-          continue
-        }
-      }
       slots--
       claimed.push({ run, rule })
     }
@@ -104,42 +88,50 @@ export async function claimItems(
   return claimed
 }
 
-// A reworking agent goes by what a person wrote since the last Run on the item ended. The
-// board and the user MCP ask for it, but an item moved here in Jira by hand may have none
-// (D75). The two clocks are the engine's and the tracker's; they are close enough for this.
-async function hasFeedback(
-  tracker: TrackerPort,
-  ref: string,
-  last: Run | undefined,
-): Promise<boolean> {
-  const since = last?.finishedAt === undefined ? 0 : Date.parse(last.finishedAt)
-  return (await tracker.comments(ref)).some(
-    (c) => c.author === 'human' && c.kind === 'note' && Date.parse(c.createdAt) > since,
-  )
-}
-
-// Without feedback there is nothing to rework from: no agent starts, and the item takes the
-// rule's needs_input exit, as a reworking agent asking for it would.
-async function askForFeedback(
-  tracker: TrackerPort,
-  named: StatusNames,
+// Starts a Run on the item itself. undefined when another engine got there first, the rule
+// gave up on it, or someone moved it since the list.
+async function claimItem(
+  { tracker, store, named }: ClaimDeps,
   rule: Rule,
   ref: string,
-): Promise<void> {
-  const to = exitFor(rule, 'needs_input')
-  if (to === undefined) throw new Error(`rule ${rule.id} has no exit on needs_input`)
+  runs: readonly Run[],
+  limits: ClaimLimits,
+): Promise<Run | undefined> {
+  const previous = runs.find((r) => r.rule === rule.id)
+  const attempt = nextAttempt(previous)
+  // The Run goes first: a crash before the claim leaves only a lease that expires,
+  // with the item still where it was (architecture.md).
+  let run: Run
   try {
-    await tracker.transition(ref, rule.watch, to)
+    run = await store.createRun({
+      target: ref,
+      item: ref,
+      rule: rule.id,
+      agent: rule.agent,
+      attempt,
+      from: rule.watch,
+      workspace: `${limits.workspaceRoot}/${ref}`,
+      leaseSeconds: limits.leaseSeconds,
+    })
   } catch (e) {
-    if (!(e instanceof StatusConflict)) throw e
-    return
+    if (e instanceof RunConflict) return undefined
+    throw e
   }
-  await tracker.addComment({
-    target: ref,
-    author: 'engine',
-    kind: 'system',
-    body: `Rule \`${rule.id}\` needs a comment saying what to rework, and none was left since the last run. Moved ${named(rule.watch)} → ${named(to)}: write one, then move it back to ${named(rule.watch)}.`,
-  })
+  if (attempt > rule.maxAttempts) {
+    await giveUp(tracker, store, named, rule, run)
+    return undefined
+  }
+  if (rule.claim !== undefined) {
+    try {
+      await tracker.transition(ref, rule.watch, rule.claim)
+    } catch (e) {
+      // Someone moved it since the list: theirs wins.
+      if (!(e instanceof StatusConflict)) throw e
+      await store.finishRun(run.id, 'cancelled')
+      return undefined
+    }
+  }
+  return run
 }
 
 // max_attempts is recorded as a Run of its own (D38), so pulling the item back later starts

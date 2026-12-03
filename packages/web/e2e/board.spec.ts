@@ -344,8 +344,8 @@ test('an AI review station sends the item where the outcome the agent picked goe
     /succeeded[\s\S]*AI Review\s*→\s*to\s*In Review/,
   )
 
-  // The other one went the other way. Rule rework picks it up from there and, with no
-  // feedback from a person, sends it on (D74), so the Run is what says where it went.
+  // The other one went the other way. Rule execute picks it up from there and sends it on,
+  // so the Run is what says where it went.
   await expect(async () => {
     const detail = (await (await request.get(`/api/items/${refs[1]}`)).json()) as {
       runs: { rule: string; outcome?: string; from?: string; to?: string }[]
@@ -353,34 +353,9 @@ test('an AI review station sends the item where the outcome the agent picked goe
     expect(detail.runs.find((r) => r.rule === 'ai-review')).toMatchObject({
       outcome: 'changes',
       from: 'ai-review',
-      to: 'ready-to-rework',
+      to: 'in-progress',
     })
   }).toPass({ timeout: 90_000 })
-})
-
-// The board is too wide to drag from To Do to Ready to Rework in one viewport, so this
-// takes the item's More menu; a drop asks with the same words from the board.
-test('moving to Ready to Rework asks what to rework, and cancelling leaves the card', async ({
-  page,
-  request,
-}) => {
-  const title = `e2e rework ask ${Date.now()}`
-  await createThroughApi(request, title)
-  await page.goto('/')
-  const toDo = page.getByRole('region', { name: /^To Do/ })
-  await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
-
-  await toDo.getByRole('button', { name: title, exact: true }).click()
-  const detail = page.getByRole('dialog')
-  await detail.getByRole('button', { name: 'More actions' }).click()
-  await page.getByRole('menuitem', { name: 'Move to' }).click()
-  await page.getByRole('menuitem', { name: 'Ready to Rework' }).click()
-  await expect(detail.getByRole('button', { name: 'Send back for rework' })).toBeDisabled()
-  await detail.getByRole('button', { name: 'Cancel' }).click()
-  await expect(detail.getByRole('button', { name: 'Send back for rework' })).toHaveCount(0)
-  await detail.getByRole('button', { name: 'Close' }).click()
-  await expect(page.getByRole('dialog')).toHaveCount(0)
-  await expect(toDo.getByRole('article', { name: title })).toBeVisible()
 })
 
 test('open an item, edit it in markdown with an image, comment, and find it all after a reload', async ({
@@ -638,7 +613,7 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   })
 })
 
-test('a blocked item carries on once its manual task is done, and finished work goes back for rework', async ({
+test('a blocked item carries on once its manual task is done, and finished work sent back with a note gets a task for it', async ({
   page,
   request,
 }) => {
@@ -680,22 +655,21 @@ test('a blocked item carries on once its manual task is done, and finished work 
   await expect(dialog.getByRole('listitem', { name: 'Activity by Engine' })).toContainText([
     'No task is manual any more. Moved Blocked → In Progress for rule execute to carry on.',
   ])
-  await dialog.getByRole('button', { name: '→ Ready to Rework' }).click()
-  await expect(dialog.getByRole('button', { name: 'Send back for rework' })).toBeDisabled()
-  await dialog.getByLabel('What to rework').fill('Build is missing the error page.')
-  await dialog.getByRole('button', { name: 'Send back for rework' }).click()
-  // A comment and a move: on Jira that is several calls.
+  await dialog.getByLabel('Add a comment').fill('Build is missing the error page.')
+  await dialog.getByRole('button', { name: 'Comment', exact: true }).click()
+  await expect(
+    dialog.getByRole('article').getByText('Build is missing the error page.'),
+  ).toBeVisible()
+  await dialog.getByRole('button', { name: '→ In Progress' }).click()
   await expect(dialog).toBeHidden({ timeout: 30_000 })
 
-  // The rework agent makes a new task from the feedback; the done ones stay done.
-  await open(/^Split Review/)
-  await expect(dialog.getByRole('listitem', { name: /^Task / })).toHaveCount(3)
+  // Execute makes a new task from the note and does it; the done ones stay done (D123).
+  await open(/^In Review/)
   await dialog.getByRole('listitem', { name: 'Task Rework' }).getByRole('button').click()
   await expect(task).toContainText('Build is missing the error page.')
   await task.getByRole('button', { name: 'Close' }).click()
-  await dialog.getByRole('button', { name: '→ In Progress' }).click()
-  await expect(dialog).toBeHidden()
-  await expect(card(/^In Review/)).toContainText('3/3 tasks', { timeout: 90_000 })
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(card(/^In Review/)).toContainText('3/3 tasks')
 })
 
 test('a dispatch rule runs each task on its own, and Stop on a task ends only that one', async ({

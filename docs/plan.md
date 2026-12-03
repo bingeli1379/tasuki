@@ -72,6 +72,7 @@
 | W8 | 被擋與核准：`--permission-prompt-tool` 接 tasuki MCP、看板的 Approve 與「以後都允許」、不會問人的被擋數到 3 次就停、`permission_denials` 掛在 Run 上、契約多一條（已完成，D107；只有 claude，codex 白名單外照舊拒絕） | 白名單外的指令讓卡片亮「等你核准」，按 Approve 後 agent 接著跑 |
 | W9 | 拿掉 mode：規則全部等於 `custom`、`dispatch` 變開關、預設 prompt 變範本（已完成，D109；rework 的行為變成 `needsFeedback` 開關） | 新增規則時從範本選 split，存完的規則沒有 mode 欄位，照樣跑完 |
 | T1 | 作者自測的回饋：`init` 問家目錄、指令不看工作目錄（D112）；預設流程最前面多一站 To Do（D113）；預設流程帶 split、execute、rework，`init` 選 agent，全新的 engine 先暫停（D114）；表單欄位的 `showWhen`（D111 後續）；General 頁對齊、textarea 封頂可拉、卡片換欄時飛過去而且舊位置不留殘影、新 agent 從 plugin 的 `defaults` 開始、同一欄可以拖拉排序而換欄的卡排到最下面（D115）、Tracker 與權限的選項改用大家熟的名字、plugin 可以填資料夾路徑與 `~`、換 tracker 被擋時講清楚原因、lease 續約跟著 General 頁改的值（進行中） | 新卡落在 To Do；Agents 頁只看到選中的登入方式要填的那格 |
+| T2 | 拿掉 `ready-to-rework`：打回與回答都是留言再移回去，agent 開跑前讀整張卡；dispatch 有新 note 時先起一個 Run 把它變成 task（已完成，D123） | 在 In Review 留言後按 → In Progress，agent 開一張新 task 做完，卡片回到 In Review |
 | S14 | 對外發佈：license、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97） | 在一台乾淨的機器上從 npm 與 registry 裝起來，照 README 跑得起來 |
 
 S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整。調整照 S7e 的方式插成切片，全部定了才進 S14（D97）。所有對外發佈的事只放在 S14，前面的切片做到本機裝得起來為止。

@@ -21,11 +21,12 @@ import { setTimeout as sleep } from 'node:timers/promises'
 // needs_input, and says the call was refused as a CLI would when it exits.
 // What its job is it reads off the rule's prompt, the "Your job:" line the templates start
 // with, as a real agent would (D109): splitting is the above. Executing ("carry out the
-// item's tasks"), it walks every task it can run to done, then reports succeeded, or
-// blocked_manual when manual tasks are left. Dispatched (its target is a task), it reads the
-// marker off its task's title instead and only reports, since the engine moves the task.
-// Reworking ("sent the item back"), it makes one task, Rework, carrying the latest comment a
-// person left. Reviewing ("review the item"), or with no job it knows, it leaves a note and
+// item's tasks"), it first makes one task, Rework, from the newest note a person left since the
+// engine last commented, if any, then walks every task it can run to done and reports
+// succeeded, or blocked_manual when manual tasks are left. Dispatched (its target is a task),
+// it reads the marker off its task's title instead and only reports, since the engine moves
+// the task. On a dispatch rule's notes ("left notes on the item"), it makes the Rework task
+// alone. Reviewing ("review the item"), or with no job it knows, it leaves a note and
 // reports the rule's first outcome.
 const plugin: Plugin = definePlugin({
   name: '@tasuki/fake-runner',
@@ -60,8 +61,8 @@ const plugin: Plugin = definePlugin({
                   ? 'split'
                   : job.startsWith("carry out the item's tasks")
                     ? 'execute'
-                    : /sent the item back/.test(job)
-                      ? 'rework'
+                    : job.startsWith('a person left notes')
+                      ? 'notes'
                       : 'review'
             // Dispatched, it works on one task, whose own title carries the marker (D102).
             const { title } =
@@ -104,7 +105,19 @@ const plugin: Plugin = definePlugin({
                 kind: 'question',
                 body: 'The fake runner asks: what should this do?',
               })
+            // What a person wrote since the engine reported on the last run.
+            const rework = async (): Promise<void> => {
+              const comments =
+                await call<{ author: string; kind: string; body: string }[]>('list_comments')
+              const since = comments.findLastIndex((c) => c.author === 'engine')
+              const note = comments
+                .slice(since + 1)
+                .findLast((c) => c.author === 'human' && c.kind === 'note')
+              if (note !== undefined)
+                await call('create_task', { title: 'Rework', body: note.body })
+            }
             if (verdict === 'succeeded' && mode === 'execute') {
+              await rework()
               let tasks = await call<TaskNode[]>('list_tasks')
               for (let next = tasks.find((t) => isRunnable(t, tasks)); next !== undefined;) {
                 for (const [status, reason] of [
@@ -117,15 +130,8 @@ const plugin: Plugin = definePlugin({
                 next = tasks.find((t) => isRunnable(t, tasks))
               }
               if (tasks.some((t) => t.status === 'manual')) verdict = 'blocked_manual'
-            } else if (verdict === 'succeeded' && mode === 'rework') {
-              const comments =
-                await call<{ author: string; kind: string; body: string }[]>('list_comments')
-              const feedback =
-                comments.findLast((c) => c.author === 'human' && c.kind === 'note')?.body ?? ''
-              await call('create_task', {
-                title: 'Rework',
-                body: feedback === '' ? 'Made by the fake runner.' : feedback,
-              })
+            } else if (verdict === 'succeeded' && mode === 'notes') {
+              await rework()
             } else if (mode === 'dispatch') {
               // Nothing to build: the engine moves the task by the verdict.
             } else if (verdict === 'succeeded' && marker !== 'no_tasks') {

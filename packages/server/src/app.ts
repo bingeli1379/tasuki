@@ -40,7 +40,6 @@ import {
   pauseEngine,
   releaseItem,
   answerItem,
-  requestRework,
   resumeEngine,
   StatusConflict,
   stopRun,
@@ -570,17 +569,6 @@ export function createApp({
       after: ref(body.after),
     })
     return c.json({ ok: true })
-  })
-  app.post('/api/items/:ref/rework', async (c) => {
-    const body = await c.req.json<{ from?: unknown; feedback?: unknown }>()
-    if (typeof body.from !== 'string') throw new InvalidInput('from is required')
-    return c.json(
-      await requestRework(tracker, flow.current().workflow, {
-        ref: c.req.param('ref'),
-        from: body.from,
-        feedback: typeof body.feedback === 'string' ? body.feedback : '',
-      }),
-    )
   })
   app.post('/api/items/:ref/answer', async (c) => {
     const body = await c.req.json<{ from?: unknown; answer?: unknown }>()

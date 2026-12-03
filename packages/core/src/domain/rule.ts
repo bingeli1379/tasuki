@@ -22,9 +22,6 @@ export interface Rule {
   // The engine runs the item's tasks itself, one Run per task by the dependency graph, and
   // picks the item's exit from them; the agent works one task (D102, D109).
   dispatch: boolean
-  // A person's feedback has to be on the item before it runs, and the board asks for it when
-  // sending an item back here (D75, D86, D109).
-  needsFeedback: boolean
   maxAttempts: number
   // Outcome name to the status the item moves to. cancelled leaves it where it is;
   // abandoned is recovery's business, so neither is ever in here.

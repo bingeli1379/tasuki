@@ -7,7 +7,6 @@ const rule = (patch: Partial<Rule>): Rule => ({
   watch: 'ready-to-split',
   agent: 'a',
   dispatch: false,
-  needsFeedback: false,
   maxAttempts: 3,
   outcomes: {
     succeeded: 'split-review',
@@ -42,11 +41,6 @@ describe('ruleTransitions', () => {
       'item splitting -> ready-to-split',
       'item splitting -> split-review',
     ])
-  })
-
-  it('a rule that needs feedback asks for feedback from its watch status', () => {
-    const rework = rule({ needsFeedback: true, watch: 'ready-to-rework', claim: 'splitting' })
-    expect(moves([rework])).toContain('item ready-to-rework -> needs-answers')
   })
 
   it('resumes from the blocked_manual exit, and any agent but a dispatched one walks the task moves', () => {

@@ -13,7 +13,6 @@ const execute: Rule = {
   watch: 'in-progress',
   agent: 'a',
   dispatch: false,
-  needsFeedback: false,
   maxAttempts: 3,
   prompt: '',
   session: 'fresh',

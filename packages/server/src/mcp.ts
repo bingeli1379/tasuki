@@ -15,7 +15,6 @@ import {
   pauseEngine,
   releaseItem,
   answerItem,
-  requestRework,
   resumeEngine,
   stopRun,
   updateItem,
@@ -48,7 +47,7 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
   const { workflow, rules, holdLabel } = flow.current()
   const statuses = flow.statuses
   const server = new McpServer({ name: 'tasuki', version: '0.0.0' })
-  const { entry, rework } = workflow.roles
+  const { entry } = workflow.roles
   const noAgent = 'while no agent works on its item (stop_run first)'
   server.registerTool(
     'list_board',
@@ -57,10 +56,9 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
         'List the board: one column per item status in board order, each with its items ' +
         'and `handledBy`: engine when a rule picks items up from it, person when items wait ' +
         'for a person there, absent otherwise, and `outcomes`: the statuses a person can ' +
-        'send the item to from there, the last the main choice (move_item, or ' +
-        'request_rework when it is the rework status); ' +
+        'send the item to from there, the last the main choice (move_item); ' +
         'and `roles`: which status new items start in (entry), where failed runs go ' +
-        '(failure) and where work is sent back (rework, the status the rework rule watches); ' +
+        '(failure) and where finished items are (done); ' +
         'and `running`, the refs an agent is working on right now (`stopping`: of those, the ' +
         'ones told to stop and winding down), and `tasks`, per item ref ' +
         'that has tasks, how many are done out of how many, and `holdLabel`: an item with it ' +
@@ -89,7 +87,8 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
         'Move an item to another status on the board. `from` is the status you last saw it in; ' +
         'if someone moved it since, the call fails and says where it is now, so read the board ' +
         'and decide again instead of retrying blindly. Moving an item into a status a rule ' +
-        'watches starts an agent on it. Returns the moved item.',
+        'watches starts an agent on it, which reads the notes left since its last run: to send ' +
+        'work back, add_comment what to change first. Returns the moved item.',
       inputSchema: {
         ref: z.string().describe('The item ref, e.g. TSK-12'),
         from: z.string().describe(`Logical status the item is in now, e.g. ${entry}`),
@@ -115,22 +114,6 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
       await rankItem(tracker, input)
       return json({ ok: true })
     },
-  )
-  server.registerTool(
-    'request_rework',
-    {
-      description:
-        'Send finished work back to be reworked: leaves your feedback as a comment, then moves ' +
-        `the item to ${rework ?? 'the rework status (none is set, so this fails)'}, where an agent reads it and makes new tasks for it (done ` +
-        'tasks are never reopened). The feedback is all that agent has to go on, so say what ' +
-        'is wrong and what you expect instead. `from` is as in move_item. Returns the moved item.',
-      inputSchema: {
-        ref: z.string().describe('The item ref'),
-        from: z.string().describe('Logical status the item is in now'),
-        feedback: z.string().describe('Markdown; must not be blank'),
-      },
-    },
-    async (input) => json(await requestRework(tracker, workflow, input)),
   )
   server.registerTool(
     'answer_item',

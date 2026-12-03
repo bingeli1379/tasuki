@@ -105,7 +105,6 @@ describe('tasuki init', () => {
     expect(flow.rules.map((r) => [r.id, r.agent])).toEqual([
       ['split', 'codex'],
       ['execute', 'codex'],
-      ['rework', 'codex'],
     ])
     expect(db.prepare("SELECT 1 FROM engine_state WHERE key = 'running'").get()).toBeUndefined()
     db.close()

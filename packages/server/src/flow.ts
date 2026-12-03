@@ -48,7 +48,6 @@ const RULE_FIELDS = [
   'claim',
   'agent',
   'dispatch',
-  'needsFeedback',
   'maxAttempts',
   'outcomes',
   'prompt',
@@ -68,8 +67,8 @@ function fail(message: string): never {
   throw new InvalidInput(message)
 }
 
-// The rules of the state machine's picture (state-machine.md) on one agent: split, execute
-// and rework, their prompts from the templates (D114).
+// The rules of the state machine's picture (state-machine.md) on one agent: split and
+// execute, their prompts from the templates (D114).
 const defaultRules = (agent: string): Record<string, unknown>[] => {
   const prompt = (id: string): string => TEMPLATES.find((t) => t.id === id)?.prompt ?? ''
   return [
@@ -86,15 +85,6 @@ const defaultRules = (agent: string): Record<string, unknown>[] => {
       agent,
       prompt: prompt('execute'),
       outcomes: { succeeded: 'in-review', blocked_manual: 'blocked', needs_input: 'blocked' },
-    },
-    {
-      id: 'rework',
-      watch: 'ready-to-rework',
-      agent,
-      prompt: prompt('rework'),
-      session: 'per-item',
-      needsFeedback: true,
-      outcomes: { succeeded: 'split-review', needs_input: 'blocked' },
     },
   ]
 }
@@ -236,11 +226,6 @@ function parseRules(
     const agent = text('agent')
     if (!ctx.agents.includes(agent)) fail(`${path}.agent: no agent "${agent}" on the Agents page`)
     const dispatch = flag('dispatch')
-    const needsFeedback = flag('needsFeedback')
-    if (dispatch && needsFeedback)
-      fail(
-        `${path}.needsFeedback: a dispatch rule runs the tasks there are, it waits for no feedback`,
-      )
     const rawOutcomes = raw['outcomes'] ?? {}
     if (!isObject(rawOutcomes)) return fail(`${path}.outcomes must be an object`)
     const outcomes: Rule['outcomes'] = {}
@@ -281,7 +266,6 @@ function parseRules(
       ...(claim === undefined ? {} : { claim }),
       agent,
       dispatch,
-      needsFeedback,
       maxAttempts: positive(raw, 'maxAttempts', ctx.defaultMaxAttempts, path),
       outcomes,
       // Left out or empty, the agent gets the engine's contract alone (D109).
@@ -320,15 +304,6 @@ export function parseFlow(raw: unknown, ctx: FlowContext): Flow {
     ctx,
     parsed.roles.failure,
   )
-  // Sending work back means leaving feedback for the agent of the rule that needs it, so the
-  // station it watches is where the board asks for that feedback (D86, D109).
-  const reworkAt = [...new Set(rules.filter((r) => r.needsFeedback).map((r) => r.watch))]
-  if (reworkAt.length > 1)
-    fail(`rules: rules that need feedback must watch one status, not ${reworkAt.join(', ')}`)
-  const workflow: Workflow =
-    reworkAt[0] === undefined
-      ? parsed
-      : { ...parsed, roles: { ...parsed.roles, rework: reworkAt[0] } }
   // The engine moves a dispatched task through these (D102).
   const dispatcher = rules.find((r) => r.dispatch)
   const undispatched = ['to-do', 'in-progress', 'manual', 'done'].filter(
@@ -343,7 +318,7 @@ export function parseFlow(raw: unknown, ctx: FlowContext): Flow {
   const unmapped = TASK_STATUSES.filter((s) => statuses.task?.[s] === undefined)
   if (executor !== undefined && unmapped.length > 0)
     fail(`workflow.taskStatuses must map ${unmapped.join(', ')}: rule ${executor.id} runs tasks`)
-  return { workflow, statuses, rules, holdLabel: holdLabel as string }
+  return { workflow: parsed, statuses, rules, holdLabel: holdLabel as string }
 }
 
 // The flow in use, swapped whole on a save: each request and each poll round reads it once,

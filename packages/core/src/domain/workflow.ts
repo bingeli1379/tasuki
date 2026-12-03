@@ -21,9 +21,6 @@ export interface Roles {
   // Where finished items are: their workspaces are removed (D120).
   // Unset, no station is.
   done?: string
-  // Not set by hand: the station the rework rule watches (D86). Moving an item here asks
-  // what to rework first, since that rule's agent works from it (D75).
-  rework?: string
 }
 
 export interface Workflow {
@@ -50,9 +47,8 @@ export const DEFAULT_WORKFLOW: Workflow = {
       id: 'in-review',
       name: 'In Review',
       handledBy: 'person',
-      outcomes: ['ready-to-rework', 'done'],
+      outcomes: ['in-progress', 'done'],
     },
-    { id: 'ready-to-rework', name: 'Ready to Rework', outcomes: [] },
     // Auto-resume moves it on once a person has done the manual tasks.
     { id: 'blocked', name: 'Blocked', handledBy: 'person', outcomes: [] },
     { id: 'done', name: 'Done', outcomes: [] },

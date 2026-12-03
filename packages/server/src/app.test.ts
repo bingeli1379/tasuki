@@ -427,7 +427,6 @@ describe("MCP for the user's AI client", () => {
       'create_item',
       'move_item',
       'rank_item',
-      'request_rework',
       'answer_item',
       'hold_item',
       'release_item',

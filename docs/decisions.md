@@ -165,13 +165,13 @@
 - 理由：`needs-answers` 的出口是人答完拉回 `ready-to-split`，會被規則 A 撿走，用 split 模式重跑，丟掉 rework 的脈絡。`blocked` 的出口不限於 `in-progress`（見 state-machine.md），人補完資料可以直接拉回 `ready-to-rework`。
 - 重新檢視：要讓 rework 也有專用的「等人回答」狀態時，新增 status 與對應規則，不要重用 `needs-answers`。
 
-## D32 `needs-rework` 改名 `ready-to-rework`
+## D32 `needs-rework` 改名 `ready-to-rework`（站已被 D123 拿掉）
 - 決定：item 的 status `needs-rework` 改成 `ready-to-rework`，顯示名 `Ready to Rework`。`needs-answers` 不動。
 - 理由：`ready-to-X` 一律代表排隊等 AI（`ready-to-split`、`ready-to-rework`），`needs-answers` 是等人。原本 `needs-rework` 與 `needs-answers` 共用前綴卻是相反的等待對象，光看名字分不出輪到誰。程式碼還沒出現，改名成本只有文件。
 - 注意：D16 當初列出的狀態清單保留原樣，是歷史紀錄，以這一條為準。
 - 重新檢視：再新增狀態時沿用這個前綴規則。
 
-## D33 rework 先共用 `splitting` 當 claim status
+## D33 rework 先共用 `splitting` 當 claim status（已被 D123 取代）
 - 決定：規則 C（rework）的 `claim` 維持 `splitting`，與規則 A 共用，不新增 `reworking`。
 - 理由：畫面上 `splitting` 只代表「AI 處理中」，多一個狀態要在 Jira workflow 多設一個 status，換不到實質好處。
 - 否決的做法：重做直接回 `in-progress`。`done` 的 task 不重開，重做要新 task，而 orchestrator 不能建 task，所有 task 都 done 時它會直接回報成功。要走這條只能放寬 orchestrator 的權限（繞過 `split-review`）或由人自己寫新 task。
@@ -603,7 +603,7 @@
 - 理由：都是作者實際操作時卡住的地方，多數只動前端，後台多的是一個 port 方法（`deleteItem`）、一條放寬的狀態邊與一種 comment。
 - 重新檢視：人的操作紀錄讓 Jira 的 comment 太吵時（改成只在 sqlite 留，Jira 靠它自己的 history）；看板重讀觸發的詳情重讀在 Jira 上太慢或太常時。
 
-## D75 沒有回饋的 rework 不開跑
+## D75 沒有回饋的 rework 不開跑（已被 D123 取代）
 - 決定：
   - 兩層。畫面能擋就擋：卡片拖進 `ready-to-rework`，或從詳情的 Move to 選它，都先要一段回饋，沒寫送不出去，取消就留在原地；使用者 MCP 的 `request_rework` 本來就強制要寫。擋不到的交給 engine：在 Jira 直接拖過去的，或任何沒經過 tasuki 的移動。
   - engine 認領 rework 規則之前，先看上一個 Run（這張 item 的任何規則）結束之後，有沒有一則人寫的 note。有就照常開跑，agent 拿最新那則當回饋。沒有就不派 agent，item 走這條規則的 `needs_input` 出口（預設的 rework 規則是 `blocked`），留一則 system comment 請人寫好再移回來。同事在 Jira 先寫 comment 再拖，Jira 上人寫的 comment 讀回來就是 note，會照常開跑。
@@ -758,6 +758,7 @@
 - 理由：前台少寫三個欄位，config 只剩一眼看得懂的兩個。後台少一個必填驗證與兩個條件驗證，多一個「rework 規則盯同一站」的驗證。`blocked` 時也能改 task，改完讓它自動接回，不用打回重拆。
 - 已知限制：檢查「沒有 Run」與真的寫入之間，engine 可能剛好 claim 了這張 item。改內容帶 version，會撞出 409；刪除不帶 version，agent 之後讀不到那張 task，`set_task_status` 拿到 NotFound。跟人直接在 Jira 上刪 task 一樣，agent-contract 本來就要 agent 以 tracker 現況為準。
 - 取代：D70 的「只在 `split-review` 改 task」、D81 的五個角色。
+- 後續：`rework` 這個算出來的角色在 D109 改由 `needsFeedback` 規則算，D123 連同開關一起拿掉。
 - 實測：`pnpm test` 341 條、`vp check` 與全部 typecheck 沒有錯誤。
 - 重新檢視：又有程式需要點名某一站時（先看能不能從規則算）；有人要在 agent 跑的時候讓人改 task 時。
 
@@ -1369,3 +1370,16 @@
 - 理由：前台省的是每張卡好幾次的等、看、拖，後台只多一個 use case、一顆按鈕與一段前端；通知只用瀏覽器內建的，不加 Slack 這類要設定的東西。照推薦往下做、跳過 Split Review 都是 prompt 與 outcome 的設定，不加程式。
 - 代價：照推薦往下做，錯的推薦要到 In Review 才看得到，重做比先問貴；所以預設流程留著 Split Review。通知只在分頁開著時有，瀏覽器整個關掉就沒有。
 - 重新檢視：團隊要在不開看板時也收到（Slack、email）時；常常 In Review 才發現推薦答錯時。
+
+## D123 拿掉 `ready-to-rework`：agent 開跑前讀整張卡，回饋就是一則留言
+
+- 背景：作者問 `ready-to-rework` 真的需要嗎，`in-review` 與 `blocked` 時留言、直接拉回 `in-progress` 就好（2026-12-03）。作者的概念：AI 只要要跑，就是先知道整張 item 的狀態（task、留言、附件）再判斷。對過程式碼，擋著的有三件事：execute 範本寫死「Do not add tasks」，task 全 done 時讀到回饋也只能報 succeeded；`needsFeedback` 掛不到 execute 上，因為 `split-review` 放行與 `blocked` 接回進 `in-progress` 時都沒有新留言；dispatch 在 item 這層沒有 agent，task 全 done 時 engine 直接走 succeeded，沒有人讀那則留言。前兩件是 prompt 的事，第三件是 dispatch 唯一不符合那個概念的地方。
+- 決定：
+  - 預設流程拿掉 `ready-to-rework` 站與 rework 規則，`in-review` 的按鈕是 `→ In Progress` 與 `→ Done`。打回就是留一則 note、移回 `in-progress`；`blocked` 回答完拉回去是同一件事，對 agent 來說都是「上次 Run 之後人說了話」。
+  - execute 範本：上次 Run 之後的 note（人的，或 review agent 的）說要改的東西，沒有 task 涵蓋時先開 task，done 的 task 不動；agent 自己發現的新工作照舊寫成留言。
+  - dispatch：item 在盯的站、沒有任何 Run 在跑、上次 item 層的 Run 結束之後有人寫的 note 時，engine 先起一個 item 層的 Run（target 是 item），用 engine 內建的 prompt（`DISPATCH_NOTES`，取代規則的 worker prompt）讀整張卡、把 note 變成 task，再照舊一張 task 一個 Run。這個 agent 有 `create_task`、沒有 `set_task_status`；回報 `succeeded` 時 item 不動，留一則「Stays in …」，`needs_input`、`failed` 照規則的出口。有沒讀的 note 時 engine 也不幫 item 結算出口。`abandoned` 的 Run 不算讀過，下一輪照 `nextAttempt` 重試。
+  - `needsFeedback`、`roles.rework`、`requestRework`、`POST /api/items/:ref/rework`、使用者 MCP 的 `request_rework`、看板「What to rework」的對話框、Rework 範本一起拿掉。使用者 MCP 的 `move_item` 說明改成「要打回就先 `add_comment`」。
+- 理由：前台少一欄、少一個要學的站，打回與回答變成同一個動作。後台少一個開關、一個角色、一個 use case 與它的 REST、MCP、兩個對話框；多的是 dispatch 的一段認領與一份內建 prompt，只在有新 note 時才多跑一個 agent。
+- 代價：沒有東西強制打回要寫回饋，忘了留言就拉回去，execute 會看到 task 全 done 直接報 succeeded，卡片彈回 `in-review`。新開的 task 不經過 `split-review`。dispatch 的 note agent 用內建 prompt，使用者改不到。
+- 取代：D32 的 `ready-to-rework` 站、D33、D75、D86 與 D109 的 `rework` 角色與 `needsFeedback`、D71 的打回按鈕、D114 預設規則裡的 rework。
+- 重新檢視：常有人忘了留言就打回時（考慮看板在移回 watch 站時提示留言）；有人要改 dispatch note agent 的 prompt 時（考慮規則上加第二份 prompt）。

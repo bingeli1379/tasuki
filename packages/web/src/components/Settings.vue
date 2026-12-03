@@ -33,7 +33,6 @@ interface RuleDraft {
   claim: string
   agent: string
   dispatch: boolean
-  needsFeedback: boolean
   // null: the file's defaultMaxAttempts.
   maxAttempts: number | null
   session: 'fresh' | 'per-item'
@@ -82,7 +81,6 @@ interface RuleTemplate {
   outcomes: string[]
   session: 'fresh' | 'per-item'
   dispatch: boolean
-  needsFeedback: boolean
 }
 // The outcomes tasuki knows, as a person reads them. One a rule adds shows its own name.
 const OUTCOME_TEXT: Record<string, { label: string; hint: string }> = {
@@ -154,12 +152,8 @@ function fromFlow(res: FlowResponse): void {
       roles: { entry: string; failure: string; done?: string }
       taskStatuses?: Record<string, string>
     }
-    rules?: (Omit<
-      RuleDraft,
-      'claim' | 'prompt' | 'session' | 'maxAttempts' | 'dispatch' | 'needsFeedback'
-    > & {
+    rules?: (Omit<RuleDraft, 'claim' | 'prompt' | 'session' | 'maxAttempts' | 'dispatch'> & {
       dispatch?: boolean
-      needsFeedback?: boolean
       maxAttempts?: number
       claim?: string
       prompt?: string
@@ -186,7 +180,6 @@ function fromFlow(res: FlowResponse): void {
     ...r,
     claim: r.claim ?? '',
     dispatch: r.dispatch ?? false,
-    needsFeedback: r.needsFeedback ?? false,
     maxAttempts: r.maxAttempts ?? null,
     prompt: r.prompt ?? '',
     session: r.session ?? 'fresh',
@@ -264,7 +257,6 @@ function toFlow(): unknown {
       ...(r.claim === '' ? {} : { claim: r.claim }),
       agent: r.agent,
       ...(r.dispatch ? { dispatch: true } : {}),
-      ...(r.needsFeedback ? { needsFeedback: true } : {}),
       ...(r.maxAttempts === null ? {} : { maxAttempts: r.maxAttempts }),
       ...(r.session === 'fresh' ? {} : { session: r.session }),
       outcomes: Object.fromEntries(Object.entries(r.outcomes).filter(([, to]) => to !== '')),
@@ -357,7 +349,6 @@ function addRule(template?: RuleTemplate): void {
     claim: '',
     agent,
     dispatch: template?.dispatch ?? false,
-    needsFeedback: template?.needsFeedback ?? false,
     maxAttempts: null,
     session: template?.session ?? 'fresh',
     outcomes: Object.fromEntries((template?.outcomes ?? []).map((name) => [name, ''])),
@@ -398,7 +389,6 @@ function setDispatch(rule: RuleDraft, on: boolean): void {
   rule.dispatch = on
   if (!on) return
   rule.claim = ''
-  rule.needsFeedback = false
   rule.outcomes = Object.fromEntries(
     Object.entries(rule.outcomes).filter(([name]) => DISPATCH_OUTCOMES.includes(name)),
   )
@@ -729,14 +719,8 @@ function dropOutcome(rule: RuleDraft, name: string): void {
                 <USwitch
                   :model-value="r.dispatch"
                   label="Dispatch"
-                  description="The engine runs the item's tasks itself, one agent per task, and moves the item when they are through."
+                  description="The engine runs the item's tasks itself, one agent per task, and moves the item when they are through. A note a person left on the item is turned into tasks first."
                   @update:model-value="(v) => setDispatch(r, v)"
-                />
-                <USwitch
-                  v-if="!r.dispatch"
-                  v-model="r.needsFeedback"
-                  label="Needs a person's feedback"
-                  description="Runs only once a person left a note since its last run; sending an item back here asks for one."
                 />
               </div>
               <UFormField label="Prompt" hint="Empty: only the engine’s contract">

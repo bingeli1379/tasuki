@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { runReport, TASK_STATUS_DISPLAY, type Roles } from '@tasuki/core'
+import { runReport, TASK_STATUS_DISPLAY } from '@tasuki/core'
 import { computed, ref, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
@@ -38,7 +38,6 @@ const props = defineProps<{
   // Changes whenever the board sees this item change (status, version, Run): read again.
   seen: string
   columns: { status: string; displayName: string; outcomes: string[] }[]
-  roles: Roles
   // Calls an agent on this item waits on a person for (D107).
   approvals: Approval[]
   // Allowing a call for good changes the agent, which only an admin does.
@@ -82,8 +81,6 @@ const commenting = ref(false)
 const uploading = ref(false)
 const moving = ref(false)
 const controlling = ref(false)
-const reworking = ref(false)
-const reworkDraft = ref('')
 const confirmingDelete = ref(false)
 const openTask = ref<string>()
 const taskOpen = computed({
@@ -121,13 +118,7 @@ const more = computed(() => [
     icon: 'i-lucide-columns-3',
     children: props.columns
       .filter((c) => c.status !== item.value?.status)
-      // The rework status asks what to fix right here: a dialog of the board's own would sit
-      // under this one, which takes every click outside itself.
-      .map((c) => ({
-        label: c.displayName,
-        onSelect: () =>
-          c.status === props.roles.rework ? (reworking.value = true) : emit('move', c.status),
-      })),
+      .map((c) => ({ label: c.displayName, onSelect: () => emit('move', c.status) })),
   },
   {
     label: 'Delete item',
@@ -207,8 +198,6 @@ watch(
     if (!isOpen) return
     detail.value = undefined
     editing.value = false
-    reworking.value = false
-    reworkDraft.value = ''
     commentDraft.value = ''
     confirmingDelete.value = false
     error.value = ''
@@ -414,7 +403,7 @@ async function remove(): Promise<void> {
 }
 
 // What a person can conclude in the item's status, as the workflow lists it, each button
-// named after where it goes (D82). Going to the rework status asks what to fix first.
+// named after where it goes (D82).
 const outcomes = computed(() =>
   (props.columns.find((c) => c.status === item.value?.status)?.outcomes ?? []).map((to) => ({
     to,
@@ -429,8 +418,8 @@ async function decide(to: string): Promise<void> {
   try {
     const ref = encodeURIComponent(current.item.ref)
     const item = await call<Item>(
-      to === props.roles.rework ? `/api/items/${ref}/rework` : `/api/items/${ref}/transition`,
-      sendJson('POST', { from: current.item.status, to, feedback: reworkDraft.value }),
+      `/api/items/${ref}/transition`,
+      sendJson('POST', { from: current.item.status, to }),
     )
     if (detail.value) detail.value.item = item
     edits++
@@ -638,42 +627,6 @@ const authorOf = (c: Comment): string =>
           </div>
         </template>
 
-        <template v-if="detail">
-          <form
-            v-if="reworking"
-            class="flex flex-col gap-2"
-            @submit.prevent="roles.rework && decide(roles.rework)"
-          >
-            <UFormField
-              label="What to rework"
-              help="The agent makes new tasks from this alone, so say what is wrong and what you expect."
-            >
-              <UTextarea
-                v-model="reworkDraft"
-                :rows="3"
-                autoresize
-                :ui="{ base: 'resize-y' }"
-                :maxrows="10"
-                class="w-full"
-              />
-            </UFormField>
-            <span class="flex justify-end gap-2">
-              <UButton
-                label="Cancel"
-                color="neutral"
-                variant="outline"
-                @click="reworking = false"
-              />
-              <UButton
-                type="submit"
-                label="Send back for rework"
-                :loading="moving"
-                :disabled="reworkDraft.trim() === ''"
-              />
-            </span>
-          </form>
-        </template>
-
         <p v-if="!detail && !error" class="flex items-center gap-2 text-sm text-muted">
           <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
           Loading tasks, runs and comments…
@@ -697,7 +650,7 @@ const authorOf = (c: Comment): string =>
                       :color="i === outcomes.length - 1 ? 'primary' : 'neutral'"
                       :variant="i === outcomes.length - 1 ? 'solid' : 'outline'"
                       :disabled="moving"
-                      @click="to === roles.rework ? (reworking = true) : decide(to)"
+                      @click="decide(to)"
                     />
                   </span>
                 </div>
