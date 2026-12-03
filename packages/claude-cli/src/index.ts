@@ -692,6 +692,11 @@ const plugin: Plugin = definePlugin({
     }
     options.plugins = sources.dirs()
     if (!sources.git) return runner
+    // Every source fetched before: built on that at once, the fetch goes on behind it (D118).
+    if (sources.fetched().every((f) => f.commit !== undefined)) {
+      void sources.update().then(() => (options.plugins = sources.dirs()))
+      return runner
+    }
     return sources.update().then((fetched) => {
       const none = fetched.find((f) => f.commit === undefined)
       if (none !== undefined)

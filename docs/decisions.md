@@ -1309,7 +1309,7 @@
 - 決定：
   - `plugins` 一行一個來源：本機資料夾（`~` 開頭是家目錄），GitHub 的 `/tree/<ref>/<資料夾>`、GitLab 的 `/-/tree/<ref>/<資料夾>` 網址，或任何 git 網址加 `#ref:資料夾`。沒寫 ref 是預設分支。
   - 來源可以是 plugin，也可以是單個 skill（有 `SKILL.md`、沒有 `.claude-plugin/plugin.json`）。單個 skill 一律用 symlink 包進一個叫 `skills` 的 plugin，名字是 `skills:<資料夾名>`；兩個同名就拒絕。
-  - git 的由 runner 抓：shallow fetch 進 `dataDir/plugins/<來源的 hash>/repo.git`，把那個 commit 的資料夾解到 `<commit>/`。存檔與 engine 啟動時建 runner 就抓一次；之後 Run 開工時發現離上次看超過一小時，就在背景再抓，這個 Run 用手上的，後面的 Run 用新的。ref 是 40 碼的 commit 就只抓一次。Agents 頁 Plugins 下面列出每個來源在哪個 commit、什麼時候看的，旁邊的 Update plugins 立刻再抓（`POST /api/agents/:name/plugins/update`）。跟其他設定一樣不進使用者 MCP。
+  - git 的由 runner 抓：shallow fetch 進 `dataDir/plugins/git/<repo 與 ref 的 hash>`，把那個 commit 的資料夾解到 `dataDir/plugins/<來源的 hash>/<commit>/`。存檔與 engine 啟動時建 runner 就抓一次（抓過的不等，D128）；之後 Run 開工時發現離上次看超過一小時，就在背景再抓，這個 Run 用手上的，後面的 Run 用新的。ref 是 40 碼的 commit 就只抓一次。Agents 頁 Plugins 下面列出每個來源在哪個 commit、什麼時候看的，旁邊的 Update plugins 立刻再抓（`POST /api/agents/:name/plugins/update`）。跟其他設定一樣不進使用者 MCP。
   - 每個版本自己一個資料夾，新版不覆蓋舊版，跑到一半的 Run 不會被換掉；不是現在用的、抓下來超過七天的才刪。
   - 抓不到：有舊版就照舊版跑，doctor 給警告；從來沒抓到過就不建 runner，存檔被拒絕、engine 起不來。
   - `requires` 整個拿掉：給了的 plugin 與單個 skill 都要在 init 裡出現，`doctor` 才放行。
@@ -1431,3 +1431,15 @@
 - 代價：pid 被系統重新分配給別的 process 時，`status` 會誤以為還在跑，`stop` 會送訊號給那個 process。engine 被 SIGKILL 時跑著的 agent CLI 不會被一起收掉（跟 Ctrl+C 一樣，待釐清 7）。前景的 `tasuki start` 不檢查 pid 檔，同一個 data dir 起兩個前景 engine 仍然只有 tracker 的心跳擋（sqlite 沒有心跳）。
 - 實測：`engine-process.test.ts` 四條（認得自己寫的 pid 且只刪自己的、crash 留下的檔算沒在跑、第二次 `start -d` 被拒、啟動中掛掉只印這次的 log）。`pnpm verify:cli-install` 用 tarball 裝好的 `tasuki` 多跑一段：`start -d` 回來、`status` 是 0、`/api/board` 有回應、第二次 `start -d` 被拒、`stop` 之後 `status` 是 3、port 不再回應。SIGKILL 那條沒有實測。
 - 重新檢視：要開機自動起、掛了自動重啟時（改成產生 launchd 或 systemd 的設定，不是自己寫 supervisor）；Windows 要支援時（沒有 SIGTERM，`process.kill` 會直接殺掉）。
+
+## D128 抓過的 plugin 來源不擋啟動，同一個 repo 只抓一次
+
+- 背景：作者 2026-12-03 發現 Agents 頁加了六個 plugin 之後 `tasuki start` 變慢。實測 `tasuki doctor`（跟 start 同一條路）4.54 秒，讓 git fetch 直接失敗只要 0.57 秒：差的那 4 秒是六個來源各自 fetch 同一個 `eli-marketplace` 的 `main`，全部抓完 runner 才建、server 才開始聽。doctor 起 `claude -p` 讀 init 只要 0.21 秒，不是原因。
+- 決定（修改 D118「存檔與 engine 啟動時建 runner 就抓一次」）：
+  - 每個 git 來源都有抓過的 commit 時，runner 直接用手上的建起來，fetch 在背景跑，抓完後面的 Run 用新的，跟 D120 的 repo 一樣。有任何一個從來沒抓到過，才照舊等它抓完，抓不到就不建 runner。
+  - clone 照 url 加 ref 共用一份（`dataDir/plugins/git/<hash>`），同一個 repo 同一個 ref 的來源一次 fetch，再各自解出自己的資料夾；兩個 agent 同時抓同一個 repo 也是同一次。
+  - 背景那次還沒抓完時開工的 Run 不再排一次「超過一小時」的 fetch。
+- 理由：抓過的版本本來就是抓不到時的退路（D118），啟動時拿它先跑，跟一小時後背景再抓是同一回事。共用 clone 沒有代價，只少抓。
+- 代價：啟動時背景 fetch 失敗不會出現在啟動印的 doctor 警告裡，要看 Agents 頁的來源狀態或下一次檢查。存檔沿用抓過的來源也不再等 fetch，要最新的按 Update plugins。舊版每個來源底下的 `repo.git` 不再用，留著要自己刪。
+- 實測：`plugin-sources.test.ts` 加一條（同 repo 同 ref 的兩個資料夾問 remote 一次，另一個 ref 另外一次），`index.test.ts` 加一條（抓過一次後 remote 刪掉，第二次建 runner 不是 Promise、背景的錯誤之後出現、commit 還在）。
+- 重新檢視：要讓啟動時就知道 plugin 有沒有更新失敗時。

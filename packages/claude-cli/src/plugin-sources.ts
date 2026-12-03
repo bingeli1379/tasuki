@@ -103,6 +103,8 @@ const hash = (text: string): string => createHash('sha256').update(text).digest(
 
 // Two agents on one source share its folder; a fetch waits for the one already going.
 const busy = new Map<string, Promise<unknown>>()
+// A repository being fetched: every folder taken from it waits on that one fetch.
+const fetching = new Map<string, Promise<string>>()
 
 interface Entry {
   source: string
@@ -159,29 +161,44 @@ export function createPluginSet(
       : { source, name, git: fromGit, home }
   })
 
+  // Folders of one repository and ref share one clone and one fetch.
+  const repoOf = (source: GitSource): string =>
+    join(root, 'git', hash(`${source.url}#${source.ref ?? ''}`))
+
+  function fetchRepo(source: GitSource): Promise<string> {
+    const repo = repoOf(source)
+    const going = fetching.get(repo)
+    if (going !== undefined) return going
+    const run = (async () => {
+      if (!existsSync(repo)) {
+        mkdirSync(repo, { recursive: true })
+        await git(['init', '--bare', '-q', repo])
+      }
+      const access = ctx.gitAccess?.(source.url)
+      await git(
+        [
+          '--git-dir',
+          repo,
+          'fetch',
+          '-q',
+          '--depth',
+          '1',
+          access?.url ?? source.url,
+          source.ref ?? 'HEAD',
+        ],
+        access?.sshCommand,
+      )
+      return git(['--git-dir', repo, 'rev-parse', 'FETCH_HEAD'])
+    })().finally(() => fetching.delete(repo))
+    fetching.set(repo, run)
+    return run
+  }
+
   async function fetchOne(entry: Entry & { git: GitSource; home: string }): Promise<void> {
     const { git: source, home } = entry
     if (pinned(source) && entry.commit === source.ref) return
-    const repo = join(home, 'repo.git')
-    if (!existsSync(repo)) {
-      mkdirSync(home, { recursive: true })
-      await git(['init', '--bare', '-q', repo])
-    }
-    const access = ctx.gitAccess?.(source.url)
-    await git(
-      [
-        '--git-dir',
-        repo,
-        'fetch',
-        '-q',
-        '--depth',
-        '1',
-        access?.url ?? source.url,
-        source.ref ?? 'HEAD',
-      ],
-      access?.sshCommand,
-    )
-    const commit = await git(['--git-dir', repo, 'rev-parse', 'FETCH_HEAD'])
+    const repo = repoOf(source)
+    const commit = await fetchRepo(source)
     const dir = join(home, commit)
     if (!existsSync(dir)) {
       const tmp = `${dir}.tmp`
@@ -227,7 +244,11 @@ export function createPluginSet(
         rmSync(join(home, old), { recursive: true, force: true })
   }
 
+  // Being looked at now, so a Run starting meanwhile does not queue another look behind it.
+  const checking = new Set<Entry>()
+
   async function check(entry: Entry & { git: GitSource; home: string }): Promise<void> {
+    checking.add(entry)
     const before = busy.get(entry.home)
     const run = (before ?? Promise.resolve())
       .catch(() => {})
@@ -236,7 +257,10 @@ export function createPluginSet(
         () => delete entry.error,
         (e: unknown) => (entry.error = e instanceof Error ? e.message : String(e)),
       )
-      .finally(() => (entry.checkedAt = ctx.clock.now()))
+      .finally(() => {
+        entry.checkedAt = ctx.clock.now()
+        checking.delete(entry)
+      })
     busy.set(entry.home, run)
     await run
   }
@@ -290,7 +314,8 @@ export function createPluginSet(
     refreshIfStale() {
       const now = ctx.clock.now().getTime()
       for (const e of fetchedOnes())
-        if (!pinned(e.git) && now - (e.checkedAt?.getTime() ?? 0) > STALE_MS) void check(e)
+        if (!pinned(e.git) && !checking.has(e) && now - (e.checkedAt?.getTime() ?? 0) > STALE_MS)
+          void check(e)
     },
   }
   const names = entries.map((e) => e.name)

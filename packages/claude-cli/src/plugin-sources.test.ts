@@ -84,6 +84,26 @@ describe('where an agent plugin comes from (D118)', () => {
     expect(existsSync(join(wrapper ?? '', 'skills', 'bar', 'SKILL.md'))).toBe(true)
   })
 
+  it('fetches folders of one repository and ref once, and a pinned one on its own', async () => {
+    const repo = remote()
+    const { ctx } = context()
+    const asked: string[] = []
+    const set = createPluginSet(
+      [`${repo.url}#main:plugins/foo`, `${repo.url}#main:skills/bar`, `${repo.url}#v1:plugins/foo`],
+      {
+        ...ctx,
+        gitAccess: (url) => {
+          asked.push(url)
+          return undefined
+        },
+      },
+    )
+    execFileSync('git', ['-C', repo.url.slice('file://'.length), 'tag', 'v1'])
+    const fetched = await set.update()
+    expect(fetched.map((f) => f.commit)).toEqual([repo.head(), repo.head(), repo.head()])
+    expect(asked).toHaveLength(2)
+  })
+
   it('fetches a url the Repositories page has a key for with that entry and its key (D120)', async () => {
     const repo = remote()
     const { ctx } = context()
