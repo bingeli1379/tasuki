@@ -19,9 +19,9 @@ interface TrackerView {
 }
 
 const BUILT_IN = [
-  { label: 'Local', value: '@tasuki/sqlite' },
-  { label: 'Jira', value: '@tasuki/jira-cloud' },
-  { label: 'Postgres', value: '@tasuki/postgres' },
+  { label: 'SQLite', value: '@tasuki/sqlite', description: 'Files in this folder' },
+  { label: 'Postgres', value: '@tasuki/postgres', description: "The store's database, or another" },
+  { label: 'Jira', value: '@tasuki/jira-cloud', description: 'A Jira Cloud project' },
 ]
 const OTHER = '_other'
 
@@ -160,10 +160,17 @@ async function save(): Promise<void> {
         Loading the tracker…
       </p>
       <form v-else class="flex flex-col gap-4" @submit.prevent="save">
-        <UFormField label="Tracker">
+        <UFormField label="Kind">
           <USelect
             v-model="kind"
-            :items="[...BUILT_IN, { label: 'Another plugin', value: OTHER }]"
+            :items="[
+              ...BUILT_IN,
+              {
+                label: 'Another plugin',
+                value: OTHER,
+                description: 'An npm package or a built plugin folder',
+              },
+            ]"
             class="w-full"
             @update:model-value="pickPlugin"
           />
