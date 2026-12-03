@@ -22,10 +22,13 @@
     "@tasuki/core": "workspace:*",
     "@tasuki/fake-runner": "workspace:*",
     "@tasuki/jira-cloud": "workspace:*",
+    "@tasuki/postgres": "workspace:*",
     "@tasuki/server": "workspace:*",
     "@tasuki/sqlite": "workspace:*"
   },
   "devDependencies": {
-    "@tasuki/web": "workspace:*"
+    "@tasuki/web": "workspace:*",
+    "@types/pg": "8.23.1",
+    "pg": "8.23.1"
   }
 }

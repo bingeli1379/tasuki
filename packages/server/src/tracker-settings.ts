@@ -16,7 +16,7 @@ import {
 } from '@tasuki/core'
 import type { LiveFlow } from './flow'
 import { pollDefaultFor, type LiveInstance } from './instance'
-import { loadTracker, loadTrackerForm } from './plugin-loader'
+import { loadTracker, loadTrackerForm, providesTracker } from './plugin-loader'
 import {
   checkRequired,
   getPath,
@@ -77,14 +77,21 @@ export interface TrackerDeps {
   otherEngine(tracker: TrackerPort): Promise<string | undefined>
 }
 
-// The tracker as last saved, its secrets opened, or the default.
+// The tracker as last saved, its secrets opened. Never saved, it is the store's plugin when
+// that is a tracker too, so a store picked in init brings its tracker along (D131).
 export async function readTrackerSettings(
   store: StorePort,
   secrets: Secrets,
   configDir: string,
+  storePlugin: string,
 ): Promise<{ settings: TrackerSettings; version?: number }> {
   const latest = await store.latestSettings('tracker')
-  if (latest === undefined) return { settings: DEFAULT_TRACKER }
+  if (latest === undefined)
+    return {
+      settings: (await providesTracker(storePlugin, configDir))
+        ? { plugin: storePlugin, options: {} }
+        : DEFAULT_TRACKER,
+    }
   const value = latest.value as TrackerSettings
   const form = await loadTrackerForm(value.plugin, configDir)
   return {

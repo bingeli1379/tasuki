@@ -2,12 +2,12 @@
 
 狀態：草稿。方向已確認（D44），匯出形狀、config 寫法、載入失敗的行為已確認（D48），options 驗證、`apiVersion`、命名、依賴寫法已確認（D96），其餘列在「待定」。怎麼寫一個 plugin 見 plugin-development.md。
 
-tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli 與第三方走同一條路，內建的沒有任何第三方拿不到的東西。
+tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、postgres、Jira Cloud、claude-cli、codex-cli 與第三方走同一條路，內建的沒有任何第三方拿不到的東西。
 
 ## 確認的方向
 
 - plugin 是 in-process 的 npm 套件，與 engine 同一個 process。不做獨立 process 加協定的版本。
-- 四個角色：tracker（對應 TrackerPort）、store（StorePort，engine 自己的狀態：Run、暫停旗標、帳號、session、個人 API token）、runner（RunnerPort）、auth（AuthPort，只回答身分；帳號的 access、session、個人 API token 在 store，D89）。一個套件可以提供一個以上的角色，內建的 `sqlite` 同時是 tracker 與 store（D88）。
+- 四個角色：tracker（對應 TrackerPort）、store（StorePort，engine 自己的狀態：Run、暫停旗標、帳號、session、個人 API token）、runner（RunnerPort）、auth（AuthPort，只回答身分；帳號的 access、session、個人 API token 在 store，D89）。一個套件可以提供一個以上的角色，內建的 `sqlite` 同時是 tracker 與 store（D88），`postgres` 也是兩個都有，tracker 的 `url` 留空時用 store 那條；它跟 Jira 一樣寫心跳，因為好幾台機器連得到同一個資料庫（D66、D130）。
 - store 的 migration 由 plugin 自己帶，engine 不寫任何 SQL。
 - 一個技術一個套件：`sqlite`、`jira-cloud`、`claude-cli`、`codex-cli`。不按角色切，因為同一個技術可能同時提供多個角色。
 - `core` 是公開契約。plugin 只相依 `core`，不 import `server` 或其他 plugin。ports 與它們引用的型別都是公開 API，改簽名是 breaking change。
@@ -51,12 +51,12 @@ export default definePlugin({
 ```
 
 - 有提供的角色才寫那個 key（`tracker`、`store`、`runner`、`auth`），一個套件可以寫多個。
-- `store` 工廠回傳 `StorePort`，engine 啟動時呼叫一次。資料放哪裡、migration 怎麼跑都是 plugin 的事；內建的 sqlite 開 `<dataDir>/store.db`，跟 tracker 的 `tracker.db` 分開。Run 的 log 不歸 store 管，engine 自己寫在 `<dataDir>/logs/`。
+- `store` 工廠回傳 `StorePort`，engine 啟動時呼叫一次。資料放哪裡、migration 怎麼跑都是 plugin 的事；內建的 sqlite 開 `<dataDir>/store.db`，跟 tracker 的 `tracker.db` 分開；postgres 連 `options.url`，表建在連線落到的那個 schema（D130）。Run 的 log 不歸 store 管，engine 自己寫在 `<dataDir>/logs/`。
 - `runner` 工廠回傳 `RunnerPort`。engine 對 Agents 頁上的每個 agent 呼叫一次工廠，存檔時重新呼叫，`options` 是那個 agent 的 `options`（D107）。內建的 `@tasuki/fake-runner` 是最小的例子：它跟真的 agent 一樣用 HTTP 打 MCP facade（D63）。`@tasuki/claude-cli` 是第一個真的 runner（S8，D76）：spawn `claude -p`，自己一個 process group，`terminate` 對整個 group 送訊號。
 - `ctx` 是 engine 注入的東西：`Clock`、config 所在的資料夾 `configDir`（options 裡的相對路徑對它解析）、解析成絕對路徑的 `dataDir`、`statuses`（邏輯名與 tracker 端 status key 的雙向對照）、選填的 `gitAccess(url)`（網址落在 Repositories 頁上有 SSH key 的一列底下時，回那一列的網址與只帶那把 key 的 ssh 指令，plugin 從 git 拉東西時放進 `GIT_SSH_COMMAND`；沒有就照這台機器的登入，D120）。plugin 不自己取時間，也不自己決定資料放哪裡。port 進出的 status 一律是邏輯名，翻成 tracker 的 key 是 plugin 的事。logger 等第一個需要它的切片再加。
 - `options` 是 config 裡該 plugin 的 `options`，`${VAR}` 已經展開；tracker 與 runner 的 `options` 從 store 來，不展開，secret 已經解開。
 - 工廠用函式而不是 class，因為注入點就是參數，第三方不用繼承 `core` 的任何東西。
-- `forms.tracker` 選填，描述 Tracker 頁要畫的表單（D111）：`fields` 每一欄是 `key`（options 裡的點路徑，例如 `issueTypes.item`）、`label`、`type`（`text`、`textarea`、`secret`、`secrets`、`select`、`list`、`json`、`boolean`；`boolean` 是勾選框，沒勾就不放進 options；`list` 是字串陣列，頁面上一行一個，`json` 是任意 JSON，離開欄位就檢查格式、排版；`secrets` 是名字由人取的一組 secret，`key` 底下每個名字對到一個值，頁面上一列一組，D117）、`required`、`description`、`placeholder`、`choices`（不用查就知道的 `select` 選項）、`showWhen`（`{ key, value }`，另一欄是這個值時才顯示、才算必填，藏起來時已存的值照留）、`add`（`list` 或名字對設定的 `json` 物件改成一列一個，`add` 是新增按鈕上的字，例如 `Add plugin`；頁面可以在每列下面放自己的狀態）；`secret` 的欄位與 `secrets` 底下的每個值，engine 都會加密存放、不再顯示（D106）。`forms.runner` 一樣，畫在 Agents 頁上（W7）。表單可以帶 `defaults`，是新加一個時表單的起始值；內建的 claude 與 codex 在 store 沒存過時也用它（D110）。`expand(key, value, ctx)` 選填，`list` 欄位（有 `add`）的一列裝的是一整組時，回傳可以勾來換掉那一列的選項（`value`、`label`、`description`、`unavailable` 寫不能勾的原因），不是就回 `undefined`，例如 claude 的 marketplace（D118）。`choices(options)` 選填，用填到一半的 options 查出 `select` 欄位的選項，例如 Jira 用網址、token 與 project 查 issue type；查不到就丟 `Error`，訊息給填表的人看。查回來時，還空著而且只有一個選項的欄位，頁面直接選好（D129）。沒有 `forms.tracker` 的 tracker plugin，Tracker 頁沒有欄位可填，只能用預設的 options。
+- `forms.tracker` 選填，描述 Tracker 頁要畫的表單（D111）：`fields` 每一欄是 `key`（options 裡的點路徑，例如 `issueTypes.item`）、`label`、`type`（`text`、`textarea`、`secret`、`secrets`、`select`、`list`、`json`、`boolean`；`boolean` 是勾選框，沒勾就不放進 options；`list` 是字串陣列，頁面上一行一個，`json` 是任意 JSON，離開欄位就檢查格式、排版；`secrets` 是名字由人取的一組 secret，`key` 底下每個名字對到一個值，頁面上一列一組，D117）、`required`、`description`、`placeholder`、`choices`（不用查就知道的 `select` 選項）、`showWhen`（`{ key, value }`，另一欄是這個值時才顯示、才算必填，藏起來時已存的值照留）、`add`（`list` 或名字對設定的 `json` 物件改成一列一個，`add` 是新增按鈕上的字，例如 `Add plugin`；頁面可以在每列下面放自己的狀態）；`secret` 的欄位與 `secrets` 底下的每個值，engine 都會加密存放、不再顯示（D106）。`forms.runner` 一樣，畫在 Agents 頁上（W7）。`forms.store` 也一樣，`init` 照它一格一格問 store 的 options（D131）。表單可以帶 `defaults`，是新加一個時表單的起始值；內建的 claude 與 codex 在 store 沒存過時也用它（D110）。`expand(key, value, ctx)` 選填，`list` 欄位（有 `add`）的一列裝的是一整組時，回傳可以勾來換掉那一列的選項（`value`、`label`、`description`、`unavailable` 寫不能勾的原因），不是就回 `undefined`，例如 claude 的 marketplace（D118）。`choices(options)` 選填，用填到一半的 options 查出 `select` 欄位的選項，例如 Jira 用網址、token 與 project 查 issue type；查不到就丟 `Error`，訊息給填表的人看。查回來時，還空著而且只有一個選項的欄位，頁面直接選好（D129）。沒有 `forms.tracker` 的 tracker plugin，Tracker 頁沒有欄位可填，只能用預設的 options。
 
 ## config 怎麼指定
 

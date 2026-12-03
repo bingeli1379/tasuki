@@ -32,8 +32,8 @@ flowchart LR
   end
 
   subgraph Driven["Driven adapters"]
-    ST["TrackerPort: sqlite or jira-cloud"]
-    RT["StorePort: sqlite"]
+    ST["TrackerPort: sqlite, postgres or jira-cloud"]
+    RT["StorePort: sqlite or postgres"]
     RUN["RunnerPort: claude-cli, codex-cli"]
     AUTH["AuthPort: auth-builtin, auth-http"]
     CLK["Clock"]
@@ -203,12 +203,12 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  subgraph TS["Tracker (sqlite or Jira)"]
+  subgraph TS["Tracker (sqlite, postgres or Jira)"]
     WU["WorkUnit"]
     DEP["Dependency"]
     CM["Comment"]
   end
-  subgraph RS["Store (sqlite)"]
+  subgraph RS["Store (sqlite or postgres)"]
     RUN["Run"]
     ES["engine_state"]
   end
@@ -223,7 +223,8 @@ Jira 模式下 ticket 在 Jira，Run 在 store，兩邊靠 key 互指。tracker 
 |---|---|---|
 | 怎麼跑 | npm CLI，一個 process | container image |
 | agent 認證 | 沿用使用者已登入的 claude / codex CLI | API key |
-| tracker | sqlite 或 Jira | 通常 Jira |
+| tracker | sqlite 或 Jira | Jira，或跟 store 同一個 postgres |
+| store | sqlite | 共用機器時 postgres（D130） |
 | 登入 | 預設不登入，只綁 127.0.0.1 | 設 auth，或放在反向代理後面 |
 | 單 instance | 是 | 是，一個 tracker project 一個 engine（D66） |
 
@@ -244,6 +245,7 @@ packages/
   testkit/      contract tests that every tracker / store / runner / auth plugin has to pass
   sqlite/       tracker and store plugin
   jira-cloud/   tracker plugin
+  postgres/     tracker and store plugin (D130)
   claude-cli/   runner plugin
   codex-cli/    runner plugin
   fake-runner/  runner plugin that stands in for an agent, for trying the engine without an LLM
@@ -279,4 +281,4 @@ scripts/
 - `ports/` 放介面與 adapter 會丟的錯誤，`use-cases/` 一個檔案一個 use case。
 - 依賴只往內：`ports` 不 import `use-cases`，use case 之間不互相 import。
 
-sqlite 用 Node 內建的 `node:sqlite`，不另外裝 driver（D42）。schema 用 append-only 的 migration，版本記在 `PRAGMA user_version`。server 用 Hono，web 是 Vue 3 + Vite SPA，開發時由 Vite 把 `/api` proxy 到 server。
+sqlite 用 Node 內建的 `node:sqlite`，不另外裝 driver（D42）。schema 用 append-only 的 migration，版本記在 `PRAGMA user_version`。postgres 用 `pg`（node-postgres），migration 一樣 append-only，版本記在 `store_migration` 表，跑之前拿 advisory lock，兩個 engine 同時起來時不會跑兩次（D130）。server 用 Hono，web 是 Vue 3 + Vite SPA，開發時由 Vite 把 `/api` proxy 到 server。

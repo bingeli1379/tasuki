@@ -2,6 +2,8 @@ import { existsSync, readFileSync } from 'node:fs'
 import { homedir } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import { parseJsonc } from './jsonc'
+import { loadSecrets } from './secrets'
+import { readStorePointer } from './store-pointer'
 
 export interface PluginRef {
   plugin: string
@@ -25,6 +27,9 @@ export interface Config {
   publicUrl?: string
   // Where the engine keeps its Runs, the pause and the settings (D78, D91, D105).
   store: PluginRef
+  // board: picked on the Store page, which wins over the file (D131); config: the file's or
+  // the default.
+  storeSource: 'board' | 'config'
   // Unset: nobody signs in (security-and-auth.md).
   auth?: AuthConfig
 }
@@ -167,12 +172,15 @@ export function loadConfig(path?: string, workingDir: string = process.cwd()): C
       ? resolve(configDir, raw['dataDir'])
       : tasukiHome()
 
+  const picked = readStorePointer(dataDir, loadSecrets(dataDir))
+
   return {
     configDir,
     dataDir,
     ...checkBinding(server, raw['auth'] !== undefined),
     port,
-    store,
+    store: picked ?? store,
+    storeSource: picked === undefined ? 'config' : 'board',
     ...(raw['auth'] === undefined ? {} : { auth: parseAuth(raw['auth']) as AuthConfig }),
   }
 }

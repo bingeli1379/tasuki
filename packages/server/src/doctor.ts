@@ -138,12 +138,17 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
       statuses: NO_STATUSES,
     })
   } catch (e) {
-    fail(`store ${config.store.plugin}`, e)
+    // One picked on the Store page is not in the config file, so say where it came from.
+    fail(
+      `store ${config.store.plugin}${config.storeSource === 'board' ? ' (picked on the Store page)' : ''}`,
+      e,
+    )
     return report()
   }
   try {
     const secrets = loadSecrets(config.dataDir)
-    tracker = (await readTrackerSettings(store, secrets, config.configDir)).settings
+    tracker = (await readTrackerSettings(store, secrets, config.configDir, config.store.plugin))
+      .settings
     agents = (await readAgentSettings(store, secrets, config.configDir)).settings
     repos = (await readRepoSettings(store, secrets)).settings
     instance = await loadInstance(store, pollDefaultFor(tracker.plugin))

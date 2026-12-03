@@ -20,6 +20,7 @@
     "@tasuki/codex-cli": "workspace:*",
     "@tasuki/fake-runner": "workspace:*",
     "@tasuki/jira-cloud": "workspace:*",
+    "@tasuki/postgres": "workspace:*",
     "@tasuki/sqlite": "workspace:*",
     "@types/node": "24.19.2",
     "typescript": "7.0.2",

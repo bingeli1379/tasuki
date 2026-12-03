@@ -1,4 +1,5 @@
 export { configFileIn, expandHome, tasukiHome } from './config'
+export { loadStore, loadStoreForm } from './plugin-loader'
 export { runDoctor } from './doctor'
 export { pauseCommand, resumeCommand, seedFlow } from './pause'
 export { startEngine, type StartOptions } from './start'

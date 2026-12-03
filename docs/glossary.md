@@ -31,7 +31,7 @@
 | 名詞 | 意思 |
 |---|---|
 | engine | 單一 process，包含 API、Poller、規則比對、派工、結果處理。 |
-| tracker | item、task、dependency、comment 住的地方，plugin 的一個角色。sqlite 或 Jira 二選一，兩邊不同步。 |
+| tracker | item、task、dependency、comment 住的地方，plugin 的一個角色。sqlite、postgres 或 Jira 選一個，彼此不同步。 |
 | store | engine 自己的狀態（Run、paused 旗標、帳號的 access、session、個人 API token），plugin 的一個角色。預設 sqlite，Jira 模式也有（D88）。 |
 | Poller | 定時掃描 tracker 的驅動端，不是核心，只是定時呼叫 use case 的人。 |
 | rule | 流程設定裡的一條規則：監看某個 status，命中就跑某個 agent，依 outcome 轉 status。 |

@@ -93,6 +93,21 @@ export async function loadTrackerForm(
   return p.forms?.tracker
 }
 
+// The form init and the Store page ask a store plugin's options with (D131); none when it
+// gives none.
+export async function loadStoreForm(
+  name: string,
+  configDir: string,
+): Promise<OptionsForm | undefined> {
+  const p = await loadPlugin(name, configDir)
+  if (p.store === undefined) throw new Error(`plugin "${name}": does not provide a store`)
+  return p.forms?.store
+}
+
+export async function providesTracker(name: string, configDir: string): Promise<boolean> {
+  return (await loadPlugin(name, configDir)).tracker !== undefined
+}
+
 // The form the Agents page draws for a runner plugin's options; none when it gives none.
 export async function loadRunnerForm(
   name: string,

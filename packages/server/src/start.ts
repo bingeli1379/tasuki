@@ -24,6 +24,7 @@ import { loadSecrets } from './secrets'
 import { createLiveTracker, readTrackerSettings } from './tracker-settings'
 import { createRunTokens } from './run-tokens'
 import { createLoginThrottle, createSetupToken, createSignIns } from './sign-ins'
+import { createStoreSettings } from './store-settings'
 
 export interface StartOptions {
   // The built board, served at / when set; in development Vite serves it instead.
@@ -31,12 +32,35 @@ export interface StartOptions {
 }
 
 // `tasuki start`: loads everything the config names, refuses on what the file gets wrong, then
-// serves and polls until the process is stopped.
+// serves and polls until the process is stopped. A store picked on the Store page brings the
+// whole engine back up on it, in this same process (D131).
 export async function startEngine(
   configPath: string | undefined,
   clock: Clock,
   options: StartOptions = {},
 ): Promise<void> {
+  let up = await boot(configPath, clock, options)
+  void (async () => {
+    for (;;) {
+      await up.restarting
+      up = await boot(configPath, clock, options)
+    }
+  })().catch((e: unknown) => {
+    console.error(`starting again on the new store: ${e instanceof Error ? e.message : String(e)}`)
+    process.exit(1)
+  })
+}
+
+// What a stop signal does to the engine up now; bound once, whichever boot it is.
+let stopping: (() => Promise<void>) | undefined
+
+// Resolves once the engine is up. restarting settles after a restart was asked for and this
+// engine is down; it is wrapped, as an async function returning a promise would wait for it.
+async function boot(
+  configPath: string | undefined,
+  clock: Clock,
+  options: StartOptions,
+): Promise<{ restarting: Promise<void> }> {
   const config = loadConfig(configPath)
   const base = { clock, configDir: config.configDir, dataDir: config.dataDir }
   // The store holds the flow, and the flow says how the tracker keys its statuses, so the
@@ -47,7 +71,7 @@ export async function startEngine(
     statuses: NO_STATUSES,
   })
   const secrets = loadSecrets(config.dataDir)
-  const saved = await readTrackerSettings(store, secrets, config.configDir)
+  const saved = await readTrackerSettings(store, secrets, config.configDir, config.store.plugin)
   const instance = await loadInstance(store, pollDefaultFor(saved.settings.plugin))
   const savedAgents = await readAgentSettings(store, secrets, config.configDir)
   const repos = createLiveRepos(
@@ -80,6 +104,21 @@ export async function startEngine(
     ...(await trackerChecks(tracker, live.current().plugin, flow)),
     ...(await agents.check()),
   ])
+  let restart = (): void => {}
+  const restarting = new Promise<void>((r) => {
+    restart = r
+  })
+  const storeSettings = createStoreSettings({
+    store,
+    current: { ...config.store, source: config.storeSource },
+    secrets,
+    clock,
+    configDir: config.configDir,
+    dataDir: config.dataDir,
+    signsIn: config.auth !== undefined,
+    // Late enough for the page to get its answer, setup link included.
+    restart: () => setTimeout(restart, 200),
+  })
   const tokens = createRunTokens()
   // Allowing a call for good is a save of its agent on the Agents page (D107).
   const approvals = createApprovals(clock, (actor, a) =>
@@ -119,6 +158,7 @@ export async function startEngine(
     fetch: createApp({
       tracker,
       trackerSettings: live,
+      storeSettings,
       store,
       flow,
       instance,
@@ -152,25 +192,37 @@ export async function startEngine(
     engineId,
   })
   // A clean stop frees the project at once instead of three poll rounds later.
-  for (const signal of ['SIGINT', 'SIGTERM'] as const)
-    process.once(signal, () => {
-      releasePidFile(config.dataDir)
-      void clearHeartbeat(tracker, engineId)
-        .catch((e: unknown) => console.error(`clearing the heartbeat: ${String(e)}`))
-        .finally(() => process.exit(0))
-    })
+  const release = (): Promise<void> =>
+    clearHeartbeat(tracker, engineId).catch((e: unknown) =>
+      console.error(`clearing the heartbeat: ${String(e)}`),
+    )
+  if (stopping === undefined)
+    for (const signal of ['SIGINT', 'SIGTERM'] as const)
+      process.once(signal, () => {
+        releasePidFile(config.dataDir)
+        void stopping?.().finally(() => process.exit(0))
+      })
+  stopping = release
   // The first round runs at start, so Runs a crash left behind are recovered right away.
   await engine.tick()
+  let down = false
+  let pollTimer: ReturnType<typeof setTimeout> | undefined
   // Each wait reads the interval again, so a save on the General page needs no restart.
   const poll = (): void => {
-    setTimeout(() => void engine.tick().finally(poll), instance.current().pollSeconds * 1000)
+    if (down) return
+    pollTimer = setTimeout(
+      () => void engine.tick().finally(poll),
+      instance.current().pollSeconds * 1000,
+    )
   }
   poll()
   // Stop reaches the agent within a second, not a poll interval later.
-  setInterval(() => void engine.enforce(), 1000)
+  const enforcer = setInterval(() => void engine.enforce(), 1000)
   console.log(`data dir: ${config.dataDir}`)
   console.log(`tracker: ${live.current().plugin}`)
-  console.log(`store: ${config.store.plugin}`)
+  console.log(
+    `store: ${config.store.plugin}${config.storeSource === 'board' ? ' (picked on the Store page)' : ''}`,
+  )
   console.log(`auth: ${config.auth?.plugin ?? 'none, nobody signs in'}`)
   if (setupToken !== undefined) {
     console.log(
@@ -195,4 +247,16 @@ export async function startEngine(
   else if (boardUrl !== undefined) console.log(`board: ${boardUrl}`)
   await up
   writePidFile(config.dataDir)
+  return {
+    restarting: restarting.then(async () => {
+      down = true
+      clearTimeout(pollTimer)
+      clearInterval(enforcer)
+      const closed = new Promise<void>((r) => server.close(() => r()))
+      if ('closeAllConnections' in server) server.closeAllConnections()
+      await closed
+      await release()
+      console.log('store changed on the Store page: starting again')
+    }),
+  }
 }

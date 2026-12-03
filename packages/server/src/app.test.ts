@@ -16,10 +16,12 @@ import { describe, expect, it } from 'vite-plus/test'
 import { createLiveInstance } from './instance'
 import type { LiveAgents } from './agent-settings'
 import { createApprovals } from './approvals'
+import type { StoreSettings } from './store-settings'
 import type { LiveTracker } from './tracker-settings'
 
 // The Tracker page is tested on its own; these pin the tracker they are handed.
 const PINNED = {} as LiveTracker
+const STORE_PAGE = {} as StoreSettings
 const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 const APPROVALS = createApprovals({ now: () => new Date() }, async () => {})
 import { createApp } from './app'
@@ -72,6 +74,7 @@ const appWith = (): ReturnType<typeof createApp> =>
     flow: liveFlow(mapping),
     instance: createLiveInstance({ pollSeconds: 5 }),
     trackerSettings: PINNED,
+    storeSettings: STORE_PAGE,
     agentSettings: AGENTS,
     approvals: APPROVALS,
     tokens: createRunTokens(),
@@ -324,6 +327,7 @@ describe('tasks', () => {
       flow: liveFlow(taskMapping),
       instance: createLiveInstance({ pollSeconds: 5 }),
       trackerSettings: PINNED,
+      storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
       tokens: createRunTokens(),
@@ -627,6 +631,7 @@ describe('the flow settings (D91)', () => {
       flow,
       instance: createLiveInstance({ pollSeconds: 5 }),
       trackerSettings: PINNED,
+      storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
       tokens: createRunTokens(),
@@ -750,6 +755,7 @@ describe('the built board', () => {
       flow: liveFlow(mapping),
       instance: createLiveInstance({ pollSeconds: 5 }),
       trackerSettings: PINNED,
+      storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
       tokens: createRunTokens(),
@@ -774,6 +780,7 @@ describe('instance settings (D105)', () => {
       flow,
       instance,
       trackerSettings: PINNED,
+      storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
       tokens: createRunTokens(),

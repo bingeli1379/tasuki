@@ -3,7 +3,7 @@
 // container image and verify-cli-install.ts take the CLI from here.
 // Usage: node scripts/pack-cli.ts <folder>; the bin is then <folder>/node_modules/.bin/tasuki.
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, readdirSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 const PACKAGES = [
@@ -11,6 +11,7 @@ const PACKAGES = [
   'server',
   'sqlite',
   'jira-cloud',
+  'postgres',
   'claude-cli',
   'codex-cli',
   'fake-runner',
@@ -43,4 +44,7 @@ writeFileSync(
   join(app, 'package.json'),
   JSON.stringify({ private: true, dependencies: { '@tasuki/cli': tarball('cli') }, overrides }),
 )
+// Every version is 0.0.0 until S14, so npm would keep a previous install's copies as they were.
+rmSync(join(app, 'package-lock.json'), { force: true })
+rmSync(join(app, 'node_modules', '@tasuki'), { recursive: true, force: true })
 run('npm', ['install', '--omit=dev', '--no-audit', '--no-fund'], app)

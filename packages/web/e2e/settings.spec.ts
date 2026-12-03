@@ -150,7 +150,7 @@ test('the Tracker page shows the tracker in use and never its token', async ({ p
     )
     await expect(dialog.getByLabel('Project key')).toHaveValue(/\S/)
   } else {
-    await expect(dialog.getByText('Local', { exact: true })).toBeVisible()
+    await expect(dialog.getByText('SQLite', { exact: true })).toBeVisible()
     await expect(dialog.getByLabel('Ref prefix')).toBeVisible()
   }
   await dialog.getByRole('button', { name: 'Save' }).click()

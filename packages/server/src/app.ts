@@ -59,6 +59,7 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { createAgentMcpServer } from './agent-mcp'
 import { DEFAULT_FLOW, type LiveFlow } from './flow'
 import type { LiveInstance } from './instance'
+import type { StoreSettings } from './store-settings'
 import type { LiveTracker } from './tracker-settings'
 import type { LiveAgents } from './agent-settings'
 import type { LiveRepos } from './repos'
@@ -95,6 +96,8 @@ export interface AppDeps {
   instance: LiveInstance
   // Which tracker tracker forwards to, edited by an admin on the Tracker page (D105).
   trackerSettings: LiveTracker
+  // Which store the engine runs on, switched by an admin on the Store page (D131).
+  storeSettings: StoreSettings
   // The agents rules pick from, edited by an admin on the Agents page (D107).
   agentSettings: LiveAgents
   // The repositories agents work in, edited by an admin on the Repositories page (D120).
@@ -158,6 +161,7 @@ export function createApp({
   flow,
   instance,
   trackerSettings,
+  storeSettings,
   agentSettings,
   repos,
   approvals,
@@ -453,6 +457,16 @@ export function createApp({
     return c.json({
       version: await trackerSettings.save(c.var.actor, version, body.plugin, body.options),
     })
+  })
+  // The Store page (D131): which store the engine runs on, for an admin only. Saving brings the
+  // engine back up on the store picked; a secret is never sent back.
+  app.get('/api/store', async (c) => c.json(await storeSettings.view(c.var.actor)))
+  app.get('/api/store/form', async (c) =>
+    c.json(await storeSettings.form(c.var.actor, c.req.query('plugin') ?? '')),
+  )
+  app.put('/api/store', async (c) => {
+    const body = await c.req.json<{ plugin?: unknown; options?: unknown }>()
+    return c.json(await storeSettings.save(c.var.actor, body.plugin, body.options))
   })
   // The Agents page (D107): which agents rules pick from, for an admin only. A secret is never
   // sent back, only whether it is set (D106).
