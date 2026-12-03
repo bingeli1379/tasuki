@@ -554,9 +554,10 @@ test('an item dragged to Ready to Split is split, approved, executed, and accept
   // Each move the agent made left its reason on the task (D67).
   await dialog.getByRole('listitem', { name: 'Task Build' }).getByRole('button').click()
   const task = page.getByRole('dialog').last()
-  await expect(task.getByRole('article', { name: 'Comment by Engine' })).toHaveCount(3)
-  await expect(task.getByRole('article', { name: 'Comment by Engine' }).first()).toContainText(
-    'The agent moved it In Review → Done.',
+  // What the agent did to it is on the task's own timeline, newest first.
+  await expect(task.getByRole('listitem', { name: 'Activity by Engine' })).toHaveCount(3)
+  await expect(task.getByRole('listitem', { name: 'Activity by Engine' }).first()).toContainText(
+    /The agent moved it\s*In Review\s*→\s*to\s*Done/,
   )
   await task.getByRole('button', { name: 'Close' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(1)
@@ -591,7 +592,8 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
 
   // Drop the first task: the second one no longer waits for it.
   await dialog.getByRole('listitem', { name: 'Task Prepare' }).getByRole('button').click()
-  await task.getByRole('button', { name: 'Delete task' }).click()
+  await task.getByRole('button', { name: 'More actions' }).click()
+  await page.getByRole('menuitem', { name: 'Delete task' }).click()
   await task.getByRole('button', { name: 'Delete for good' }).click()
   await expect(page.getByRole('dialog')).toHaveCount(1)
   await expect(dialog.getByRole('listitem', { name: /^Task / })).toHaveCount(1)
@@ -615,8 +617,8 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   ).toBeVisible()
   await expect(
     task
-      .getByRole('article', { name: /^Comment by / })
-      .filter({ hasText: 'Moved To Do → Manual.' }),
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: /Moved\s*To Do\s*→\s*to\s*Manual/ }),
   ).toBeVisible()
   await task.getByRole('button', { name: 'Mark done' }).click()
   await expect(task.getByRole('button', { name: 'Hand back' })).toHaveCount(0)
@@ -671,9 +673,12 @@ test('a blocked item carries on once its manual task is done, and finished work 
 
   // Nothing manual is left, so the engine picks it up again and finishes.
   await open(/^In Review/)
-  await expect(dialog.getByRole('listitem', { name: 'Activity by Engine' })).toContainText([
-    'No task is manual any more. Moved Blocked → In Progress for rule execute to carry on.',
-  ])
+  await expect(
+    dialog.getByRole('listitem', { name: 'Activity by Engine' }).filter({
+      hasText:
+        /No task is manual any more\. Moved\s*Blocked\s*→\s*to\s*In Progress\s*for rule execute to carry on/,
+    }),
+  ).toBeVisible()
   await dialog.getByLabel('Add a comment').fill('Build is missing the error page.')
   await dialog.getByRole('button', { name: 'Comment', exact: true }).click()
   await expect(
@@ -746,8 +751,8 @@ test('a dispatch rule runs each task on its own, and Stop on a task ends only th
   await expect(task.getByRole('button', { name: 'Hand back' })).toBeVisible()
   await expect(
     task
-      .getByRole('article', { name: /^Comment by / })
-      .filter({ hasText: 'Stopped the agent and took it over: In Progress → Manual.' }),
+      .getByRole('listitem', { name: /^Activity by / })
+      .filter({ hasText: /Stopped the agent and took it over\s*In Progress\s*→\s*to\s*Manual/ }),
   ).toBeVisible()
   await task.getByRole('button', { name: 'Mark done' }).click()
   await expect(task.getByRole('button', { name: 'Hand back' })).toHaveCount(0)
@@ -914,7 +919,7 @@ test('an agent that asked carries on once a person answers on the item (D122)', 
   await expect(
     dialog
       .getByRole('listitem', { name: /^Activity by / })
-      .filter({ hasText: 'Moved Needs Answers → Ready to Split.' }),
+      .filter({ hasText: /Moved\s*Needs Answers\s*→\s*to\s*Ready to Split/ }),
   ).toBeVisible()
 })
 

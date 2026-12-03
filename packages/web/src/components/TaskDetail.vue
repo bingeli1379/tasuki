@@ -13,6 +13,7 @@ import {
 } from '../editor'
 import { renderMarkdown } from '../markdown'
 import { SPEAKER } from '../speaker'
+import ActivityLine from './ActivityLine.vue'
 import { TASK_COLOR } from '../task-status'
 
 const props = defineProps<{
@@ -51,13 +52,18 @@ const body = computed(() =>
   detail.value ? renderMarkdown(detail.value.task.body, detail.value.task.ref) : '',
 )
 // Newest first on screen. The API keeps them oldest first, the order agents read them in.
+// What people and agents said; the lines buttons and moves leave go to the activity.
 const comments = computed(() =>
   (detail.value?.comments ?? [])
+    .filter((c) => c.kind !== 'system')
     .map((c) => ({
       ...c,
       html: renderMarkdown(c.body, props.taskRef),
     }))
     .reverse(),
+)
+const activity = computed(() =>
+  (detail.value?.comments ?? []).filter((c) => c.kind === 'system').reverse(),
 )
 // A dispatch rule's agent on this task; once Stop was pressed there is nothing more to press.
 const stoppable = computed(() => {
@@ -66,6 +72,16 @@ const stoppable = computed(() => {
 })
 
 // The person's edges of the task diagram (state-machine.md, D74).
+// Rarely needed, so out of the way, as the item detail keeps Delete item.
+const more = computed(() => [
+  {
+    label: props.agentWorking ? 'Delete task (stop the agent first)' : 'Delete task',
+    icon: 'i-lucide-trash-2',
+    color: 'error' as const,
+    disabled: busy.value || props.agentWorking,
+    onSelect: () => (confirmingDelete.value = true),
+  },
+])
 const moves = computed((): { label: string; to: string }[] => {
   switch (detail.value?.task.status) {
     case 'to-do':
@@ -245,6 +261,19 @@ const authorOf = (c: Comment): string =>
     :description="detail ? `Task of ${detail.task.parent}` : 'Loading…'"
     :ui="{ content: 'sm:max-w-3xl' }"
   >
+    <!-- The status beside the ref, as the item detail shows it. -->
+    <template #title>
+      <span class="flex items-center gap-2">
+        {{ detail?.task.ref ?? taskRef }}
+        <UBadge
+          v-if="detail"
+          :label="TASK_STATUS_DISPLAY[detail.task.status] ?? detail.task.status"
+          :color="TASK_COLOR[detail.task.status] ?? 'neutral'"
+          variant="subtle"
+          size="sm"
+        />
+      </span>
+    </template>
     <template #body>
       <div class="flex flex-col gap-6">
         <UAlert v-if="error" color="error" variant="subtle" :title="error" />
@@ -267,17 +296,10 @@ const authorOf = (c: Comment): string =>
             ]"
           />
           <section v-if="!editing" class="flex flex-col gap-3">
-            <div class="flex items-start justify-between gap-4">
-              <h2 class="flex items-center gap-2 text-xl font-semibold">
-                {{ detail.task.title }}
-                <UBadge
-                  :label="TASK_STATUS_DISPLAY[detail.task.status] ?? detail.task.status"
-                  :color="TASK_COLOR[detail.task.status] ?? 'neutral'"
-                  variant="subtle"
-                  size="sm"
-                />
-              </h2>
-              <span class="flex shrink-0 gap-2">
+            <!-- The buttons drop under a long title rather than squeeze it. -->
+            <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <h2 class="min-w-64 flex-1 text-xl font-semibold">{{ detail.task.title }}</h2>
+              <span class="ms-auto flex shrink-0 flex-wrap justify-end gap-2">
                 <UButton
                   v-if="stoppable"
                   label="Stop"
@@ -307,16 +329,19 @@ const authorOf = (c: Comment): string =>
                     @click="startEdit"
                   />
                 </UTooltip>
-                <UTooltip text="Stop the agent first" :disabled="!agentWorking">
+                <UDropdownMenu
+                  :items="more"
+                  :content="{ align: 'end' }"
+                  :ui="{ itemLeadingIcon: 'size-4' }"
+                >
                   <UButton
-                    label="Delete task"
-                    color="error"
+                    icon="i-lucide-ellipsis"
+                    aria-label="More actions"
+                    color="neutral"
                     variant="outline"
                     size="sm"
-                    :disabled="busy || agentWorking"
-                    @click="confirmingDelete = true"
                   />
-                </UTooltip>
+                </UDropdownMenu>
               </span>
             </div>
             <p class="flex flex-wrap gap-x-3 text-xs text-muted">
@@ -358,7 +383,7 @@ const authorOf = (c: Comment): string =>
                 <UEditorToolbar
                   :editor="editor"
                   :items="EDITOR_TOOLBAR"
-                  class="border-b border-default px-2 py-1"
+                  class="flex-wrap border-b border-default px-2 py-1"
                 />
               </UEditor>
             </div>
@@ -395,7 +420,7 @@ const authorOf = (c: Comment): string =>
                 <UEditorToolbar
                   :editor="editor"
                   :items="EDITOR_TOOLBAR"
-                  class="border-b border-default px-2 py-1"
+                  class="flex-wrap border-b border-default px-2 py-1"
                 />
               </UEditor>
               <UButton
@@ -450,6 +475,14 @@ const authorOf = (c: Comment): string =>
               <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
               <div class="markdown" v-html="c.html" />
             </article>
+          </section>
+
+          <section aria-labelledby="task-activity-heading" class="flex flex-col gap-2">
+            <h3 id="task-activity-heading" class="text-sm font-medium">Activity</h3>
+            <p v-if="activity.length === 0" class="text-sm text-muted">Nothing yet.</p>
+            <ul v-else class="ms-1 flex flex-col gap-4 border-s border-default ps-4">
+              <ActivityLine v-for="c in activity" :key="c.id" :comment="c" :unit-ref="taskRef" />
+            </ul>
           </section>
         </template>
       </div>

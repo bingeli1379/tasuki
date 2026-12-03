@@ -29,6 +29,7 @@ import {
 import { renderMarkdown } from '../markdown'
 import { SPEAKER } from '../speaker'
 import { TASK_COLOR } from '../task-status'
+import ActivityLine from './ActivityLine.vue'
 import TaskDetail from './TaskDetail.vue'
 
 const props = defineProps<{
@@ -156,7 +157,7 @@ const comments = computed(() =>
 // the Run line already shows, so it is left out.
 type Activity =
   | { kind: 'run'; at: string; run: Run }
-  | { kind: 'log'; at: string; comment: Comment & { html: string } }
+  | { kind: 'log'; at: string; comment: Comment }
 const activity = computed((): Activity[] => {
   const runs = detail.value?.runs ?? []
   const reports = runs.map((r) => runReport(r.rule, r.attempt))
@@ -168,11 +169,7 @@ const activity = computed((): Activity[] => {
           c.kind === 'system' &&
           !(c.author === 'engine' && reports.some((p) => c.body.startsWith(p))),
       )
-      .map((c) => ({
-        kind: 'log' as const,
-        at: c.createdAt,
-        comment: { ...c, html: renderMarkdown(c.body, props.itemRef) },
-      })),
+      .map((c) => ({ kind: 'log' as const, at: c.createdAt, comment: c })),
   ].sort((a, b) => b.at.localeCompare(a.at))
 })
 // An agent stopped here and asked: the answer goes back to where its Run started.
@@ -515,6 +512,14 @@ const outcomeColor = (r: Run): 'primary' | 'success' | 'warning' | 'error' | 'ne
           : 'neutral'
 const authorOf = (c: Comment): string =>
   c.author === 'human' ? (c.authorName ?? 'You') : c.author === 'agent' ? 'Agent' : 'Engine'
+// The timeline dot: a Run's in the colour of how it ended, a person's line in grey.
+const DOT: Record<ReturnType<typeof outcomeColor>, string> = {
+  primary: 'bg-primary',
+  success: 'bg-success',
+  warning: 'bg-warning',
+  error: 'bg-error',
+  neutral: 'bg-accented',
+}
 </script>
 
 <template>
@@ -565,12 +570,20 @@ const authorOf = (c: Comment): string =>
 
         <template v-if="item">
           <section v-if="!editing" class="flex flex-col gap-3">
-            <div class="flex items-start justify-between gap-4">
-              <h2 class="flex items-center gap-2 text-xl font-semibold">
+            <!-- The buttons drop under a long title rather than squeeze it. -->
+            <div class="flex flex-wrap items-start justify-between gap-x-4 gap-y-2">
+              <h2 class="min-w-64 flex-1 text-xl font-semibold">
                 {{ item.title }}
-                <UBadge v-if="held" label="On hold" color="warning" variant="subtle" size="sm" />
+                <UBadge
+                  v-if="held"
+                  label="On hold"
+                  color="warning"
+                  variant="subtle"
+                  size="sm"
+                  class="ms-1 align-middle"
+                />
               </h2>
-              <span class="flex shrink-0 gap-2">
+              <span class="ms-auto flex shrink-0 flex-wrap justify-end gap-2">
                 <UButton
                   v-if="stoppable"
                   label="Stop"
@@ -639,7 +652,7 @@ const authorOf = (c: Comment): string =>
                 <UEditorToolbar
                   :editor="editor"
                   :items="EDITOR_TOOLBAR"
-                  class="border-b border-default px-2 py-1"
+                  class="flex-wrap border-b border-default px-2 py-1"
                 />
               </UEditor>
             </div>
@@ -661,10 +674,10 @@ const authorOf = (c: Comment): string =>
           <div class="grid gap-8 lg:grid-cols-[minmax(0,1fr)_16rem]">
             <div class="flex min-w-0 flex-col gap-8">
               <section aria-labelledby="tasks-heading" class="flex flex-col gap-2">
-                <div class="flex items-center justify-between gap-2">
+                <div class="flex flex-wrap items-center justify-between gap-2">
                   <h3 id="tasks-heading" class="text-sm font-semibold text-highlighted">Tasks</h3>
                   <!-- The last outcome is the way forward, so it is the solid one. -->
-                  <span v-if="outcomes.length > 0" class="flex gap-2">
+                  <span v-if="outcomes.length > 0" class="ms-auto flex flex-wrap justify-end gap-2">
                     <UButton
                       v-for="({ to, label }, i) in outcomes"
                       :key="to"
@@ -740,7 +753,7 @@ const authorOf = (c: Comment): string =>
                     <UEditorToolbar
                       :editor="editor"
                       :items="EDITOR_TOOLBAR"
-                      class="border-b border-default px-2 py-1"
+                      class="flex-wrap border-b border-default px-2 py-1"
                     />
                   </UEditor>
                   <span class="flex gap-2 self-end">
@@ -1013,15 +1026,26 @@ const authorOf = (c: Comment): string =>
                   Activity
                 </h3>
                 <p v-if="activity.length === 0" class="text-sm text-muted">Nothing yet.</p>
-                <ul class="flex flex-col gap-3">
+                <!-- A timeline: the line keeps the entries apart from the heading above them. -->
+                <ul
+                  v-if="activity.length > 0"
+                  class="ms-1 flex flex-col gap-4 border-s border-default ps-4"
+                >
                   <template v-for="a in activity" :key="a.kind === 'run' ? a.run.id : a.comment.id">
                     <li
                       v-if="a.kind === 'run'"
                       :aria-label="`Run ${a.run.rule} attempt ${a.run.attempt}`"
-                      class="flex flex-col gap-0.5 text-sm"
+                      class="relative flex flex-col gap-1 text-sm"
                     >
-                      <!-- One line like a person's move: the rule, how it ended, where it went. -->
-                      <span class="flex flex-wrap items-center gap-1 text-xs">
+                      <span
+                        aria-hidden="true"
+                        class="absolute -start-[21.5px] top-1.5 size-2.5 rounded-full ring-4 ring-(--ui-bg)"
+                        :class="DOT[outcomeColor(a.run)]"
+                      />
+                      <!-- Three lines, as a person's move: what happened, from where to where, who. -->
+                      <span
+                        class="flex flex-wrap items-center gap-1.5 font-medium text-highlighted"
+                      >
                         <code class="font-mono">{{ a.run.rule }}</code>
                         <span v-if="a.run.attempt > 1" class="text-muted"
                           >attempt {{ a.run.attempt }}</span
@@ -1038,23 +1062,26 @@ const authorOf = (c: Comment): string =>
                           variant="subtle"
                           size="sm"
                         />
-                        <template v-if="a.run.from && a.run.target === detail.item.ref">
+                      </span>
+                      <span
+                        v-if="a.run.from && a.run.target === detail.item.ref"
+                        class="flex flex-wrap items-center gap-1"
+                      >
+                        <UBadge
+                          :label="statusName(a.run.from)"
+                          color="neutral"
+                          variant="outline"
+                          size="sm"
+                        />
+                        <template v-if="a.run.to">
+                          <span aria-hidden="true" class="text-muted">→</span>
+                          <span class="sr-only">to</span>
                           <UBadge
-                            :label="statusName(a.run.from)"
+                            :label="statusName(a.run.to)"
                             color="neutral"
                             variant="outline"
                             size="sm"
                           />
-                          <template v-if="a.run.to">
-                            <span aria-hidden="true" class="text-muted">→</span>
-                            <span class="sr-only">to</span>
-                            <UBadge
-                              :label="statusName(a.run.to)"
-                              color="neutral"
-                              variant="outline"
-                              size="sm"
-                            />
-                          </template>
                         </template>
                       </span>
                       <ul
@@ -1070,28 +1097,14 @@ const authorOf = (c: Comment): string =>
                           >
                         </li>
                       </ul>
-                      <time :datetime="a.run.startedAt" class="text-xs text-muted">
-                        {{ new Date(a.run.startedAt).toLocaleString() }}
-                      </time>
-                    </li>
-                    <li
-                      v-else
-                      :aria-label="`Activity by ${authorOf(a.comment)}`"
-                      class="flex flex-col gap-0.5 text-sm"
-                    >
-                      <!-- The engine bolds only station names; drawn as the Run lines draw them. -->
-                      <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
-                      <div
-                        class="text-xs [&_strong]:inline-flex [&_strong]:whitespace-nowrap [&_strong]:rounded-sm [&_strong]:bg-default [&_strong]:px-1.5 [&_strong]:py-1 [&_strong]:text-[10px]/3 [&_strong]:font-medium [&_strong]:text-default [&_strong]:ring [&_strong]:ring-accented [&_strong]:ring-inset"
-                        v-html="a.comment.html"
-                      />
                       <span class="text-xs text-muted">
-                        {{ authorOf(a.comment) }},
-                        <time :datetime="a.comment.createdAt">{{
-                          new Date(a.comment.createdAt).toLocaleString()
+                        {{ a.run.agent }},
+                        <time :datetime="a.run.startedAt">{{
+                          new Date(a.run.startedAt).toLocaleString()
                         }}</time>
                       </span>
                     </li>
+                    <ActivityLine v-else :comment="a.comment" :unit-ref="detail.item.ref" />
                   </template>
                 </ul>
               </section>

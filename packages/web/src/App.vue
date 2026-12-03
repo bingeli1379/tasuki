@@ -624,7 +624,7 @@ onMounted(start)
                       <UEditorToolbar
                         :editor="editor"
                         :items="EDITOR_TOOLBAR"
-                        class="border-b border-default px-2 py-1"
+                        class="flex-wrap border-b border-default px-2 py-1"
                       />
                     </UEditor>
                   </div>

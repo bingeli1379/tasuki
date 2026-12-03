@@ -31,6 +31,8 @@ export interface Run {
   // The item, or one of its tasks when a dispatch rule runs them one by one (D102).
   target: string
   rule: string
+  // The agent its rule named, by its name on the Agents page.
+  agent: string
   attempt: number
   // Where the item was claimed from and where the engine moved it; older Runs have neither.
   from?: string
