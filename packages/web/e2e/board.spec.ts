@@ -914,12 +914,13 @@ test('an agent that asked carries on once a person answers on the item (D122)', 
   await expect(asking.getByRole('article', { name: title })).toBeVisible({ timeout: 90_000 })
   await asking.getByRole('button', { name: title, exact: true }).click()
   await expect(dialog.getByRole('listitem', { name: /^Run split attempt/ })).toHaveCount(2)
-  await expect(dialog.getByRole('article', { name: 'Comment by You' })).toContainText(
-    'Use the blue one.',
-  )
+  // The author is "You" on sqlite and the Jira account's name on Jira.
+  await expect(
+    dialog.getByRole('article', { name: /^Comment by / }).filter({ hasText: 'Use the blue one.' }),
+  ).toBeVisible()
   await expect(
     dialog
-      .getByRole('listitem', { name: 'Activity by You' })
+      .getByRole('listitem', { name: /^Activity by / })
       .filter({ hasText: 'Moved Needs Answers → Ready to Split.' }),
   ).toBeVisible()
 })
