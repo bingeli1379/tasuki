@@ -20,6 +20,7 @@ import {
   type TrackerPort,
 } from '@tasuki/core'
 import { mkdir, readdir, readFile, rm } from 'node:fs/promises'
+import { hostname } from 'node:os'
 import { join } from 'node:path'
 import type { Limits } from './instance'
 import type { LiveFlow } from './flow'
@@ -197,6 +198,9 @@ export function createEngine(deps: EngineDeps): Engine {
         },
         onSession(id) {
           store.recordSession(run.id, id).catch((e: unknown) => log(String(e)))
+        },
+        onSpawn(pid) {
+          store.recordProcess(run.id, hostname(), pid).catch((e: unknown) => log(String(e)))
         },
       })
       agents.set(run.id, { handle })

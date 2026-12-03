@@ -43,6 +43,9 @@ function toRun(row: Row): Run {
     ...optional('from', row['from_status']),
     ...optional('to', row['to_status']),
     ...optional('sessionId', row['session_id']),
+    ...(typeof row['process_host'] === 'string' && typeof row['process_pid'] === 'number'
+      ? { process: { host: row['process_host'], pid: row['process_pid'] } }
+      : {}),
     workspace: String(row['workspace']),
     state: row['state'] as Run['state'],
     ...(optional('outcome', row['outcome']) as { outcome?: Outcome }),
@@ -153,6 +156,9 @@ export function createSqliteStore(db: DatabaseSync, clock: Clock): StorePort {
     },
     async recordSession(id, sessionId) {
       db.prepare('UPDATE run SET session_id = ? WHERE id = ?').run(sessionId, id)
+    },
+    async recordProcess(id, host, pid) {
+      db.prepare('UPDATE run SET process_host = ?, process_pid = ? WHERE id = ?').run(host, pid, id)
     },
     async recordDenials(id, denials) {
       db.prepare('UPDATE run SET denials = ? WHERE id = ?').run(JSON.stringify(denials), id)

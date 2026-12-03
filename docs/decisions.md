@@ -1532,6 +1532,7 @@
   - 表單欄位多一個 `narrows`：只縮小範圍的欄位改了不算換 tracker，看板有卡也能存；但新的範圍有別的 engine 在跑時照樣擋，舊的心跳照樣清掉。
 - 理由：「看得到」跟「會去跑」拆開，新建的卡不會一建就被自己的篩選濾掉，別人的卡也不會被搶。心跳照範圍分開，才撐得起「各自開、各接各的」；照 engine 數擋會把不會撞的也擋掉。
 - 代價：TrackerPort 多 `assignee`、`assign`、`people`，`readHeartbeat` 換成 `readHeartbeats`（testkit 契約跟著改）；engine 多包一層 tracker；選填的下拉多一個清空的選項，D129 的自動選只對必填的格子。
+  - split 拆出的 sub-task 與 agent、engine 的留言照樣寫進 Jira，同一個 project 的人看得到。作者 2026-12-03 確認沒關係：卡是他自己的，不另外把 task 與留言搬進 store。
 - 重新檢視：要照 label、component 或 JQL 篩，不只指派人時；sqlite 或 postgres 要有使用者與指派時；task 也要各自指派時。
 - 實作（T6，2026-12-03）：core 的 `assignedOnly` 包 engine 用的 tracker，每次 `list` 都重讀 assignee，因為 Tracker 頁存檔會換掉正在用的 tracker；第一次手動時 engine 啟動時還沒設，包裝就固定成不篩，B 卡被認領後才被收掉，改成每次重讀。Jira 讀 `assignee` 欄位、`PUT /issue/{key}/assignee`、`/user/assignable/search` 只留 `accountType` 是 `atlassian` 的人；心跳先列 project property 再讀每一顆。Tracker 頁的指派那格查完停在「Everyone's items」，選填的下拉在還沒查之前顯示 placeholder，不顯示清空的值。
 - 實測（T6）：`pnpm check` 0 error（`repos.ts` 原本就有的 warning），`pnpm test` 全過。core 多 4 條（engine 只讀那個人的 item、看板列他的與沒指派的、被改指派的 Run 記 `moved`、包好之後才設 assignee 也照篩）、心跳多 1 條（篩不同人放行、有一邊沒篩或同一個人擋）；testkit 的 tracker 契約多 1 條（指派與取消指派不動 version），心跳那條改成讀回的清單裡有它，在真的 KAN 上跑過；Jira 多 1 條（設了 assignee 的心跳跟沒設的分開、清掉一個不影響另一個）；Tracker 頁多 1 條（看板有卡時改 `narrows` 的欄位可以存，新範圍有別的 engine 時擋）；web 多 1 條（選填的格子不自動選）。手動（8795 另起一台、fake runner、KAN）：Tracker 頁查完指派停在 Everyone's，選自己存檔，看板上有兩張卡也存得進去，右上角出現「Everyone's」；兩張卡進 In Progress 後 Resume，只有指派給自己的那張開跑；詳情頁把它改成 Unassigned，Run 標成 `moved` 收掉、留下「Unassigned.」；把另一張指派給自己，下一輪開跑、留下「Assigned to bingyi Ye.」。這個 Jira 站只有一個人能指派，「別人的卡被濾掉」只在單元測試驗過。沒加 E2E：只有 Jira 有這個功能，KAN 只有一個人。
@@ -1566,4 +1567,40 @@
 - 重新檢視：Jira 的公開 API 能刪 team-managed 的 status 時；要支援 company-managed 時；內部 API 不能用時。
 - 實作（T8，2026-12-03）：Jira 的 `pushStatuses` 讀 `/workflows`（帶 `expand=values.transitions`），一次 `POST /workflows/update` 加 status 與轉移，既有 status 帶回原本的 `id`，新的用 UUID 當 `statusReference`（D59）；看板順序已經對就不打內部 API。REST 是 `POST /api/flow/push`，`preview` 預設是 true。
 - 實測（T8）：core 多 2 條（分類照角色、沒有 `pushStatuses` 的 tracker 回錯）。手動（8796，MID）：tasuki 加一站 AI Review 放在 In Progress 與 Done 之間，預覽列出「加 AI Review」與「留著 Probe」（審核中沒被列，因為 task 的 in-review 還用它）；確認後 Jira 多了 `10019 AI Review`，看板是 To Do > In Progress > AI Review > Done，之後才是沒有站用到的審核中與 Probe，沒有跳順序警告；存檔後把 MID-1 拖到 AI Review，Jira 上是 10019。試刪 status 時留下的 Probe 刪不掉，留在 MID 上。
+
+## D136 收掉幾條待釐清：lease 數字、規則欄位、config 的 JSON Schema
+
+- 背景：作者 2026-12-03 要把能收的待釐清收掉。
+- 決定：
+  - `leaseSeconds` 120、`softGraceSeconds` 300、`hardGraceSeconds` 10 不再是草稿，是預設值。W6a 之後它們在 General 頁改，續約每次重讀（D105），S8 接真的 claude 之後沒有出現 agent 還活著 lease 就過期的情況。plan.md「動工前要先定的」那張表拿掉。
+  - 規則欄位就是 `RULE_FIELDS` 那九個，跟 config-and-rules.md 一致，待釐清 1 關掉。config-and-rules.md 整份的「草稿」不動，那是整份文件的確認，不只規則。
+  - config 的 JSON Schema 不做：config 檔只剩開機要的幾個欄位，其他都在 store，表單由 plugin 描述（D111）。待釐清 13 關掉。
+  - 待釐清 14 的 `doctor` 提示補上：tracker 能推 status 時（D135），「不是 tracker 的 status」的警告多一句可以到 Workflow 頁推。`init` 已經不碰 tracker（D105），沒有東西要提示。
+- 重新檢視：真的 Run 出現 lease 在 agent 活著時過期；config 檔又長出要手寫的欄位。
+
+## D137 Run 記 agent 的 process group，下一個 engine 啟動時收掉上一個留下的
+
+- 背景：待釐清 7。三個 runner 都用 `detached` 開 CLI，自成一個 process group，engine 被 SIGKILL 或當掉時，agent 繼續跑、繼續寫 workspace 跟 tracker，沒人管。stop-and-recovery.md 原本寫「同一台機器上殘留的 process 一併終止」，但沒有 pid 可以找，其實沒做到。
+- 決定：
+  - `RunSpec` 多一個 `onSpawn(pid)`，runner 每次開 CLI 都回報（一個 Run 裡 session 接不回時會重開一次）。engine 用 `recordProcess` 把電腦名稱與 pid 記在 Run 上，store 兩個 plugin 各多兩欄。
+  - engine 啟動、確認沒有別的 engine 之後，對每個還是 `running`、記在這台電腦的 Run，用 `ps -o lstart=` 讀那個 pid 的開始時間；程序還在、開始時間不早於 Run 開始前一分鐘，就 SIGKILL 整個 group。之後照舊由 lease 復原處理 Run。
+- 理由：記電腦名稱，因為 postgres 的 store 可能好幾台共用，不能殺別台的 pid。比對開始時間，因為 pid 會被重用，engine 停很久之後同一個 pid 可能是別的程式。只用 SIGKILL：上一個 engine 已經不在，沒有人會等 SIGTERM 之後的收尾。
+- 代價：靠 `ps`，Windows 上不會收（`ps` 失敗就當作沒有程序）。第三方 runner 不呼叫 `onSpawn` 的就沒有這個保護。
+- 重新檢視：要支援 Windows；有 runner 把 agent 開在別台機器時（D66 的 runner 擴充）。
+- 實測（2026-12-03）：store 契約多兩次 `recordProcess`，後寫的蓋掉先寫的，sqlite 與 postgres 都過；claude runner 的測試驗 `onSpawn` 收到一個 pid；server 多一條用真的 `sleep` 程序驗：這台的、開始時間對得上的被結束，記在別台的、跟 pid 被重用（程序比 Run 早十分鐘）的都還活著。
+
+## D138 主體 AGPLv3，plugin 會 import 的兩個套件 Apache-2.0，外部貢獻要可重新授權
+
+- 背景：待釐清 9，S14 前要定。作者 2026-12-03 想要程式碼公開、誰都能自架，不想被打包拿去賣；營利不是目標，但想留一點可能。
+- 決定：
+  - engine、CLI、看板與內建 plugin 用 AGPL-3.0-only，根目錄 `LICENSE`。
+  - `@tasuki/core` 與 `@tasuki/testkit` 用 Apache-2.0，各自帶 `LICENSE`。第三方 plugin import 的是它們，plugin 的授權不受 AGPL 影響。
+  - 外部的 PR 合併前，作者要同意 tasuki 的著作權人可以另外授權他的貢獻（`CONTRIBUTING.md`）。現在只有作者一人，先寫一句，有外部貢獻時再換成正式的 CLA。
+  - 每個套件的 `package.json` 寫 `license`。README 的授權段落與每個 AGPL 套件 tarball 裡的 `LICENSE` 留到 S14。
+- 理由：
+  - 跟 Grafana 同一種配法：Grafana、Loki、Tempo 2021 年從 Apache 改 AGPLv3，plugin 與部分 library 留在 Apache；Elastic 2024 年也把 AGPLv3 加回選項。AGPL 是 OSI 認可的開源授權，不會有「這不算開源」的爭議。
+  - 考慮過 ELv2：直接禁止當託管服務提供，最貼「不要被拿去賣」，但不在 OSI 的清單上。Elastic 2021 年改 ELv2 被社群反彈，作者不想背這個。
+  - 營利的那一點可能靠著作權留著，不靠授權條文：著作權人可以雙授權，賣不想公開修改的公司一份商業授權，也能替之後的版本換授權。所以外部貢獻要能重新授權。
+- 代價：AGPL 不禁止別人拿去架成服務收錢，只要求公開改過的原始碼；有些公司的法務不准用 AGPL，會少掉一部分使用者。
+- 重新檢視：有人真的拿去包成服務賣、作者想擋時（考慮換 ELv2 一類）；第一個外部 PR 來時（正式的 CLA）。
 

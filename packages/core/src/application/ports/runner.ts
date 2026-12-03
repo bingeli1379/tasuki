@@ -24,6 +24,9 @@ export interface RunSpec {
   onActivity(): void
   // The session this Run ended up in, for a later Run to resume.
   onSession(id: string): void
+  // The CLI started as its own process group, led by pid: an engine that dies leaves it
+  // running, and the next one ends it (D137). Each start, if the runner starts it again.
+  onSpawn(pid: number): void
 }
 
 export interface RunHandle {

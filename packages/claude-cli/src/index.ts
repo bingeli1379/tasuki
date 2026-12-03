@@ -623,6 +623,7 @@ const plugin: Plugin = definePlugin({
               stdio: ['ignore', 'pipe', 'pipe'],
             })
             child = proc
+            if (proc.pid !== undefined) spec.onSpawn(proc.pid)
             proc.stdout.on('data', (chunk: Buffer) => {
               log.write(chunk)
               spec.onActivity()

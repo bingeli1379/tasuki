@@ -109,6 +109,7 @@ function setup(fake = '', extra: Record<string, unknown> = {}) {
     },
   ) as RunnerPort
   const sessions: string[] = []
+  const spawned: number[] = []
   let activity = 0
   const spec = (more: Partial<RunSpec> = {}): RunSpec => ({
     runId: 'run-1',
@@ -119,6 +120,7 @@ function setup(fake = '', extra: Record<string, unknown> = {}) {
     logPath: join(dir, 'run.log'),
     onActivity: () => activity++,
     onSession: (id) => sessions.push(id),
+    onSpawn: (pid) => spawned.push(pid),
     ...more,
   })
   const calls = (): { args: string[]; env: Record<string, string>; cwd: string }[] =>
@@ -135,6 +137,7 @@ function setup(fake = '', extra: Record<string, unknown> = {}) {
     calls,
     arg,
     sessions,
+    spawned,
     activity: () => activity,
   }
 }
@@ -153,6 +156,9 @@ describe('claude-cli runner', () => {
     const t = setup('', { allowedTools: ['Read', 'Bash(git:*)'], model: 'haiku' })
     const exit = await t.runner.start(t.spec()).exit
     expect(exit).toEqual<RunExit>({ code: 0, signal: null })
+    // The process group the engine records, to end it should the engine die first (D137).
+    expect(t.spawned).toHaveLength(1)
+    expect(t.spawned[0]).toBeGreaterThan(0)
     const [call] = t.calls()
     const args = call?.args ?? []
     // macOS tmpdir sits behind a symlink; the CLI reports the real path.

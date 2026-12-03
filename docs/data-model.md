@@ -59,6 +59,7 @@ interface Run {                         // store only
   agent: string
   attempt: number
   sessionId?: string
+  process?: { host: string; pid: number }  // the agent's process group and machine (D137)
   workspace: string
   state: 'running' | 'finished'
   outcome?: Outcome

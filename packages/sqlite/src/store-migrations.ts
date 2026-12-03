@@ -164,4 +164,7 @@ export const STORE_MIGRATIONS: readonly string[] = [
   `ALTER TABLE run ADD COLUMN denials TEXT;`,
   // D114: the engine runs only once someone turns it on, so the flag kept is running.
   `DELETE FROM engine_state WHERE key = 'paused';`,
+  // D137: the agent's process group and its machine, for the next engine to end it.
+  `ALTER TABLE run ADD COLUMN process_host TEXT;
+  ALTER TABLE run ADD COLUMN process_pid INTEGER;`,
 ]

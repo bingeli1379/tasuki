@@ -64,6 +64,7 @@ function setup(fake = '', extra: Record<string, unknown> = {}) {
     logPath: join(dir, 'run.log'),
     onActivity: () => {},
     onSession: (id) => sessions.push(id),
+    onSpawn: () => {},
     ...more,
   })
   const calls = (): { args: string[]; env: Record<string, string>; cwd: string; stdin: string }[] =>

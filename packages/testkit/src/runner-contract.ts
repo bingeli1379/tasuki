@@ -44,6 +44,7 @@ function start(runner: RunnerPort, resume?: string): Started {
     onSession: (id) => {
       sessions.push(id)
     },
+    onSpawn: () => {},
   }
   const handle = runner.start(spec)
   return {

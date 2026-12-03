@@ -22,6 +22,7 @@ import { loadInstance, pollDefaultFor } from './instance'
 import { loadAuth, loadStore, NO_STATUSES } from './plugin-loader'
 import { loadSecrets } from './secrets'
 import { createLiveTracker, readTrackerSettings } from './tracker-settings'
+import { endOrphans } from './orphans'
 import { createRunTokens } from './run-tokens'
 import { createLoginThrottle, createSetupToken, createSignIns } from './sign-ins'
 import { createStoreSettings } from './store-settings'
@@ -96,6 +97,10 @@ async function boot(
   const tracker = live.port
   const second = await otherEngine(tracker)
   if (second !== undefined) throw new Error(second)
+  // The engine before this one died with agents running: they write to workspaces and the
+  // tracker unsupervised until ended (D137).
+  for (const r of await endOrphans(store, clock))
+    console.log(`ended the agent a previous engine left running: Run ${r.id} on ${r.target}`)
   flow.unmatched = await unmatchedStatuses(tracker, flow.current().statuses)
   const agents = await createLiveAgents({ store, flow, secrets, ctx }, savedAgents)
   // All of it is put right on the settings pages, so it is only printed (D95): an agent with an

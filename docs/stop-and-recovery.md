@@ -1,6 +1,6 @@
 # Stop and recovery
 
-狀態：概念已確認，數字是草稿。
+狀態：已確認。數字是預設值，在 General 頁調（D136）。
 
 ## 停止 AI
 
@@ -37,7 +37,7 @@
 |---|---|---|
 | 意思 | 不再派新工作，目前這一步做完就停 | 馬上停 |
 | 機制 | Run 標記取消，MCP 的寫入類 tool 回 `RUN_CANCELLED`，agent 讀到就收手 | 標記取消，並對整個 process tree 送 SIGTERM |
-| 寬限 | 超過 `softGraceSeconds`（草稿：300）還沒結束，升級成 hard | 超過 `hardGraceSeconds`（草稿：10）還沒結束，送 SIGKILL |
+| 寬限 | 超過 `softGraceSeconds`（預設 300）還沒結束，升級成 hard | 超過 `hardGraceSeconds`（預設 10）還沒結束，送 SIGKILL |
 
 取消與升級不靠 Poller：engine 每秒看一次本機的 store（不碰 tracker），hard 的送 SIGTERM，soft 超過寬限就升級成 hard，SIGTERM 之後超過寬限送 SIGKILL。按下 Stop 到 agent 收到訊號最多一秒。
 
@@ -78,10 +78,10 @@
 
 ## Lease 與當機復原
 
-- Run 建立時帶 `leaseUntil = now + leaseSeconds`（草稿：120 秒）。
+- Run 建立時帶 `leaseUntil = now + leaseSeconds`（預設 120 秒）。
 - 執行中每 `leaseSeconds / 3` 續約一次。每次續約都重讀 `leaseSeconds`，在 General 頁改短之後，跑著的 Run 下一次就照新的間隔續，不會在 agent 還活著時過期。
-- 每次 Poller tick 掃描：`state = running` 且 `leaseUntil < now` 的 Run，標成 `abandoned` 並結束，同一台機器上殘留的 process 一併終止。
-- 啟動時先跑同一輪掃描。
+- 每次 Poller tick 掃描：`state = running` 且 `leaseUntil < now` 的 Run，標成 `abandoned` 並結束。
+- 啟動時先跑同一輪掃描。在那之前，先把上一個 engine 死掉時留下、還在跑的 agent 結束：runner 每次開 CLI 都回報它的 process group（`onSpawn`），engine 把電腦名稱與 pid 記在 Run 上；啟動時找還是 `running`、記在這台電腦上的 Run，程序還在而且開始的時間跟 Run 對得上（不早於 Run 開始前一分鐘，避免 pid 已經給了別的程式），就送 SIGKILL 給整個 group（D137）。
 
 item 在 Run 被 `abandoned` 之後怎麼處理：
 
