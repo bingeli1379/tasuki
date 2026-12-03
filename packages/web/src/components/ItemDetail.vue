@@ -851,9 +851,7 @@ const DOT: Record<ReturnType<typeof outcomeColor>, string> = {
                 </div>
               </section>
             </div>
-            <aside
-              class="order-first flex min-w-0 flex-col gap-8 lg:order-none lg:border-l lg:border-default lg:pl-6"
-            >
+            <aside class="flex min-w-0 flex-col gap-8 lg:border-l lg:border-default lg:pl-6">
               <section aria-labelledby="attachments-heading" class="flex flex-col gap-2">
                 <div class="flex items-center justify-between">
                   <h3 id="attachments-heading" class="text-sm font-semibold text-highlighted">
