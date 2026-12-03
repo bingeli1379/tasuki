@@ -1396,7 +1396,7 @@
 
 - 背景：作者 2026-12-03 用真的 claude 把一張卡從 Ready to Split 跑到 Done，回饋六點，第 5 點（agent 留言全是 list）是 prompt 的事，先不動。
 - 決定：
-  - Activity：一條時間軸，每筆一顆點（Run 的點是結果的顏色，其他是灰的），每筆最多四行：做了什麼（粗一點，比標題輕一階）、從哪站到哪站、原因（有才顯示）、誰跟時間。Run 的第一行是規則與結果，attempt 只在大於 1 時寫，誰是規則的 agent。Run 的英文 summary 不再顯示，agent 的留言講的是同一件事。移動的紀錄靠站名加粗那個寫法（D82）切開，切不開的整行照舊。task 詳情也分成 Comments 與 Activity，`system` 的紀錄只在 Activity，跟 item 用同一個元件畫。窄螢幕時 item 詳情的 Tasks 與 Comments 排在附件與 Activity 上面：Activity 變成時間軸之後會越來越長，排上面會把決定的按鈕推到很下面。
+  - Activity：一條時間軸，每筆一顆點（Run 的點是結果的顏色，其他是灰的），每筆最多四行：做了什麼（粗一點，比標題輕一階）、從哪站到哪站、原因（有才顯示）、誰跟時間。Run 的第一行是「Ran 規則名」與結果，規則名照設定頁上的 id 原樣寫，跟「Moved」同一種字，attempt 只在大於 1 時寫，誰是規則的 agent。Run 的英文 summary 不再顯示，agent 的留言講的是同一件事。移動的紀錄靠站名加粗那個寫法（D82）切開，切不開的整行照舊。task 詳情也分成 Comments 與 Activity，`system` 的紀錄只在 Activity，跟 item 用同一個元件畫。窄螢幕時 item 詳情的 Tasks 與 Comments 排在附件與 Activity 上面：Activity 變成時間軸之後會越來越長，排上面會把決定的按鈕推到很下面。
   - 留言框換成跟 Body 一樣的編輯器（item 與 task 都是）。原本是純文字框，存的卻當 markdown 顯示，開頭打 `>=22.12` 會變成引用、`>` 不見。編輯器的 label 用 `aria-labelledby` 指到看得見的那行字，因為傳給 UEditor 的 props 換物件就會重建編輯器。
   - 刪留言：`TrackerPort.deleteComment(target, id)`，sqlite、Jira、範例的 memory tracker 都實作，契約測試多一條（只有自己那張 unit 刪得到、版本不動）。use case `deleteComment` 只讓人刪自己寫的 `note`：有登入時 comment 的 `authorName` 要等於登入者的 displayName；沒開登入時只有一個人在用，人留的 note 都算他的，因為 Jira 會把 tasuki 寫的留言掛在 engine 的 Jira 帳號名下，比名字對不起來。agent、engine 的留言與按鈕留下的 `system` 不給刪。刪完留一則「Deleted a comment.」（D74）。看板的詳情回傳每則留言帶 `mine`，只有自己的有垃圾桶，按兩次才刪。REST 是 `DELETE /api/items|tasks/:ref/comments/:id`，使用者 MCP 加 `delete_comment`（D57）。
   - 誰在講：留言卡片前面有圖示（人、bot、engine 齒輪），名字加粗；agent 的卡片是淡淡的主色底，engine 的是灰底。

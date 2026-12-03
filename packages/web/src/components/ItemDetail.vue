@@ -1044,7 +1044,7 @@ const DOT: Record<ReturnType<typeof outcomeColor>, string> = {
                       <span
                         class="flex flex-wrap items-center gap-1.5 font-medium text-highlighted"
                       >
-                        <code class="font-mono">{{ a.run.rule }}</code>
+                        <span>Ran {{ a.run.rule }}</span>
                         <span v-if="a.run.attempt > 1" class="text-muted"
                           >attempt {{ a.run.attempt }}</span
                         >
