@@ -820,6 +820,18 @@ export function createApp({
     return transport.handleRequest(c.req.raw)
   })
   // The board has no client-side routes: / and its assets are all there is.
-  if (webDir !== undefined) app.use(serveStatic({ root: webDir }))
+  if (webDir !== undefined) {
+    // The page names its assets by content hash: the page is asked for again every time, so a
+    // new version of tasuki shows at once, and an asset never changes under its name.
+    app.use(async (c, next) => {
+      await next()
+      if (c.res.status !== 200) return
+      c.header(
+        'Cache-Control',
+        c.req.path.startsWith('/assets/') ? 'public, max-age=31536000, immutable' : 'no-cache',
+      )
+    })
+    app.use(serveStatic({ root: webDir }))
+  }
   return app
 }
