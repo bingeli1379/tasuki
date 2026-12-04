@@ -2,7 +2,7 @@
 
 狀態：草稿。方向已確認（D44），匯出形狀、config 寫法、載入失敗的行為已確認（D48），options 驗證、`apiVersion`、命名、依賴寫法已確認（D96），其餘列在「待定」。怎麼寫一個 plugin 見 plugin-development.md。
 
-tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli，官方的 postgres，都與第三方走同一條路，沒有任何第三方拿不到的東西。內建的是 CLI 的依賴；官方的是 `@tasuki/` 底下要用再裝的那些，用 `tasuki plugin add` 裝（D146）。
+tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli，官方的 postgres、MySQL，都與第三方走同一條路，沒有任何第三方拿不到的東西。內建的是 CLI 的依賴；官方的是 `@tasuki/` 底下要用再裝的那些，用 `tasuki plugin add` 裝（D146）。
 
 ## 確認的方向
 

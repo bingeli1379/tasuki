@@ -24,10 +24,12 @@ describe('the official plugins a settings page offers (D146)', () => {
     expect(offeredPlugins('store', dir).map((p) => [p.package, p.description])).toEqual([
       ['@tasuki/sqlite', 'Files in the data folder'],
       ['@tasuki/postgres', 'A database several machines reach'],
+      ['@tasuki/mysql', 'A MySQL database several machines reach'],
     ])
     expect(offeredPlugins('tracker', dir).map((p) => p.package)).toEqual([
       '@tasuki/sqlite',
       '@tasuki/postgres',
+      '@tasuki/mysql',
       '@tasuki/jira-cloud',
     ])
   })
@@ -42,6 +44,11 @@ describe('the official plugins a settings page offers (D146)', () => {
         'Postgres',
         false,
         `tasuki plugin add @tasuki/postgres --config ${join(dir, 'tasuki.config.jsonc')}`,
+      ],
+      [
+        'MySQL',
+        false,
+        `tasuki plugin add @tasuki/mysql --config ${join(dir, 'tasuki.config.jsonc')}`,
       ],
     ])
     // The instance's own home: the command finds it without --config (D112).
