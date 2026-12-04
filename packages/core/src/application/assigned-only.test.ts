@@ -59,6 +59,7 @@ describe('only one person’s items (D133)', () => {
       listBoard(
         t,
         storeStub({
+          latestSettings: () => Promise.resolve(undefined),
           liveRuns: () => Promise.resolve([]),
           isPaused: () => Promise.resolve(false),
           latestRunsEndedIn: () => Promise.resolve([]),
@@ -110,6 +111,7 @@ describe('only one person’s items (D133)', () => {
     })
     const asked: [string, CancelReason][] = []
     const store = storeStub({
+      latestSettings: () => Promise.resolve(undefined),
       liveRuns: () => Promise.resolve([run('X-1'), run('X-3')]),
       requestCancel: (id, _mode, by) => {
         asked.push([id, by])

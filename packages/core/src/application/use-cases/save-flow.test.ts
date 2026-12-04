@@ -4,7 +4,6 @@ import type { Kind, WorkUnit } from '../../domain/work-unit'
 import { storeStub } from '../../testing/store-stub'
 import { trackerStub } from '../../testing/tracker-stub'
 import { Forbidden } from '../forbidden'
-import { InvalidInput } from '../invalid-input'
 import type { TrackerPort } from '../ports/tracker'
 import type { StatusMapping } from '../status-map'
 import { saveFlow } from './save-flow'
@@ -54,7 +53,7 @@ describe('saveFlow', () => {
       flow: { x: 1 },
       mapping: current,
     })
-    expect(saved).toMatchObject({ version: 4, value: { x: 1 }, savedBy: 'Eli' })
+    expect(saved.saved).toMatchObject({ version: 4, value: { x: 1 }, savedBy: 'Eli' })
   })
 
   it('a member cannot', async () => {
@@ -89,7 +88,7 @@ describe('saveFlow', () => {
         current,
         change,
       ),
-    ).resolves.toMatchObject({ version: 2 })
+    ).resolves.toMatchObject({ saved: { version: 2 } })
   })
 
   it('does not look for units in a status the tracker never held, as on the first save on Jira', async () => {
@@ -108,18 +107,18 @@ describe('saveFlow', () => {
       flow: {},
       mapping: { item: { refining: '10003', 'in-review': '10004' }, task: { 'to-do': '10001' } },
     })
-    expect(saved.version).toBe(1)
+    expect(saved.saved.version).toBe(1)
     expect(asked).toEqual([])
   })
 
-  it('refuses a key the tracker does not hold, when it holds a fixed set', async () => {
+  it('saves a key the tracker does not hold, and says which are left (D91)', async () => {
     const held = { item: ['refining', 'in-review'], task: [] }
-    await expect(
-      saveFlow({ tracker: tracker([], held), store }, actor('admin'), current, {
-        expected: 1,
-        flow: {},
-        mapping: current,
-      }),
-    ).rejects.toThrow(new InvalidInput('not a status in the tracker: task to-do'))
+    const result = await saveFlow({ tracker: tracker([], held), store }, actor('admin'), current, {
+      expected: 1,
+      flow: { y: 2 },
+      mapping: current,
+    })
+    expect(result.unmatched).toEqual(['task to-do'])
+    expect(result.saved).toMatchObject({ version: 2, value: { y: 2 } })
   })
 })

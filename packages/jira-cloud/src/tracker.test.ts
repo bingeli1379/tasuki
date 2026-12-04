@@ -126,6 +126,47 @@ describe('jira-cloud reads on the way to a start', () => {
   })
 })
 
+describe('jira-cloud people', () => {
+  it('lists the people with their avatar, leaving apps out', async () => {
+    const jira = (async (_method: string, path: string) => {
+      if (!path.startsWith('/user/assignable/search?project=S'))
+        throw new Error(`unexpected ${path}`)
+      return [
+        {
+          accountId: 'a1',
+          displayName: 'Eli',
+          accountType: 'atlassian',
+          avatarUrls: { '24x24': 'https://cdn/eli-24.png', '48x48': 'https://cdn/eli-48.png' },
+        },
+        { accountId: 'a2', displayName: 'No Face', accountType: 'atlassian' },
+        { accountId: 'bot', displayName: 'Automation', accountType: 'app' },
+      ]
+    }) as JiraRequest
+    const tracker = createJiraTracker(
+      {
+        clock: { now: () => new Date(0) },
+        configDir: '',
+        dataDir: '',
+        statuses: createStatusMap({ item: { todo: '1' } }),
+      },
+      parseOptions({
+        baseUrl: 'https://x.atlassian.net',
+        email: 'e',
+        apiToken: 't',
+        project: 'S',
+        issueTypes: { item: '10', task: '11' },
+        dependencyLinkType: '1',
+      }),
+      jira,
+      (() => Promise.reject(new Error('not used'))) as JiraFetch,
+    )
+    expect(await tracker.people?.()).toEqual([
+      { id: 'a1', name: 'Eli', avatar: 'https://cdn/eli-48.png' },
+      { id: 'a2', name: 'No Face' },
+    ])
+  })
+})
+
 describe('jira-cloud on a board with sprints (D140)', () => {
   // A fake Jira: one board, its sprints as given; records the JQL searched and what was moved.
   const fake = (active: number[] | 'none') => {
@@ -389,3 +430,104 @@ if (configured && env['TASUKI_TEST_JIRA'] === '1') {
     it.skip('needs JIRA_* settings in the repo-root .env', () => {})
   })
 }
+
+describe('jira-cloud pushes the stations and task statuses (D149)', () => {
+  // A team-managed project holding To Do and Ready to Split; a push adds what it lacks.
+  const fake = () => {
+    const statuses = [
+      { id: '1', name: 'To Do', statusCategory: 'TODO', statusReference: '1' },
+      { id: '2', name: 'Ready to Split', statusCategory: 'IN_PROGRESS', statusReference: '2' },
+    ]
+    const held = ['1', '2']
+    const made: string[] = []
+    const jira = (async (method: string, path: string, body?: unknown) => {
+      if (path === '/project/S') return { id: '100', style: 'next-gen', issueTypes: [] }
+      if (path.startsWith('/workflows?expand'))
+        return {
+          statuses,
+          workflows: [
+            {
+              id: 'w',
+              version: {},
+              statuses: held.map((id) => ({ statusReference: id })),
+              transitions: [],
+            },
+          ],
+        }
+      if (path === '/workflows/update') {
+        const { statuses: sent } = body as { statuses: { name: string; statusReference: string }[] }
+        for (const st of sent.filter((s) => !held.includes(s.statusReference))) {
+          const id = String(900 + made.length)
+          made.push(st.name)
+          statuses.push({ id, name: st.name, statusCategory: 'IN_PROGRESS', statusReference: id })
+          held.push(id)
+        }
+        return {}
+      }
+      if (path.startsWith('/rest/agile/1.0/board?')) return { values: [] }
+      throw new Error(`unexpected ${method} ${path}`)
+    }) as JiraRequest
+    const tracker = createJiraTracker(
+      {
+        clock: { now: () => new Date(0) },
+        configDir: '',
+        dataDir: '',
+        statuses: createStatusMap({ item: {}, task: {} }),
+      },
+      parseOptions({
+        baseUrl: 'https://x.atlassian.net',
+        email: 'e',
+        apiToken: 't',
+        project: 'S',
+        issueTypes: { item: '10', task: '11' },
+        dependencyLinkType: '1',
+      }),
+      jira,
+      (() => Promise.reject(new Error('not used'))) as JiraFetch,
+    )
+    return { tracker, made }
+  }
+  const stations = [
+    { kind: 'item' as const, id: 'to-do', name: 'To Do', category: 'todo' as const },
+    {
+      kind: 'item' as const,
+      id: 'ready-to-split',
+      name: 'Ready to Split',
+      category: 'in-progress' as const,
+    },
+    { kind: 'item' as const, id: 'in-review', name: 'In Review', category: 'in-progress' as const },
+    { kind: 'task' as const, id: 'to-do', name: 'To Do', category: 'todo' as const },
+    { kind: 'task' as const, id: 'in-review', name: 'In Review', category: 'in-progress' as const },
+    { kind: 'task' as const, id: 'manual', name: 'Manual', category: 'in-progress' as const },
+  ]
+
+  it('keys every one, matched by name or made, and makes a shared name once', async () => {
+    const { tracker, made } = fake()
+    const pushed = await tracker.pushStatuses?.(stations, false)
+    expect(made).toEqual(['In Review', 'Manual'])
+    expect(pushed?.keys).toEqual([
+      { kind: 'item', id: 'to-do', key: '1' },
+      { kind: 'item', id: 'ready-to-split', key: '2' },
+      { kind: 'item', id: 'in-review', key: '900' },
+      { kind: 'task', id: 'to-do', key: '1' },
+      { kind: 'task', id: 'in-review', key: '900' },
+      { kind: 'task', id: 'manual', key: '901' },
+    ])
+    expect(pushed?.added).toEqual([
+      { name: 'In Review', key: '900' },
+      { name: 'Manual', key: '901' },
+    ])
+  })
+
+  it('previews what it would add, and the keys it can already tell, without changing Jira', async () => {
+    const { tracker, made } = fake()
+    const preview = await tracker.pushStatuses?.(stations, true)
+    expect(made).toEqual([])
+    expect(preview?.added).toEqual([{ name: 'In Review' }, { name: 'Manual' }])
+    expect(preview?.keys.map((k) => `${k.kind} ${k.id}`)).toEqual([
+      'item to-do',
+      'item ready-to-split',
+      'task to-do',
+    ])
+  })
+})

@@ -645,7 +645,7 @@ const DOT: Record<ReturnType<typeof outcomeColor>, string> = {
                 />
                 <UDropdownMenu
                   :items="more"
-                  :content="{ align: 'start' }"
+                  :content="{ align: 'end' }"
                   :ui="{ itemLeadingIcon: 'size-4' }"
                 >
                   <UButton

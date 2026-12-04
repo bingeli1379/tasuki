@@ -27,7 +27,7 @@
 ## 怎麼開發
 
 - 文件描述整體設計，不分版本（D45）。實作順序只看 `plan.md` 的切片。
-- 作者說「已經上線」之前不顧兼容：config 欄位、DB schema、API、MCP tool 改了就直接改，不寫轉換、不保留舊路徑，也不寫專門偵測舊寫法的錯誤訊息，舊寫法撞到一般驗證就會報錯。
+- 作者說「已經上線」之前不顧兼容，發 beta 不算上線（D147）：config 欄位、DB schema、API、MCP tool 改了就直接改，不寫轉換、不保留舊路徑，也不寫專門偵測舊寫法的錯誤訊息，舊寫法撞到一般驗證就會報錯。
 - 一次做一個功能（切片），從畫面一路做到 DB，做完能在瀏覽器操作再做下一個，不先寫完整層（D41）。
 - 每個切片的人操作，看板與使用者 MCP（`packages/server/src/mcp.ts`）都要有，兩邊呼叫同一個 use case（D57）。
 - 切片開始前先講清楚這個功能的場景（誰做什麼、畫面看到什麼、資料怎麼變），再往下實作。
@@ -35,6 +35,9 @@
 - 本機跑：根目錄 `pnpm dev`，先整包 build，再同時起 server（`vp pack --watch`，改了自動重 build 重啟）與 web。要分開起：`pnpm build`，然後 `node packages/cli/dist/index.mjs start --config tasuki.config.jsonc`（也有 `doctor`、`pause [--kill]`、`resume`；不帶 `--config` 讀的是 `~/.tasuki` 的那份，不是根目錄的（D112）；8787，資料在 config 的 `dataDir`，build 過的看板也在 8787 的 `/`）與在 `packages/web` 跑 `pnpm exec vp dev`（5173，要用 `localhost`）。
 - Jira：`pnpm test` 與 `pnpm e2e` 不碰真的 Jira，Jira 的邏輯用假的 Jira 測（D145）。要驗 Jira 本身的行為才跑 `pnpm test:jira`（`jira-cloud` 的契約測試）與 `pnpm e2e:jira`（E2E 的 `jira` project），兩者都讀根目錄 `.env` 的 `JIRA_*`，打 KAN 測試 project。跑之前先關掉接著 KAN 的 engine，兩個 engine 會搶同一張 item（D66）。這兩個也分開跑，同時打 KAN 時契約測試曾經等超過 10 秒還搜不到剛建的 item。`pnpm e2e:jira` 開跑前會刪光 KAN 上所有的 item（D83），手動放在 KAN 上的卡跑一次就沒了。
 - postgres：根目錄 `.env` 放 `POSTGRES_URL`，`postgres` 的契約測試與 `init` 的 postgres 測試讀到就跑，讀不到就 skip（CI 不跑，D130）。契約測試每條開自己的 schema、跑完 drop 掉；經過 plugin 載入的那條在 `POSTGRES_URL` 那顆資料庫的 `tasuki` schema 建表、切暫停旗標（D141），所以指向一顆專門測試用的資料庫。本機用的是 `tasuki-postgres` container（55432）。
+- MySQL：根目錄 `.env` 放 `MYSQL_URL`（帳號要能建 database），`mysql` 的契約測試讀到就跑，讀不到就 skip（CI 不跑，D146）。每條開自己的 database、跑完 drop 掉。本機用的是 `tasuki-mysql` container（53306）。
+- SQL Server：根目錄 `.env` 放 `MSSQL_URL`，寫法是 `Server=host,port;Database=...;User Id=...;Password=...;Encrypt=false`，要加引號，不然 shell 讀 `.env` 會在分號斷掉。`mssql` 的契約測試讀到就跑，讀不到就 skip（CI 不跑，D146）。每條開自己的 schema、跑完 drop 掉。本機用的是 `tasuki-mssql` container（51433，裡面建好 `tasuki` database）。
+- MongoDB：根目錄 `.env` 放 `MONGODB_URL`（要加引號，網址裡有 `&`），要是 replica set，單節點就行。`mongodb` 的契約測試讀到就跑，讀不到就 skip（CI 不跑，D146）。每條開自己的 database、跑完 drop 掉。本機用的是 `tasuki-mongo` container（57017，`--replSet rs0`，連線帶 `directConnection=true`）。
 - 測試分三層（D55），寫能擋住功能壞掉的，不為了覆蓋率寫：單元測 domain 與 use case，整合測 plugin 契約（`testkit`）與 server（`app.request`、plugin 載入），E2E 每個切片一條主路徑。`pnpm test` 跑前兩層，`pnpm e2e` 要先 `pnpm build`，會自己起 server 與 web（8788/5180，Jira 是 8789/5181）。
 - `pnpm check` 包含 `.vue` template 的型別檢查（D53）。`pnpm install` 會裝 pre-commit hook，對 staged 檔案跑 `vp check --fix`。
 
@@ -74,6 +77,7 @@
 - 不要把 Jira 或 sqlite 的細節漏進 domain 或 MCP tool 的名稱。
 - 檔案依概念命名（`work-unit.ts`、`run.ts`），不放 `types.ts`、`utils.ts` 這類依技術分類的雜物間。依賴只往內，`domain` 不 import `application`。
 - 相對路徑 import 不寫副檔名（D43）。
+- 下拉選單一律跟按鈕右邊對齊（`:content="{ align: 'end' }"`），碰到畫面左邊時元件會自己往內挪。表單裡的 select 跟欄位一樣寬，不另外設。
 - 啟動與每輪 poll 路上的每一支 tracker 請求，都會直接變成人在等的時間。同一份資料在同一段路上只讀一次，例如 jira-cloud 的 `layout()` 與 `activeSprints()`；彼此不相關的請求同時打。新增會在啟動時讀 tracker 的檢查或方法，接到已經共用的那份上，並把它加進 jira-cloud 測試「reads on the way to a start」的流程，重複的請求會在那裡變紅。這個坑踩過兩次（f5535f8、D143）。
 - tracker、store、runner、auth 都是 plugin。內建的與第三方走同一條載入路徑，不准內建的偷用 `core` 沒公開的東西（D44）。
 

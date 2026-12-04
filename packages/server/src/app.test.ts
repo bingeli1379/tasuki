@@ -39,7 +39,7 @@ const workflow: Workflow = {
     { id: 'ready-to-split', name: 'Ready to Split', outcomes: [] },
     { id: 'done', name: 'Done', outcomes: [] },
   ],
-  roles: { entry: 'refining', failure: 'done' },
+  roles: { entry: 'refining', failure: 'done', done: 'done' },
 }
 
 // The real sqlite tracker in memory: the server is tested against a tracker that keeps
@@ -454,6 +454,7 @@ describe("MCP for the user's AI client", () => {
       'hold_item',
       'release_item',
       'stop_run',
+      'clear_done',
       'pause_engine',
       'resume_engine',
       'get_item',
@@ -525,6 +526,34 @@ describe("MCP for the user's AI client", () => {
     expect(await titles({})).toEqual(['Nobody’s'])
     expect(await titles({ unassigned: true })).toEqual(['Nobody’s'])
     expect(await titles({ people: ['amy'] })).toEqual([])
+  })
+
+  it('clears the done column and brings it back, as the board page does (D57, D150)', async () => {
+    const client = await connect()
+    const made = JSON.parse(
+      text(
+        await client.callTool({ name: 'create_item', arguments: { title: 'Finished', body: '' } }),
+      ),
+    ) as { ref: string }
+    await client.callTool({
+      name: 'move_item',
+      arguments: { ref: made.ref, from: 'refining', to: 'done' },
+    })
+    const done = async () => {
+      const board = JSON.parse(
+        text(await client.callTool({ name: 'list_board', arguments: {} })),
+      ) as { columns: { status: string; items: { ref: string }[] }[]; cleared: number }
+      return {
+        items: board.columns.find((c) => c.status === 'done')?.items.map((i) => i.ref),
+        cleared: board.cleared,
+      }
+    }
+    expect(JSON.parse(text(await client.callTool({ name: 'clear_done', arguments: {} })))).toEqual({
+      cleared: 1,
+    })
+    expect(await done()).toEqual({ items: [], cleared: 1 })
+    await client.callTool({ name: 'clear_done', arguments: { show: true } })
+    expect(await done()).toEqual({ items: [made.ref], cleared: 0 })
   })
 
   it('a blank title comes back as a tool error with the reason', async () => {

@@ -2,8 +2,9 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { hostname, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test'
-import { runDoctor } from './doctor'
-import { DEFAULT_FLOW } from './flow'
+import { DEFAULT_WORKFLOW, type StatusMapping, type TrackerPort } from '@tasuki/core'
+import { runDoctor, trackerChecks } from './doctor'
+import { createLiveFlow, DEFAULT_FLOW } from './flow'
 
 const clock = { now: () => new Date('2026-11-22T10:01:00Z') }
 
@@ -142,5 +143,49 @@ describe('doctor', () => {
       expect.stringMatching(/^error: config: config rules: not a field of the config file/),
       'doctor: 1 errors, 0 warnings',
     ])
+  })
+})
+
+describe('trackerChecks', () => {
+  const flowWith = (statuses: StatusMapping) =>
+    createLiveFlow(
+      { agents: [], defaultMaxAttempts: 3 },
+      { flow: { workflow: DEFAULT_WORKFLOW, statuses, rules: [], holdLabel: 'hold' }, raw: {} },
+    )
+  // A tracker holding only these keys, for items and tasks alike.
+  const holding = (keys: string[]) =>
+    ({
+      listStatuses: async () => keys.map((key) => ({ key, name: key })),
+      pushStatuses: async () => {},
+    }) as unknown as TrackerPort
+
+  it('names every status the tracker lacks in one warning, not one each', async () => {
+    const findings = await trackerChecks(
+      holding(['1']),
+      'jira',
+      flowWith({ item: { 'to-do': '1', refining: '2', done: '3' }, task: { 'to-do': '4' } }),
+    )
+    expect(findings).toEqual([
+      {
+        level: 'warning',
+        where: 'tracker jira',
+        message:
+          '3 are not statuses in the tracker: refining, done, task to-do; no agent starts until the settings page maps them, or pushes the statuses to the tracker from the Workflow page (D135)',
+      },
+    ])
+  })
+
+  it('reads as one status when only one is missing, and says nothing when none is', async () => {
+    const one = await trackerChecks(
+      holding(['1']),
+      'jira',
+      flowWith({ item: { 'to-do': '1', done: '3' } }),
+    )
+    expect(one.map((f) => f.message)).toEqual([
+      'not a status in the tracker: done; no agent starts until the settings page maps it, or pushes the statuses to the tracker from the Workflow page (D135)',
+    ])
+    expect(
+      await trackerChecks(holding(['1']), 'jira', flowWith({ item: { 'to-do': '1' } })),
+    ).toEqual([])
   })
 })

@@ -16,15 +16,25 @@ interface StoreView {
   fields: Field[]
 }
 
-const BUILT_IN = [
-  { label: 'SQLite', value: '@tasuki/sqlite', description: 'Files in the data folder' },
-  {
-    label: 'Postgres',
-    value: '@tasuki/postgres',
-    description: 'A database several machines reach',
-  },
-]
 const OTHER = '_other'
+
+// The official plugins, each with whether this engine has it installed (D146).
+interface Offered {
+  package: string
+  label: string
+  description: string
+  installed: boolean
+  install?: string
+}
+const offered = ref<Offered[]>([])
+const kinds = computed(() => [
+  ...offered.value.map((p) => ({
+    label: p.label,
+    value: p.package,
+    description: p.installed ? p.description : 'Not installed',
+  })),
+  { label: 'Another plugin', value: OTHER, description: 'An npm package or a built plugin folder' },
+])
 
 const loaded = ref<StoreView>()
 const kind = ref('')
@@ -38,6 +48,7 @@ const switching = ref(false)
 const toast = useToast()
 
 const plugin = computed(() => (kind.value === OTHER ? otherPlugin.value.trim() : kind.value))
+const missing = computed(() => offered.value.find((p) => p.package === kind.value && !p.installed))
 const switched = computed(() => loaded.value !== undefined && plugin.value !== loaded.value.plugin)
 const isSet = (key: string) => !switched.value && (loaded.value?.secretsSet.includes(key) ?? false)
 
@@ -48,9 +59,13 @@ function fill(form: Field[], options: Record<string, unknown>): void {
 
 async function load(): Promise<void> {
   try {
-    const res = await call<StoreView>('/api/store')
+    const [res, plugins] = await Promise.all([
+      call<StoreView>('/api/store'),
+      call<Offered[]>('/api/store/plugins'),
+    ])
     loaded.value = res
-    const builtIn = BUILT_IN.some((b) => b.value === res.plugin)
+    offered.value = plugins
+    const builtIn = plugins.some((p) => p.package === res.plugin)
     kind.value = builtIn ? res.plugin : OTHER
     otherPlugin.value = builtIn ? '' : res.plugin
     fill(res.fields, res.options)
@@ -70,6 +85,7 @@ watch(open, (isOpen) => {
 
 async function pickPlugin(): Promise<void> {
   if (!loaded.value || plugin.value === '') return
+  if (missing.value !== undefined) return fill([], {})
   if (!switched.value) return fill(loaded.value.fields, loaded.value.options)
   try {
     const form = await call<{ fields: Field[] }>(
@@ -91,6 +107,21 @@ async function backUp(): Promise<void> {
       // Down while it restarts.
     }
   }
+}
+
+// After `tasuki plugin add`, without reopening the page.
+async function checkAgain(): Promise<void> {
+  try {
+    offered.value = await call<Offered[]>('/api/store/plugins')
+    await pickPlugin()
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  }
+}
+
+async function copy(text: string): Promise<void> {
+  await navigator.clipboard.writeText(text)
+  toast.add({ title: 'Copied', color: 'success' })
 }
 
 async function save(): Promise<void> {
@@ -145,20 +176,39 @@ async function save(): Promise<void> {
                 : 'Now the default, SQLite in the data folder.'
           "
         >
-          <USelect
-            v-model="kind"
-            :items="[
-              ...BUILT_IN,
-              {
-                label: 'Another plugin',
-                value: OTHER,
-                description: 'An npm package or a built plugin folder',
-              },
-            ]"
-            class="w-full"
-            @update:model-value="pickPlugin"
-          />
+          <USelect v-model="kind" :items="kinds" class="w-full" @update:model-value="pickPlugin" />
         </UFormField>
+        <UAlert
+          v-if="missing"
+          color="warning"
+          variant="subtle"
+          :title="`${missing.label} is not installed on this engine`"
+        >
+          <template #description>
+            <span class="flex flex-col items-start gap-2">
+              <span class="flex items-start gap-2 self-stretch">
+                <code class="min-w-0 flex-1 font-mono text-xs break-all">{{
+                  missing.install
+                }}</code>
+                <UButton
+                  icon="i-lucide-copy"
+                  aria-label="Copy"
+                  color="neutral"
+                  variant="ghost"
+                  size="xs"
+                  @click="copy(missing.install ?? '')"
+                />
+              </span>
+              <UButton
+                label="Check again"
+                color="neutral"
+                variant="outline"
+                size="xs"
+                @click="checkAgain"
+              />
+            </span>
+          </template>
+        </UAlert>
         <UFormField
           v-if="kind === OTHER"
           label="Package or folder"
@@ -186,7 +236,7 @@ async function save(): Promise<void> {
         <UButton
           label="Switch"
           :loading="saving"
-          :disabled="!loaded || plugin === '' || switching"
+          :disabled="!loaded || plugin === '' || missing !== undefined || switching"
           @click="save"
         />
       </span>

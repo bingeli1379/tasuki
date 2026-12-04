@@ -32,6 +32,13 @@ interface Column {
   items: Item[]
 }
 
+// On a phone a header button is its icon alone, as square as the icon buttons beside it, so
+// the row fits; the label stays for screen readers.
+const NARROW_ICON = {
+  base: 'max-sm:p-1.5',
+  label: 'max-sm:sr-only',
+  trailingIcon: 'max-sm:hidden',
+}
 const HANDLED_BY = {
   engine: {
     icon: 'i-lucide-radar',
@@ -61,7 +68,7 @@ const assignee = ref<string>()
 // takes. People are read on entering and after a tracker save, not with every board reload.
 const PEOPLE_KEY = 'tasuki-board-people'
 const UNASSIGNED = '_unassigned'
-const people = ref<{ id: string; name: string }[]>([])
+const people = ref<{ id: string; name: string; avatar?: string }[]>([])
 const picked = ref<string[]>(
   (() => {
     try {
@@ -72,15 +79,37 @@ const picked = ref<string[]>(
     }
   })(),
 )
+// Every row a round avatar of one size, so they line up: the picture, else the initials the
+// avatar makes of the name, as Jira shows someone without one.
 const pickable = computed(() => [
-  { label: 'Unassigned', value: UNASSIGNED },
-  ...people.value.map((p) => ({ label: p.name, value: p.id })),
+  { label: 'Unassigned', value: UNASSIGNED, avatar: { icon: 'i-lucide-user-x' } },
+  ...people.value.map((p) => ({
+    label: p.name,
+    value: p.id,
+    avatar: {
+      alt: p.name,
+      // Upper case whatever the name's case, as Jira draws them.
+      text: p.name
+        .split(/\s+/)
+        .map((w) => w.charAt(0))
+        .join('')
+        .slice(0, 2)
+        .toUpperCase(),
+      ...(p.avatar === undefined ? {} : { src: p.avatar }),
+    },
+  })),
 ])
 // One picked who is no longer on the tracker would hide cards nobody can unpick.
 const shownFor = computed(() =>
   people.value.length === 0
     ? []
     : picked.value.filter((v) => v === UNASSIGNED || people.value.some((p) => p.id === v)),
+)
+// What the picker wears in front: the one picked, else the crowd for none or several.
+const pickedFace = computed(() =>
+  shownFor.value.length === 1
+    ? pickable.value.find((p) => p.value === shownFor.value[0])
+    : undefined,
 )
 const boardUrl = computed(() => {
   if (shownFor.value.length === 0) return '/api/board'
@@ -335,6 +364,21 @@ function notifyChanges(before: Map<string, string>, board: Column[], asked: Appr
     }
 }
 
+// The done column can be cleared: its cards leave the board and stay in the tracker, until
+// someone shows them again (D150).
+const doneStatus = ref<string>()
+const cleared = ref(0)
+const clearOpen = ref(false)
+async function clearDone(show: boolean): Promise<void> {
+  try {
+    await call('/api/board/clear-done', sendJson('POST', { show }))
+    clearOpen.value = false
+    await load()
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  }
+}
+
 async function load(): Promise<void> {
   try {
     const board = await call<{
@@ -344,6 +388,8 @@ async function load(): Promise<void> {
       tasks: Record<string, { done: number; total: number }>
       holdLabel: string
       paused: boolean
+      roles: { done?: string }
+      cleared: number
       unmatched: string[]
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
       approvals: Approval[]
@@ -374,6 +420,8 @@ async function load(): Promise<void> {
     approvals.value = board.approvals
     holdLabel.value = board.holdLabel
     paused.value = board.paused
+    doneStatus.value = board.roles.done
+    cleared.value = board.cleared
     assignee.value = board.assignee
     blockedAgents.value = board.blockedAgents
     unmatched.value = board.unmatched
@@ -652,21 +700,44 @@ onMounted(start)
               :items="pickable"
               value-key="value"
               multiple
-              icon="i-lucide-users"
               placeholder="Everyone"
               :search-input="false"
-              class="w-44"
-            />
+              :content="{ align: 'end' }"
+              :variant="shownFor.length > 0 ? 'soft' : 'outline'"
+              :ui="{
+                base: [
+                  'max-sm:px-0',
+                  shownFor.length > 0 && 'bg-primary/10 hover:bg-primary/15 focus:bg-primary/15',
+                ],
+                leading: 'max-sm:ps-1.5',
+                value: 'max-sm:sr-only',
+                placeholder: 'max-sm:sr-only',
+                trailing: 'max-sm:hidden',
+                content: 'min-w-48',
+              }"
+              class="w-44 max-sm:size-8"
+            >
+              <template #leading>
+                <UAvatar v-if="pickedFace" v-bind="pickedFace.avatar" size="2xs" />
+                <UIcon
+                  v-else
+                  name="i-lucide-users"
+                  :class="['size-5 shrink-0', shownFor.length > 0 ? 'text-primary' : 'text-dimmed']"
+                />
+              </template>
+            </USelectMenu>
             <UButton
               v-if="paused"
               label="Resume"
+              icon="i-lucide-play"
               color="neutral"
               variant="outline"
+              :ui="NARROW_ICON"
               @click="setPaused('resume')"
             />
             <UDropdownMenu
               v-else
-              :content="{ align: 'start' }"
+              :content="{ align: 'end' }"
               :ui="{ itemLeadingIcon: 'size-4' }"
               :items="[
                 { label: 'Pause', onSelect: () => setPaused('pause') },
@@ -679,9 +750,11 @@ onMounted(start)
             >
               <UButton
                 label="Pause"
+                icon="i-lucide-pause"
                 color="neutral"
                 variant="outline"
                 trailing-icon="i-lucide-chevron-down"
+                :ui="NARROW_ICON"
               />
             </UDropdownMenu>
             <UModal
@@ -690,7 +763,7 @@ onMounted(start)
               :dismissible="false"
               :ui="{ content: 'sm:max-w-3xl' }"
             >
-              <UButton label="New item" />
+              <UButton label="New item" icon="i-lucide-plus" :ui="NARROW_ICON" />
               <template #body>
                 <!-- Only the title is a form, so Enter there creates the item; the editor toolbar
                  buttons would submit a form around them. -->
@@ -868,7 +941,34 @@ onMounted(start)
                   </UTooltip>
                   <span :id="`column-${column.status}`">{{ column.displayName }}</span>
                 </span>
-                <span class="text-sm font-medium text-dimmed">{{ column.items.length }}</span>
+                <span class="flex items-center gap-1">
+                  <UModal
+                    v-if="column.status === doneStatus && column.items.length > 0"
+                    v-model:open="clearOpen"
+                    :title="`Clear ${column.displayName}?`"
+                    :description="`The ${column.items.length} cards in it leave the board for everyone. They stay in the tracker, and Show brings them back.`"
+                  >
+                    <UButton
+                      icon="i-lucide-eraser"
+                      :aria-label="`Clear ${column.displayName}`"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                    />
+                    <template #footer>
+                      <span class="ms-auto flex gap-2">
+                        <UButton
+                          label="Cancel"
+                          color="neutral"
+                          variant="ghost"
+                          @click="clearOpen = false"
+                        />
+                        <UButton label="Clear" @click="clearDone(false)" />
+                      </span>
+                    </template>
+                  </UModal>
+                  <span class="text-sm font-medium text-dimmed">{{ column.items.length }}</span>
+                </span>
               </h2>
               <TransitionGroup name="card" tag="div" class="flex flex-col gap-2">
                 <article
@@ -974,6 +1074,19 @@ onMounted(start)
                   </div>
                 </article>
               </TransitionGroup>
+              <p
+                v-if="column.status === doneStatus && cleared > 0"
+                class="flex items-center justify-between px-1.5 text-sm text-muted"
+              >
+                {{ cleared }} cleared
+                <UButton
+                  label="Show"
+                  color="neutral"
+                  variant="link"
+                  size="xs"
+                  @click="clearDone(true)"
+                />
+              </p>
               <div
                 v-if="target === column.status"
                 class="rounded-md border-2 border-dashed border-primary p-3 text-center text-sm text-primary"

@@ -52,6 +52,15 @@ function resolvePlugin(rawName: string, configDir: string): string {
   }
 }
 
+export function pluginInstalled(name: string, configDir: string): boolean {
+  try {
+    resolvePlugin(name, configDir)
+    return true
+  } catch {
+    return false
+  }
+}
+
 async function loadPlugin(name: string, configDir: string): Promise<Plugin> {
   const entry = await step(name, 'resolve', () => resolvePlugin(name, configDir))
   const mod = await step(

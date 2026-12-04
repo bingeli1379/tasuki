@@ -32,8 +32,8 @@ flowchart LR
   end
 
   subgraph Driven["Driven adapters"]
-    ST["TrackerPort: sqlite, postgres or jira-cloud"]
-    RT["StorePort: sqlite or postgres"]
+    ST["TrackerPort: sqlite, postgres, mysql, mssql, mongodb or jira-cloud"]
+    RT["StorePort: sqlite, postgres, mysql, mssql or mongodb"]
     RUN["RunnerPort: claude-cli, codex-cli"]
     AUTH["AuthPort: auth-builtin, auth-http"]
     CLK["Clock"]
@@ -210,12 +210,12 @@ sequenceDiagram
 
 ```mermaid
 flowchart LR
-  subgraph TS["Tracker (sqlite, postgres or Jira)"]
+  subgraph TS["Tracker (sqlite, postgres, mysql, mssql, mongodb or Jira)"]
     WU["WorkUnit"]
     DEP["Dependency"]
     CM["Comment"]
   end
-  subgraph RS["Store (sqlite or postgres)"]
+  subgraph RS["Store (sqlite, postgres, mysql, mssql or mongodb)"]
     RUN["Run"]
     ES["engine_state"]
   end
@@ -230,8 +230,8 @@ Jira 模式下 ticket 在 Jira，Run 在 store，兩邊靠 key 互指。tracker 
 |---|---|---|
 | 怎麼跑 | npm CLI，一個 process | container image |
 | agent 認證 | 沿用使用者已登入的 claude / codex CLI | API key |
-| tracker | sqlite 或 Jira | Jira，或跟 store 同一個 postgres |
-| store | sqlite | 共用機器時 postgres（D130） |
+| tracker | sqlite 或 Jira | Jira，或跟 store 同一個 postgres、MySQL、SQL Server、MongoDB |
+| store | sqlite | 共用機器時 postgres、MySQL、SQL Server 或 MongoDB（D130、D146） |
 | 登入 | 預設不登入，只綁 127.0.0.1 | 設 auth，或放在反向代理後面 |
 | 單 instance | 是 | 是，一個 tracker project 一個 engine（D66） |
 
@@ -252,7 +252,10 @@ packages/
   testkit/      contract tests that every tracker / store / runner / auth plugin has to pass
   sqlite/       tracker and store plugin
   jira-cloud/   tracker plugin
-  postgres/     tracker and store plugin (D130)
+  postgres/     tracker and store plugin (D130), official: not in the CLI (D146)
+  mysql/        tracker and store plugin, official (D146)
+  mssql/        tracker and store plugin for SQL Server, official (D146)
+  mongodb/      tracker and store plugin, official; needs a replica set (D146)
   claude-cli/   runner plugin
   codex-cli/    runner plugin
   fake-runner/  runner plugin that stands in for an agent, for trying the engine without an LLM
@@ -262,8 +265,9 @@ packages/
                 engine (Poller and Run supervision), plugin loader, config loading, doctor (D95),
                 the built board served at /
   web/          Vue 3 + Vite SPA
-  cli/          the `tasuki` bin: start [-d], stop, status, doctor, pause, resume, init; depends on every
-                built-in plugin and carries the built board (D98)
+  cli/          the `tasuki` bin: start [-d], stop, status, doctor, pause, resume, init, plugin add;
+                depends on every built-in plugin and carries the built board (D98); the official
+                ones (postgres, mysql, mssql, mongodb) are installed with `plugin add` (D146)
 Dockerfile      the container image: the CLI from its tarballs, plus the claude and codex CLIs (D100)
 docker/         compose.yaml and the config it mounts, an example to start from
 examples/
@@ -271,7 +275,8 @@ examples/
 scripts/
   verify-plugin-example.ts  packs core and testkit, installs them into a copy of the example, runs its contract
   pack-cli.ts               packs the CLI with what it ships and installs it into a folder
-  verify-cli-install.ts     installs the CLI outside the workspace with pack-cli.ts, drives `tasuki`
+  verify-cli-install.ts     installs the CLI outside the workspace with pack-cli.ts, drives `tasuki`,
+                            `plugin add` of postgres included
 ```
 
 一個技術一個套件，載入方式與契約見 plugins.md（D44）。store 預設是 `sqlite`，所以 Jira 模式下也要裝 `sqlite`，除非換成別的 store plugin（D88）。auth 的內建實作分成 `auth-builtin` 與 `auth-http`，不登入是省略 `auth`（D89）。
@@ -288,4 +293,4 @@ scripts/
 - `ports/` 放介面與 adapter 會丟的錯誤，`use-cases/` 一個檔案一個 use case。
 - 依賴只往內：`ports` 不 import `use-cases`，use case 之間不互相 import。
 
-sqlite 用 Node 內建的 `node:sqlite`，不另外裝 driver（D42）。schema 用 append-only 的 migration，版本記在 `PRAGMA user_version`。postgres 用 `pg`（node-postgres），migration 一樣 append-only，版本記在 `store_migration` 表，跑之前拿 advisory lock，兩個 engine 同時起來時不會跑兩次（D130）。server 用 Hono，web 是 Vue 3 + Vite SPA，開發時由 Vite 把 `/api` proxy 到 server。
+sqlite 用 Node 內建的 `node:sqlite`，不另外裝 driver（D42）。schema 用 append-only 的 migration，版本記在 `PRAGMA user_version`。postgres 用 `pg`（node-postgres），migration 一樣 append-only，版本記在 `store_migration` 表，跑之前拿 advisory lock，兩個 engine 同時起來時不會跑兩次（D130）。MySQL 用 `mysql2`，鎖是 `GET_LOCK`；mysql2 沒有 pg 的 `allowExitOnIdle`，連線借出去時 `ref`、還回 pool 時 `unref`，`tasuki pause` 這種短指令才會結束（D146）。SQL Server 用 `mssql`（底下是 tedious），連線字串只吃 `Server=host,port;Database=...` 的寫法，鎖是 transaction 裡的 `sp_getapplock`，DDL 在 transaction 裡、失敗整支回復；pool 設 `min: 0` 加一秒的閒置逾時，短指令查完大約兩秒內結束（D146）。MongoDB 用官方的 `mongodb` driver，client 開著就放不掉 event loop，所以 CLI 的短指令（`pause`、`resume`、`stop`、`init`、`plugin add`）做完、輸出送完之後自己 `process.exit`，不靠 event loop 清空；任何會把連線開著的 store plugin 都因此不會卡住短指令（D146）。server 用 Hono，web 是 Vue 3 + Vite SPA，開發時由 Vite 把 `/api` proxy 到 server。

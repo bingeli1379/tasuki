@@ -49,7 +49,7 @@ async function signOut(): Promise<void> {
 </script>
 
 <template>
-  <UDropdownMenu :items="items" :content="{ align: 'start' }">
+  <UDropdownMenu :items="items" :content="{ align: 'end' }">
     <UButton color="neutral" variant="ghost" aria-label="Account">
       <UIcon name="i-lucide-circle-user" class="size-5 sm:hidden" />
       <span class="hidden sm:inline">{{ me.displayName }}</span>

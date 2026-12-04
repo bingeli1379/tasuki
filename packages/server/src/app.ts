@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import {
   ACCESS_LEVELS,
   addAttachment,
+  clearDone,
   assertPassword,
   changeOwnPassword,
   addAccounts,
@@ -414,27 +415,33 @@ export function createApp({
     assertEditsInstance(c.var.actor)
     const body = await c.req.json<{
       stations?: unknown
+      tasks?: unknown
       entry?: unknown
       done?: unknown
       preview?: unknown
     }>()
     if (!Array.isArray(body.stations) || typeof body.entry !== 'string')
       throw new InvalidInput('stations and entry are required')
-    const stations = body.stations.map((s: unknown) => {
+    if (body.tasks !== undefined && !Array.isArray(body.tasks))
+      throw new InvalidInput('tasks must be a list')
+    const named = (s: unknown) => {
       const o = (s ?? {}) as Record<string, unknown>
       if (typeof o['id'] !== 'string' || typeof o['name'] !== 'string')
-        throw new InvalidInput('each station needs an id and a name')
+        throw new InvalidInput('each station and task status needs an id and a name')
       return {
         id: o['id'],
         name: o['name'],
         ...(typeof o['key'] === 'string' && o['key'] !== '' ? { key: o['key'] } : {}),
       }
-    })
+    }
+    const stations = body.stations.map(named)
+    const tasks = (body.tasks ?? []).map(named)
     return c.json(
       await pushStatuses(
         tracker,
         {
           stations,
+          tasks,
           entry: body.entry,
           ...(typeof body.done === 'string' ? { done: body.done } : {}),
         },
@@ -489,6 +496,10 @@ export function createApp({
     assertEditsInstance(c.var.actor)
     return c.json(await trackerSettings.view())
   })
+  app.get('/api/tracker/plugins', (c) => {
+    assertEditsInstance(c.var.actor)
+    return c.json(trackerSettings.plugins())
+  })
   app.get('/api/tracker/form', async (c) => {
     assertEditsInstance(c.var.actor)
     return c.json(await trackerSettings.form(c.req.query('plugin') ?? ''))
@@ -508,6 +519,7 @@ export function createApp({
   // The Store page (D131): which store the engine runs on, for an admin only. Saving brings the
   // engine back up on the store picked; a secret is never sent back.
   app.get('/api/store', async (c) => c.json(await storeSettings.view(c.var.actor)))
+  app.get('/api/store/plugins', (c) => c.json(storeSettings.plugins(c.var.actor)))
   app.get('/api/store/form', async (c) =>
     c.json(await storeSettings.form(c.var.actor, c.req.query('plugin') ?? '')),
   )
@@ -652,6 +664,13 @@ export function createApp({
         from: body.from,
         answer: typeof body.answer === 'string' ? body.answer : '',
       }),
+    )
+  })
+  // Leaves what is in done off the board, or with show brings it all back (D150).
+  app.post('/api/board/clear-done', async (c) => {
+    const body = await c.req.json<{ show?: unknown }>().catch(() => ({}) as { show?: unknown })
+    return c.json(
+      await clearDone({ tracker, store }, flow.current().workflow, c.var.actor, body.show === true),
     )
   })
   app.post('/api/engine/pause', async (c) => {

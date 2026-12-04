@@ -16,7 +16,10 @@
   "scripts": {
     "build": "vp pack"
   },
-  "dependencies": {
+  "devDependencies": {
+    "@tasuki/core": "workspace:*"
+  },
+  "peerDependencies": {
     "@tasuki/core": "workspace:*"
   }
 }

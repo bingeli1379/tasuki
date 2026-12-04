@@ -1,4 +1,5 @@
 import {
+  clearDone,
   addAttachment,
   deleteAttachment,
   deleteComment,
@@ -191,6 +192,20 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
       inputSchema: { ref: z.string().describe('The item ref, or a task ref') },
     },
     async ({ ref }) => json(await stopRun({ tracker, store }, holdLabel, ref)),
+  )
+  server.registerTool(
+    'clear_done',
+    {
+      description:
+        'Clear the done column: the items in it now are left off the board (list_board counts ' +
+        'them as cleared) and stay in the tracker. With show true, every cleared item comes back ' +
+        'instead. Returns how many are cleared.',
+      inputSchema: {
+        show: z.boolean().optional().describe('Bring every cleared item back (default false)'),
+      },
+    },
+    async ({ show }) =>
+      json(await clearDone({ tracker, store }, flow.current().workflow, actor, show === true)),
   )
   server.registerTool(
     'pause_engine',

@@ -973,3 +973,33 @@ test('a call the agent asks about lights the card, and Approve or Deny on the it
     'Refused Bash: git push',
   )
 })
+
+test('clearing Done takes its cards off the board, and Show brings them back (D150)', async ({
+  page,
+  request,
+}) => {
+  const title = `e2e clear ${Date.now()}`
+  const ref = await createThroughApi(request, title)
+  const moved = await request.post(`/api/items/${ref}/transition`, {
+    data: { from: 'to-do', to: 'done' },
+  })
+  expect(moved.ok()).toBe(true)
+  await page.goto('/')
+  const done = page.getByRole('region', { name: /^Done/ })
+  await reloadUntilVisible(page, done.getByRole('article', { name: title }))
+  try {
+    await done.getByRole('button', { name: 'Clear Done' }).click()
+    await page.getByRole('dialog').getByRole('button', { name: 'Clear' }).click()
+    await expect(done.getByRole('article', { name: title })).toHaveCount(0)
+    await expect(done.getByText(/\d+ cleared/)).toBeVisible()
+    // Cleared for everyone, so it stays off after a reload.
+    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    await expect(done.getByRole('article', { name: title })).toHaveCount(0)
+
+    await done.getByRole('button', { name: 'Show' }).click()
+    await expect(done.getByRole('article', { name: title })).toBeVisible()
+    await expect(done.getByText(/\d+ cleared/)).toHaveCount(0)
+  } finally {
+    await request.post('/api/board/clear-done', { data: { show: true } })
+  }
+})

@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vite-plus/test'
-import { loadRunner, loadTracker } from './plugin-loader'
+import { loadRunner, loadTracker, pluginInstalled } from './plugin-loader'
 
 const ctx = (dataDir: string): PluginContext => ({
   clock: { now: () => new Date('2026-11-16T12:00:00Z') },
@@ -106,5 +106,14 @@ describe('loadRunner', () => {
     await expect(loadRunner('only-tracker', {}, dir, ctx(dir))).rejects.toThrow(
       'plugin "only-tracker": check export: does not provide a runner',
     )
+  })
+})
+
+describe('pluginInstalled (D146)', () => {
+  it('finds a plugin next to the config, or where the engine is, and nothing else', () => {
+    const dir = configDirWith({ 'tasuki-plugin-here': '{}' })
+    expect(pluginInstalled('tasuki-plugin-here', dir)).toBe(true)
+    expect(pluginInstalled('@tasuki/sqlite', dir)).toBe(true)
+    expect(pluginInstalled('tasuki-plugin-nowhere', dir)).toBe(false)
   })
 })

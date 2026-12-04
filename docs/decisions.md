@@ -1679,6 +1679,7 @@
 - 理由：engine 的範圍改了會影響誰的卡被 agent 拿去做，看板想看誰只是畫面。綁在一起時，人只想看一眼別人的卡，也得動到 engine 的設定。
 - 實測：`pnpm check` 0 error；core 的看板那條改成驗「engine 只接 eli 時看板照樣列全部」與四種篩法；server 多 2 條（REST 的 query、MCP 的參數各自篩出一樣的結果）。sqlite 沒有人可以指派，下拉不會出現，所以沒有 E2E，跟 D133 一樣。Jira（KAN）上用瀏覽器看過：預設顯示 Everyone；選項是 Unassigned 與 bingyi Ye；兩個都勾之後請求是 `/api/board?unassigned=1&person=<accountId>`，localStorage 存下兩個值，重新整理後選擇還在。KAN 當時沒有卡，篩出來的結果只靠單元與 server 測試。
 - 重新檢視：要把篩選跟著網址分享給別人時；有人要「只看指派給我的」而 tracker 認不出登入的是誰時。
+- 後續（2026-12-04，作者自測手機寬度）：Jira 模式多了選人的下拉之後，header 在 427 寬塞不下，鈴鐺、深色模式、齒輪被擠出畫面，整頁被撐寬。改成小於 `sm` 時選人、Resume／Pause、New item 都只剩 icon，跟旁邊的 icon 按鈕一樣是 32×32，文字留給螢幕閱讀器（`max-sm:sr-only`），選單另外給最小寬度，不然會跟著按鈕縮成只剩勾勾。作者接著要兩件事：有篩人時按鈕不明顯（原本的 soft 是灰的），改成主色的淡底；放人頭像。`Person` 多選填的 `avatar`，是不用登入 tracker 也載得到的圖片網址；Jira 從原本那支 `user/assignable/search` 取 `avatarUrls['48x48']`（gravatar 加 Atlassian 的公開 CDN，不帶 token 實測 200），不多打請求，使用者 MCP 的 `list_people` 也跟著帶。按鈕的前面：沒篩人是一群人的 icon，只篩一個就是他的頭像（Unassigned 是「沒人」的 icon），篩好幾個是主色的一群人 icon。實測：jira-cloud 多一條假 Jira 的測試（帶出頭像、沒頭像的照常、app 帳號不列）；`pnpm test` 893 條、`pnpm check` 0 error；在 KAN 那台看板上用 Playwright 量 427 與 375 寬，header 六顆都是 32×32、整頁寬度等於視窗寬；頭像用攔下 `/api/people` 換成真的 Jira 回應的方式看過手機與桌機，因為作者那台引擎還是舊的 jira-cloud。
 
 ## D145 `pnpm test` 與 `pnpm e2e` 不打真的 Jira，另開 `test:jira` 與 `e2e:jira`
 
@@ -1691,3 +1692,78 @@
 - 實測：`pnpm test` 55 個檔、666 條全過，2.6 秒，沒有碰 KAN（原本兩分多鐘）。`pnpm test:jira` 66 條全過，185 秒，`jira-cloud times (D140)` 不再逾時。`pnpm e2e` 33 條全過，沒有 `jira` project。同一天也把 KAN 看板缺的 9 欄用看板的內部 API 補上（Triage、Ready to Split、Splitting、Needs Answers、Split Review、Manual、AI Review、Ready to Rework、Blocked），`doctor` 那條契約測試才不再報看板沒放的 status。
 - 重新檢視：CI 要定期驗 Jira 時（另開一個排程 job 帶 secret 跑 `test:jira`）；假 Jira 的單元測試跟契約測試的結果對不上時。
 
+## D146 官方 plugin 要用再裝，本體只帶 init 完就跑得起來的那組
+
+- 背景：2026-12-04 作者想在上線前多接幾種資料庫（MySQL、SQL Server、MongoDB）與 tracker（GitHub Issues、GitLab Issues），都做成官方的，但不想全部塞進本體。plugin loader 早就會先從 config 所在的資料夾找套件（D98），只是 CLI 的 `package.json` 把 `postgres`、`jira-cloud` 等全部列成依賴。同一天也重新想過 tasuki 的定位：團隊流程放在 engine 的設定裡，其他人照舊只碰 tracker，不用裝任何東西；跟「每個人自己裝共用的 skill」那條路是互補的，不是競爭。
+- 決定：
+  - 內建 = CLI 的依賴，`tasuki init` 完不用再裝東西就跑得起來的那組：`sqlite`、`jira-cloud`、`claude-cli`、`codex-cli`、`auth-builtin`、`auth-http`。其他 `@tasuki/` 的 plugin 是官方 plugin，要用再裝。`postgres` 從內建移到官方。
+  - 所有 plugin，內建的也一樣，把 `@tasuki/core` 寫成 `peerDependencies`。server 用 `instanceof` 認 `StatusConflict`、`NotFound`、`SettingsConflict` 這些錯誤（`server/src/app.ts`），plugin 帶自己一份 core 時 class 對不上，錯誤會默默變成 500。D96 已經這樣要求第三方，官方的照同一條。
+  - 新指令 `tasuki plugin add <套件>`：裝進這台 instance 的家目錄，找法跟其他指令找 config 一樣（`--config` 的資料夾；沒帶就是 `TASUKI_DATA_DIR`，再沒有是 `~/.tasuki`，D112），沒有 `package.json` 就建一份。一台機器多個家目錄就是多台 instance，各裝各的，不另外給選資料夾的參數。
+  - Store、Tracker 頁列出沒裝的官方 plugin，選了就顯示安裝指令，跟 Agents 頁偵測 CLI 一樣（D107）。
+  - MySQL、SQL Server、MongoDB 跟 postgres 一樣，tracker 與 store 兩個角色都提供：不接 Jira、只拿 tasuki 當看板時，卡片也能放在團隊已經有的那顆資料庫（作者 2026-12-04）。
+  - container 部署要非內建的 plugin，使用者自己 `FROM` tasuki 的 image 再 `tasuki plugin add`（作者 2026-12-04）。
+  - tracker 先接 GitHub Issues：它跟 Jira 最不像（沒有 workflow status），最能驗出 TrackerPort 裡藏著的 Jira 假設，上線前改 port 還不用顧兼容。GitLab Issues 接著做。它們只讀寫 issue，不碰 repo 與 MR，不違反「engine 不內建 git 功能」。
+  - sqlite tracker 的看板定位是試用入口與開發場，不往完整的 tracker 長。
+  - refine 時的卡片就緒檢查先不獨立成一站，先調 split 的預設 prompt；成效數據（每種卡一次過的比例、rework 次數、token）排在「還沒決定要不要做」。
+- 理由：大部分官方 plugin 的使用者只會用到其中一個，全部帶著等於讓每個人背所有 driver 的依賴與安全警告。容量其實省不多，`pg`、`mysql2` 這類純 JS driver 本來就小，肥的是 MongoDB 與 SQL Server 的 driver（大小沒量過）；主要賺的是依賴面變小、各 plugin 能自己發版，以及官方 plugin 跟第三方走完全一樣的路（D44）。這是 Keyv、Payload CMS 的 db adapter、TypeORM 與 Knex 的 driver 都在用的形狀。
+- 代價：多一個指令與「沒裝」的畫面狀態；用 container 的人要自己多 build 一層 image；MongoDB 跨文件的 transaction 要 replica set，store 的原子操作只能靠單一文件。
+- 做法（PL1，2026-12-04）：
+  - npm 7 之後會自動裝 peer，所以 `plugin add` 裝 postgres 時，家目錄的 `node_modules` 也會多一份 `@tasuki/core`，postgres 用的是那一份。光改成 peer 擋不住 class 對不上。core 的七個錯誤 class 改成在建構時掛一個 `Symbol.for('@tasuki/core.error')` 的記號，`Symbol.hasInstance` 照記號認，兩份 core 共用全域的 symbol registry，所以 engine 那份的 `instanceof` 認得 plugin 那份丟出來的錯誤（`core-error.ts`）。第三方裝在 config 旁邊（D98）本來就有同一個問題，一起修掉。
+  - 官方 plugin 的清單放在 server 的 `plugin-catalog.ts`，`GET /api/store/plugins` 與 `GET /api/tracker/plugins` 回傳每一個的名字、說明、這台有沒有裝（`pluginInstalled`，照載入時的解析順序找）與沒裝時的安裝指令。家目錄就是這台 instance 的家時，指令不帶 `--config`。看板的兩頁不再自己寫死清單；選到沒裝的就顯示指令、複製鍵與「Check again」，Switch 與 Save 鎖住。設定頁本來就不在使用者 MCP 裡，這片也不加。
+  - `scripts/pack-cli.ts` 不再打包 postgres；`verify-cli-install` 在引擎跑著時 `plugin add` postgres 的 tarball，確認清單從沒裝變成裝了、不用重開。S14 前 npm 抓不到 core，腳本用 `overrides` 把 core 指到 tarball。
+- 實測（PL1）：`pnpm test` 675 條過、`pnpm check` 0 error，`pnpm e2e` 33 條過。core 多 3 條：用 `vi.resetModules()` 再載一次錯誤 class 當成另一份 core，拿掉記號時「另一份 core 的錯誤認得出來」那條會紅。cli 多 3 條（裝進家目錄、裝進 `--config` 旁邊而另一個家看不到、保留原本的 `package.json`），server 多 3 條（清單、安裝指令帶不帶 `--config`、`pluginInstalled`）。`pnpm verify:cli-install` 過。在它裝好的 instance 上手動把 store 與 tracker 換成 postgres：家目錄裡確實有自己的一份 core，`GET /api/items/TSK-999` 回 404，不是 500。瀏覽器開一個沒裝 postgres 的 instance：Store 頁選 Postgres 顯示 `tasuki plugin add @tasuki/postgres`、Switch 鎖住；在終端機裝完按 Check again，換成連線欄位、Switch 解鎖。沒有 E2E：workspace 根目錄裝著所有 plugin，做不出沒裝的狀態，跟 D133 一樣靠上面的檢查。
+- 做法（PL4，2026-12-04）：`@tasuki/mysql`，形狀照 postgres，driver 是 `mysql2`。跟 postgres 不同的地方都寫在 data-model.md 與 architecture.md：`live_target` 代替部分索引、`utf8mb4_bin`、`ref_number` 發號碼、label 與 rank 先鎖列再寫、DDL 不能回復、閒置連線 `unref`。「資料庫自己的一份」對 postgres 是 schema，對 MySQL 是 database，表單欄位叫 Database，預設 `tasuki`，沒有就建。
+- 實測（PL4）：本機 `tasuki-mysql` container（MySQL 8.4，53306），根目錄 `.env` 的 `MYSQL_URL` 讀到才跑。契約與 plugin 測試 73 條過，每條開自己的 database、跑完 drop；`pnpm test` 748 條過、`pnpm check` 0 error。多兩條防回歸：帳號分大小寫（預設 collation 會把它們當同一個），短指令查完會結束（子 process，10 秒沒結束就紅；拿掉 `release` 時的 `unref` 會逾時）。用 workspace build 的 CLI 起一台空的 instance，API 照頁面的呼叫把 store 換成 MySQL、tracker 選 MySQL、建一張卡，重開 engine 之後看板上還在，MySQL 的 `work_unit` 查得到那一列。沒有 E2E，理由同 PL1。
+- 做法（PL5，2026-12-04）：`@tasuki/mssql`，形狀照 postgres，driver 是 `mssql`。套件名用 mssql 是照 npm 上 SQL Server 生態的慣例，畫面上叫 SQL Server。SQL Server 有 schema、filtered index、sequence、會回復的 DDL，所以比 MySQL 更接近 postgres；差別寫在 data-model.md 與 architecture.md。連線字串只吃 ADO 的寫法，URI 會被 driver 拒絕，表單的 placeholder 照這個寫。
+- 實測（PL5）：本機 `tasuki-mssql` container（SQL Server 2022 CU28，arm64 上用 amd64 映像，51433），`.env` 的 `MSSQL_URL` 讀到才跑，連到 container 裡的 `tasuki` database。契約與 plugin 測試 73 條過，每條開自己的 schema、跑完連表與 sequence 一起 drop；`pnpm test` 821 條過、`pnpm check` 0 error。防回歸兩條跟 MySQL 一樣：帳號分大小寫、短指令會結束（拿掉 pool 的 idle 設定會等滿 30 秒，10 秒就紅）。用 workspace build 的 CLI 起一台空的 instance，API 把 store 換成 SQL Server、tracker 選 SQL Server、建一張卡，重開後還在。沒有 E2E，理由同 PL1。
+- 做法（PL6，2026-12-04）：`@tasuki/mongodb`，driver 是官方的 `mongodb`。同一組欄位放進 collection，差別寫在 data-model.md。plan 原本說「lease 與 compare-and-set 用單一文件的原子操作，跨文件要 replica set」，做下來單一文件的部分照做（Run 的 lease、report、cancel，unit status，item 的 status、version、label 都是一句帶條件的寫入），跨文件的兩處（刪帳號連 session 與 token、刪 item 連 task 與留言附件）用 transaction，所以直接要求 replica set：開 store 時問 `hello`，沒有 `setName` 也不是 mongos 就拒絕，訊息說單節點的 replica set 就夠、怎麼開。不做「沒有 replica set 時不用 transaction」的退路：那會讓刪到一半的資料留下來，而單節點 replica set 只多一個啟動參數。
+  - MongoClient 的監控 timer 放不掉 event loop，`tasuki pause` 做完不會結束。不在 StorePort 加 `close()`（契約變大，第三方都得跟著改），改成 CLI 的短指令做完、stdout 送完之後自己 `process.exit(0)`；engine 本來就是收到 SIGINT、SIGTERM 時自己 exit。MySQL 與 SQL Server 各自的處理（unref、短 idle）留著，被當成 library 用時一樣不會卡。
+- 實測（PL6）：本機 `tasuki-mongo` container（MongoDB 8，`--replSet rs0` 加一次 `rs.initiate()`，57017），`.env` 的 `MONGODB_URL` 讀到才跑。契約與 plugin 測試 71 條過，每條開自己的 database、跑完 drop；`pnpm test` 892 條過、`pnpm check` 0 error、`pnpm verify:cli-install` 過、`pnpm e2e` 33 條過（CLI 改了短指令的結束方式）。另外起一顆沒有 `--replSet` 的臨時 mongod：plugin 直接開與 Store 頁存檔（`PUT /api/store` 回 400）都看到那段訊息。用 workspace build 的 CLI 起一台空的 instance，store 與 tracker 換成 MongoDB、建一張卡、`GET /api/items/TSK-999` 回 404、`tasuki pause` 0 秒結束，重開後卡還在、還是暫停。拿掉 CLI 那段 `process.exit` 時 `tasuki resume` 卡滿 15 秒的逾時。沒有 E2E，理由同 PL1。
+- 重新檢視：大部分使用者都要某個官方 plugin 時（把它收回內建）；`npm` 不在 engine 跑的環境裡時（`plugin add` 要換別的裝法）。
+
+## D147 發佈版本一起從 1.0.0 開始，先發 beta
+
+- 背景：2026-12-04 作者整理發佈計畫時提出。所有套件現在是 `0.0.0`（D96）。
+- 決定：
+  - S14 發佈時，所有套件（core、testkit、內建與官方 plugin、CLI）一起改成 `1.0.0`，彼此的依賴與 peer 範圍跟著改。
+  - 先發 beta：`1.0.0-beta.N`，npm 掛 dist-tag `beta`，container image 也用 beta 的 tag，`latest` 不動。作者自己用過、沒問題才發 `1.0.0` 到 `latest`。
+  - beta 不算「已經上線」（作者 2026-12-04）：beta 期間 config、DB schema、API、MCP tool 照舊直接改，不寫轉換、不留舊路徑，beta 的使用者升版自己重來。顧兼容從發 `1.0.0` 到 `latest` 開始。
+- 理由：不帶 tag 的 `npm i` 拿的是 `latest`，beta 只會被明確要它的人裝到。beta 本來就是給人踩坑的，這時候就綁兼容，等於把還沒驗過的形狀定死。
+- 重新檢視：官方 plugin 要不要跟本體分開升版時；有 beta 的使用者真的需要帶著資料升版時。
+
+## D148 站沒對到 tracker 的 status 也能存流程，警告合成一筆
+
+- 背景：2026-12-04 作者在 KAN 上開一台新的 instance，預設流程的 14 站都對不到 Jira 的 status。Workflow 頁一站一個警告框，同一句話重複 14 次；只要還有一站沒對到，`saveFlow` 就拒絕存檔，等於要一次對完 14 站才存得進去。作者不知道怎麼解，也不能一站一站來。
+- 決定：
+  - `saveFlow` 不再因為沒對到的站拒絕存檔，改成回傳還剩哪些站（`unmatched`），`LiveFlow` 存完把它記成 `flow.unmatched`。engine 照 D91 只要還有站沒對到就不派 Run，看板頂端照樣提示，所以多擋這一關換不到安全。拿掉或改 key 時上面還有卡的檢查照舊。
+  - `trackerChecks`（`doctor` 與 Workflow 頁共用）把沒對到的站合成一筆警告，一次列出全部，後面只說一次怎麼處理。只有一站時用單數。
+- 理由：一站一個框跟一次全對完才能存，兩個加起來就是作者遇到的牆。存一份對了一半的流程只會比全部沒對好，不會更糟。Jira 的 `/search/jql` 碰到不存在的 status 回 200 加空清單（2026-12-04 對 KAN 實測），看板讀得出來，不會因為存了沒對完的流程而壞掉。
+- 實測：`pnpm test` 896 條、`pnpm check` 0 error。core 的「拒絕存檔」那條改成「照樣存，回報 `task to-do` 還沒對到」；server 多一條：存了只對到 entry 站的預設流程，`flow.unmatched` 裡有 `refining`、沒有 `to-do`；`trackerChecks` 多兩條（三站合成一筆、一站用單數、全對到時沒有警告），它原本沒有測試。
+- 重新檢視：有 tracker 對不存在的 status 會報錯而不是回空時（那時 list 要先濾掉沒對到的 key）。
+
+## D149 一次 push 就把站跟 task status 全部對好
+
+- 背景：2026-12-04 作者用使用者的角度從頭試：新 instance 接 KAN，照提示按「Push the statuses to the tracker」，存檔還是被擋，警告也沒消失。查下來 D135 的 push 有兩個洞，當初在 MID 上測沒碰到，因為那邊 task 早就對好、站也都是新的：
+  - 只管 9 個站，task 的 5 個 status 沒管。新 instance 的 task 還是 `to-do` 這種邏輯名，對不上 Jira。
+  - 只回傳新建的 status 的 key。照名字對上 Jira 既有 status 的站（KAN 上的 Ready to Split、Needs Answers 這些）沒有 key 回來，設定頁也就不會填，存了照樣對不上。
+- 決定：
+  - push 連 task status 一起送（`PushStatusesInput.tasks`，`StationToPush.kind`）。task 的分類：`to-do` 是待辦、`done` 是完成、其他是進行中。
+  - 回傳多一個 `keys`，列出每個站與 task status 最後的 key，照名字對上的也算；設定頁照它把站的 key 與 task 的下拉都填好，按 Save 才存。`added` 改成一個名字一筆：站跟 task 同名的（To Do、In Review、Done）共用同一個 Jira status，只建一次。
+  - 看板欄位照樣只照站的順序排，task status 留在看板原本的位置。
+- 理由：提示叫使用者按 push，push 卻只做一半，使用者照做完還是卡住，也不知道還差什麼。這是 D148 那面牆的最後一塊。
+- 用中文介面建的 project：Jira 給預設的四個 status 取了翻譯過的名字（KAN 是待辦事項、進行中、審核中、完成），`/project/{key}/statuses` 回的是這些名字，另外帶 `untranslatedName`（To Do、In Progress、In Review、Done）。push 讀的 `/workflows` 回的是沒翻譯的原名，所以 To Do 站照名字就對上待辦事項，不會再建一個英文的 To Do（2026-12-04 對 KAN 查過兩支 API）。設定頁的下拉照樣顯示翻譯過的名字。
+- 代價：team-managed project 裡 task 的 issue type 用的不是同一個 workflow 時，新建的 status 只加進 item 那個 workflow，task 那邊還是要手動選。KAN 與 MID 都是所有 issue type 共用一個 workflow（D59）。
+- 實測：`pnpm test` 899 條、`pnpm check` 0 error。core 的 push 測試加上 task 的分類；jira-cloud 多兩條假 Jira 的測試：真的 push 時，照名字對上的站與 task 都拿到 key、站與 task 同名的 In Review 只建一次、task 才有的 Manual 也建；預覽不動 Jira，只回報要加的名字與已經對得上的 key。還沒在真的 KAN 上按過，要等作者那台裝了新版再按一次確認。
+- 重新檢視：有 team-managed project 的 task 用另一個 workflow 時。
+
+## D150 Done 欄可以清空，清掉的卡記在 store
+
+- 背景：plan 待釐清 15。2026-12-04 作者要 Done 欄有一顆按鈕把卡清掉、清之前要確認，不限張數；他也提了虛擬滾動。
+- 決定：
+  - `roles.done` 那一欄的標題旁有一顆橡皮擦，按下去跳確認框，確認後那欄現在的卡全部離開看板。卡留在 tracker，誰的看板都不列（清的是大家共用的看板，跟移動卡片一樣，登入的人都能按）。欄底寫「N cleared」，旁邊的 Show 把清掉的全部帶回來。使用者 MCP 有同一件事：`clear_done`，`show: true` 是帶回來（D57）；`list_board` 也不列清掉的卡，多回一個 `cleared`。
+  - 清掉的 ref 存在 store 的設定文件 `board`（`{ cleared: [...] }`），用現成的 `latestSettings`／`saveSettings`，五個 store plugin 都不用改。每次清空都用「Done 現在有哪些卡」整個換掉，所以清單不會比 Done 欄還長；兩個人同時按會 409，重讀再存一次，最多試三次，因為兩邊要的是同一件事。
+  - 看板每次讀都多讀一次 `board` 文件，跟其他 store 的讀取同時打。只有還在 Done 而且在清單上的卡不列；清掉之後被拖出 Done 的卡，在別欄照常出現。
+  - 不限張數，不做虛擬滾動：看板慢的是每 5 秒把 Done 的卡從 tracker 撈回來，不是畫卡片。虛擬滾動只省後者，又要跟拖拉的放置位置、跨欄拖拉打架。
+- 代價：清掉之後被拖出 Done、又回到 Done 的卡，下次清空或 Show 之前還是藏著。看板沒有「哪幾張被清掉」的清單，只有張數與全部帶回來。
+- 實測：core 多 4 條（清空後 Done 不列而別欄照舊、之後才完成的照常出現、Show 全部回來、清掉後拖出 Done 的在別欄出現、搶輸一次會重存、流程沒有 done 回錯）；server 多 1 條（MCP 的 `clear_done` 清空與 `show`，`list_board` 回 `cleared`）；E2E 多一條主路徑（API 建卡移到 Done，看板上按 Clear Done、確認，卡不見、欄底有「cleared」，重新整理後還是不見，按 Show 回來）。
+- 重新檢視：有人要只帶回其中幾張時；一欄真的有幾百張、看板或拖拉變慢時（那時先看 tracker 那邊少撈，再看虛擬滾動）。

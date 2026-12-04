@@ -148,6 +148,7 @@ describe('listBoard', () => {
           ),
       }),
       storeStub({
+        latestSettings: () => Promise.resolve(undefined),
         liveRuns: () => Promise.resolve([]),
         isPaused: () => Promise.resolve(false),
         latestRunsEndedIn: () => Promise.resolve([]),
@@ -177,6 +178,7 @@ describe('listBoard', () => {
           ),
       }),
       storeStub({
+        latestSettings: () => Promise.resolve(undefined),
         isPaused: () => Promise.resolve(false),
         latestRunsEndedIn: () => Promise.resolve([]),
         liveRuns: () =>
@@ -221,6 +223,7 @@ describe('listBoard', () => {
           ),
       }),
       storeStub({
+        latestSettings: () => Promise.resolve(undefined),
         isPaused: () => Promise.resolve(false),
         latestRunsEndedIn: () => Promise.resolve([]),
         // X-1 is claimed but not moved yet; X-3 was moved on and its Run is not finished yet.
@@ -251,6 +254,7 @@ describe('listBoard', () => {
     const board = await listBoard(
       trackerStub({ list: () => Promise.resolve([]) }),
       storeStub({
+        latestSettings: () => Promise.resolve(undefined),
         liveRuns: () => Promise.resolve([]),
         isPaused: () => Promise.resolve(false),
         latestRunsEndedIn: () => Promise.resolve([]),

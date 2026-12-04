@@ -391,8 +391,8 @@ async function save(): Promise<void> {
             :title="f.message"
           >
             <template v-if="f.fix" #description>
-              <span class="flex items-center gap-2">
-                <code class="font-mono text-xs">{{ f.fix }}</code>
+              <span class="flex items-start gap-2">
+                <code class="min-w-0 flex-1 font-mono text-xs break-all">{{ f.fix }}</code>
                 <UButton
                   icon="i-lucide-copy"
                   aria-label="Copy"

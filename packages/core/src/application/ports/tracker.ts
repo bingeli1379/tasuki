@@ -60,17 +60,22 @@ export interface Heartbeat {
 }
 
 // A station as pushed to the tracker's own statuses (D135): key when it has one already.
+// A station (kind item) or a task status (kind task) to give a status of the tracker's own.
 export interface StationToPush {
+  kind: Kind
   id: string
   name: string
   key?: string
   category: 'todo' | 'in-progress' | 'done'
 }
 
-// What pushing the stations does, or did: the statuses added, keyed once they exist; the
-// tracker's statuses no station has, which stay; whether its board shows them in order.
+// What pushing does, or did: the statuses added, one per name, keyed once they exist; the key
+// every station and task status ends up with, ones matched by name included, so the flow can
+// take them all; the tracker's statuses nothing has, which stay; whether its board shows the
+// stations in order.
 export interface StatusPush {
-  added: { id: string; name: string; key?: string }[]
+  added: { name: string; key?: string }[]
+  keys: { kind: Kind; id: string; key: string }[]
   left: TrackerStatus[]
   // Unset on a preview.
   ordered?: boolean
@@ -80,6 +85,8 @@ export interface StatusPush {
 export interface Person {
   id: string
   name: string
+  // A picture of them a browser can load without signing in to the tracker.
+  avatar?: string
 }
 
 // Each call takes effect on its own; there is no transaction across calls (D47).

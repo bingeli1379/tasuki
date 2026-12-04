@@ -17,7 +17,8 @@
 
 ## 刻意不做
 
-- engine 內建任何 git、GitHub、GitLab 功能，包含自動開 MR（見 workspace-and-git.md）。
+- engine 內建任何 git、GitHub、GitLab 功能，包含自動開 MR（見 workspace-and-git.md）。GitHub Issues、GitLab Issues 的 tracker plugin 不算：它們只讀寫 issue，不碰 repo 與 MR（D146）。
+- sqlite tracker 的看板不往完整的 tracker 長。它是不用 Jira 也能試用的入口，也是開發時的場地，做到能走完整條流程就停（D146）。
 
 ## 還沒決定要不要做
 
@@ -27,6 +28,8 @@
 - sqlite 模式的指派與使用者系統。
 - Jira Data Center 的 tracker。plugin 機制出來後，也可以由第三方提供。
 - webhook 驅動端（待釐清 10）。
+- 卡片就緒檢查：refine 時讓 agent 先看卡片夠不夠清楚，不夠就列問題送 `needs-answers`。先只調 split 的預設 prompt（不清楚就先問、不硬拆）；成效數據顯示 split 常常跑到一半才停下來問時，再用流程設定多開一站，應該不用寫程式（D146）。
+- 成效數據：每種卡一次過的比例、rework 幾次、每張花多少 token，用來回答哪種卡適合丟給 engine（D146）。
 
 ## 切片
 
@@ -84,7 +87,13 @@
 | T7 | 從 Jira 補站：Workflow 頁一鍵把沒對到任何一站的 Jira status 各補一站，照 Jira 看板欄位的順序；流程多一個角色 `unmapped`：沒對到的卡放哪一站，預設跟新卡一樣（已完成，D134） | Jira 有 4 個 status、tasuki 只對到 3 個，沒對到的卡出現在 To Do；按一下補成 4 站，存檔後卡跑到新的那一欄 |
 | T8 | 把站推到 Jira：team-managed 的 project 照 tasuki 的站補上 status 與轉移，先預覽要人確認，看板欄位用內部 API 排成站的順序、排完重讀確認，排不好就列出順序請人自己拖；沒有站用到的 status 只列出來，Jira 的公開 API 刪不掉（已完成，D135） | tasuki 多一站 AI Review，按一下 Jira 多一個 status，看板順序跟 tasuki 一樣，卡片拖得過去 |
 | T9 | 看板依人篩選：看板上方選要看誰的卡，可多選，含 Unassigned，預設全部，選擇存在瀏覽器；跟 engine 接誰的卡分開；使用者 MCP 的 `list_board` 一樣能篩（已完成，D144） | Tracker 頁設了 assignee，看板照樣列全部；只選 Unassigned 時只剩沒指派的；重新整理之後選擇還在 |
-| S14 | 對外發佈：每個 AGPL 套件的 tarball 帶上 `LICENSE`、README 加授權段落（D138）、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97） | 在一台乾淨的機器上從 npm 與 registry 裝起來，照 README 跑得起來 |
+| PL1 | 官方 plugin 要用再裝：CLI 只帶 `sqlite`、`jira-cloud`、`claude-cli`、`codex-cli`、`auth-builtin`、`auth-http`，`postgres` 與之後的官方 plugin 移出 CLI 的依賴；所有 plugin 的 `@tasuki/core` 改成 `peerDependencies`（D96 對第三方的同一條，class 才對得上 `instanceof`）；新指令 `tasuki plugin add <套件>`，裝進這台 instance 的家目錄（跟其他指令找 config 的規則一樣：`--config` 的資料夾，沒帶就是 `TASUKI_DATA_DIR` 或 `~/.tasuki`，D112），沒有 `package.json` 就建；Store、Tracker 頁列出沒裝的官方 plugin，選了給安裝指令，跟 Agents 頁偵測 CLI 一樣；plugins.md、architecture.md 的內建清單一起改（已完成，D146） | 乾淨安裝的 CLI 沒有 `pg`；`tasuki plugin add @tasuki/postgres` 之後 Store 頁換得到 Postgres；同一台機器兩個家目錄，裝在其中一個，另一個的 Store 頁顯示沒裝 |
+| PL2 | GitHub Issues tracker（官方 plugin）：跟 Jira 最不像的 tracker，用來驗 TrackerPort 有沒有偷藏 Jira 的假設，上線前改 port 還不用顧兼容；status、task、依賴怎麼對見待釐清 17（D146） | Tracker 頁接上一個 GitHub repo，建卡、拖卡、split 拆出 task，GitHub 上看得到；通過 tracker 契約 |
+| PL3 | GitLab Issues tracker（官方 plugin）（D146） | 同 PL2，對 GitLab project |
+| PL4 | MySQL tracker 與 store（官方 plugin），跟 postgres 一樣兩個角色，通過 tracker 與 store 契約（已完成），讀到 `MYSQL_URL` 才跑契約測試（同 D130）（D146） | Store 頁換成 MySQL，帳號與設定存在 MySQL；Tracker 頁選 MySQL，新增的卡重新整理後還在 |
+| PL5 | SQL Server tracker 與 store（官方 plugin），兩個角色（已完成），讀到 `MSSQL_URL` 才跑契約測試（D146） | Store 頁換成 SQL Server，帳號與設定存在 SQL Server；Tracker 頁選 SQL Server，新增的卡重新整理後還在 |
+| PL6 | MongoDB tracker 與 store（官方 plugin），兩個角色（已完成），讀到 `MONGODB_URL` 才跑契約測試；lease 與 D104 的 compare-and-set 用單一文件的原子操作，跨文件的 transaction 要 replica set，連單機時 Store 頁存檔先連一次就要講清楚（D146） | Store 頁換成 MongoDB，帳號與設定存在 MongoDB；Tracker 頁選 MongoDB，新增的卡重新整理後還在；連到沒開 replica set 的 MongoDB 時看得到原因 |
+| S14 | 對外發佈：每個 AGPL 套件的 tarball 帶上 `LICENSE`、README 加授權段落（D138）、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建與官方 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97）。版本：所有套件從 `0.0.0` 一起改成 `1.0.0`，彼此的依賴與 peer 範圍跟著改；先發 beta（`1.0.0-beta.N`，npm 的 dist-tag `beta`，image 的 tag 也是 beta，`latest` 不動），作者用過、沒問題才發 `1.0.0` 到 `latest`（D147） | 在一台乾淨的機器上從 npm（`@beta`）與 registry 裝起來，照 README 跑得起來，`tasuki plugin add` 裝得到同一版的官方 plugin；`npm i -g` 不帶 tag 時還裝不到 beta |
 
 S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整。調整照 S7e 的方式插成切片，全部定了才進 S14（D97）。所有對外發佈的事只放在 S14，前面的切片做到本機裝得起來為止。
 
@@ -113,19 +122,24 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 1. （已定，D136）規則 schema 的最終欄位：`id`、`watch`、`claim`、`agent`、`dispatch`、`maxAttempts`、`outcomes`、`prompt`、`session`，跟 config-and-rules.md 一致，其他欄位存檔時拒絕。
 2. （已定，D61）Jira 上 comment 的 author、kind：agent 與 engine 的 comment 帶 comment property 加一行看得見的標記，沒有 property 的是人寫的。
 3. （已定，D38）`attempt` 的歸零規則：只有 `abandoned` 之後累計，`max_attempts` 也記成一筆 Run，人拉回來就從 1 重算。
-4. item 層的成本上限怎麼算、放哪裡。
+4. item 層的成本上限怎麼算、放哪裡。等成效數據（還沒決定要不要做）有了再定，現在沒有數字可以依據（作者 2026-12-04）。
 5. （已定，D57）sqlite 模式下，互動式 agent（refine 階段）怎麼寫回 tracker：engine 在 `/mcp` 提供綁使用者身分的 MCP，Claude Code 與 Codex 都能接。
 6. （已定，D30、D76）splitter 遇到 item 底下已經有 task 時的冪等準則：engine 不判斷，預設 prompt 叫 agent 保留現有的 task、只補缺的。
 7. （已定，D137）Run 記 agent 的 process group 與電腦名稱，engine 啟動時把上一個 engine 留下的結束掉。
 8. （已定）UI 的細節範圍：kanban 直接改 status（S2）；task 在 `split-review` 能改 title、body 與刪除，blockedBy 不能改（D70）。
 9. （已定，D138）license：主體 AGPLv3，`@tasuki/core` 與 `@tasuki/testkit` 用 Apache-2.0，外部貢獻要同意可重新授權。
-10. webhook 驅動端。
+10. webhook 驅動端。webhook 只是外部系統打 tasuki 的一支 API，測試時自己送請求就能模擬，跟測假 Jira 一樣；限制在真的 Jira Cloud 打不到本機，要公開網址或 tunnel 才收得到。換到的是比 poll 快、對 Jira 的請求少，poll 照樣要留著補漏掉的事件（作者 2026-12-04）。
 11. （已定，D69）不變量 3：Run 結束（`cancelled` 除外）或被 `abandoned` 時，engine 把殘留的 `in-progress` task 送回 `to-do`，每張留一則原因。
 12. （已定，D70，D74 改）engine 與 agent 不重開 `done` 的 task。人可以改回 `to-do` 或 `manual`，但只在 item 沒有存活的 Run 時。
 13. （不做，D136）config 的 JSON Schema：config 檔只剩 `server`、`store`、`auth`、`dataDir`、`version`，其他設定都在 store、由各頁的表單描述，寫 schema 換不到什麼。
-14. config 與 Jira 的 workflow 不同步。sqlite 的 status 完全由 config 決定，改 config 就生效；Jira 的 status、轉移、issue type 在 Jira 那邊，config 改了 Jira 不會跟著變。`doctor` 已經會列出 workflow 不允許的轉移，與沒有放進任何一欄的 status（D95）；還沒做的是下面的代為去改與欄位順序。方向：`init` 或 `doctor` 發現對不上時，問使用者要不要代為去改 Jira。改的是別人的 Jira workflow，按下去之前要讓使用者清楚看到會改哪些 status 與轉移、確定他知道自己在做什麼（作者 2026-11-23）；tracker 搬進設定頁之後（W6b），這個入口也跟著搬過去。補 status 與排看板已在 T8 做完（D135），刪 status 公開 API 做不到，維持請人在 Jira 刪；`init` 與 `doctor` 發現對不上時的提示還沒做。team-managed 的 workflow 可以用 `POST /workflows/update` 改，S2 設定 KAN 時用過（D59）。Jira 看板的欄位也要一起檢查：`doctor` 用公開的 `GET /rest/agile/1.0/board/{id}/configuration` 比對，tasuki 用到的 status 沒有出現在任何一欄就警告（那些卡片在 Jira 看板上會看不到），欄位順序跟 state-machine.md 不同也提示。公開 API 不能改看板欄位，所以順序對不上時問使用者要不要「試著」自動排：用 Jira 網頁自己用的內部 API `PUT /rest/greenhopper/1.0/rapidviewconfig/columns`（2026-11-20 在 KAN 的 team-managed 看板上試過，回 500 但順序已經存進去），排完重讀一次確認；失敗或結果不對，就退回列出正確順序請使用者自己拖。內部 API 沒有文件、隨時會變，不能當成唯一的路。
+14. config 與 Jira 的 workflow 不同步。sqlite 的 status 完全由 config 決定，改 config 就生效；Jira 的 status、轉移、issue type 在 Jira 那邊，config 改了 Jira 不會跟著變。`doctor` 已經會列出 workflow 不允許的轉移，與沒有放進任何一欄的 status（D95）；還沒做的是下面的代為去改與欄位順序。方向：`init` 或 `doctor` 發現對不上時，問使用者要不要代為去改 Jira。改的是別人的 Jira workflow，按下去之前要讓使用者清楚看到會改哪些 status 與轉移、確定他知道自己在做什麼（作者 2026-11-23）；tracker 搬進設定頁之後（W6b），這個入口也跟著搬過去。補 status 與排看板已在 T8 做完（D135），刪 status 公開 API 做不到，維持請人在 Jira 刪；`init` 與 `doctor` 發現對不上時的提示還沒做。team-managed 的 workflow 可以用 `POST /workflows/update` 改，S2 設定 KAN 時用過（D59）。Jira 看板的欄位也要一起檢查：`doctor` 用公開的 `GET /rest/agile/1.0/board/{id}/configuration` 比對，tasuki 用到的 status 沒有出現在任何一欄就警告（那些卡片在 Jira 看板上會看不到），欄位順序跟 state-machine.md 不同也提示。公開 API 不能改看板欄位，所以順序對不上時問使用者要不要「試著」自動排：用 Jira 網頁自己用的內部 API `PUT /rest/greenhopper/1.0/rapidviewconfig/columns`（2026-11-20 在 KAN 的 team-managed 看板上試過，回 500 但順序已經存進去），排完重讀一次確認；失敗或結果不對，就退回列出正確順序請使用者自己拖。內部 API 沒有文件、隨時會變，不能當成唯一的路。 作者 2026-12-04 同意做：`init` 與 `doctor` 發現對不上時提示，可以從 Workflow 頁一鍵推過去（T8）。
 
-15. 看板大量 item 的效能：Done 欄只會越來越長，看板與 `list_board` 目前整包讀回、沒有虛擬滾動，卡片又能拖拉。要不要分頁、收合或虛擬滾動，還沒定（S9c 討論時提出）。
+15. （已定，D150）看板大量 item 的效能：Done 欄有一顆清空，清掉的卡記在 store 的 `board` 文件，看板不列，按 Show 全部回來。不限張數，也不做虛擬滾動：慢的是每次重讀把 Done 的卡從 tracker 撈回來，不是畫卡片；一欄真的有幾百張、拖拉跟著卡時再看。Jira 看板有 sprint 時，sprint 結束的卡本來就不會出現（D140）。
+
+16. （已定，D146）MySQL、SQL Server、MongoDB 跟 postgres 一樣，tracker 與 store 兩個角色都提供，不接 Jira 時看板的資料也能放在那裡。
+17. GitHub Issues 本身沒有 workflow status：站要對到 Projects 的 Status 欄位還是 label、task 用 sub-issue、依賴用 issue dependencies，API 都還沒查（D146）。GitLab 的 scoped label 與 board 一樣待查。 作者還沒想過，PL2 動工前再定。
+18. （已定，D146）container 部署帶非內建的 plugin：使用者自己 `FROM` tasuki 的 image，再 `tasuki plugin add`。
+19. （已定，D147）beta 不算「已經上線」：beta 期間 config、DB schema、API、MCP tool 照舊直接改，不寫轉換，beta 的使用者升版自己重來。
 
 ## 待驗證（動手前對現行文件確認）
 
