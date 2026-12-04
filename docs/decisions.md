@@ -1680,3 +1680,13 @@
 - 實測：`pnpm check` 0 error；core 的看板那條改成驗「engine 只接 eli 時看板照樣列全部」與四種篩法；server 多 2 條（REST 的 query、MCP 的參數各自篩出一樣的結果）。sqlite 沒有人可以指派，下拉不會出現，所以沒有 E2E，跟 D133 一樣；Jira 上的畫面還沒在瀏覽器試。
 - 重新檢視：要把篩選跟著網址分享給別人時；有人要「只看指派給我的」而 tracker 認不出登入的是誰時。
 
+## D145 `pnpm test` 與 `pnpm e2e` 不打真的 Jira，另開 `test:jira` 與 `e2e:jira`
+
+- 背景：2026-12-04 作者問測試是不是不該打真環境。原本根目錄 `.env` 有 `JIRA_*`，`pnpm test` 就會跑 `jira-cloud` 打 KAN 的契約測試，`pnpm e2e` 也會跑 `jira` project（開跑前刪光 KAN 的 item，D83）。CI 沒有 `.env` 所以一直是 skip，壞的是本機：同一天量到 12 條打 KAN 的測試超過 5 秒，最慢 15 秒；`jira-cloud times (D140)` 那條沒設逾時，每次 4.7 到 6 秒，貼著 vitest 預設的 5 秒忽紅忽綠。
+- 決定：
+  - 打真 Jira 的測試除了 `.env` 的 `JIRA_*`，還要 `TASUKI_TEST_JIRA=1` 才跑。只有新的兩個指令會設：`pnpm test:jira` 跑 `jira-cloud` 的測試，`pnpm e2e:jira` 跑 E2E 的 `jira` project。
+  - 打真 Jira 的那組每條給 60 秒，跟 testkit 契約裡慢的那條一樣。
+  - 不全換成假的 Jira：契約測試驗的是假的寫不出來的行為，例如剛建的 issue 要幾秒才搜得到、workflow 准不准轉、看板內部 API 回 500 卻有存進去。假的只會照我們以為的回答，Jira 改了行為還是綠的。Jira 的邏輯本來就有假 Jira 的單元測試（篩選、sprint、doctor、只讀一次）。
+  - postgres 的契約測試照舊：讀到 `POSTGRES_URL` 就跑，打的是本機的 container，又快又不會被別人動到（D130）。
+- 實測：`pnpm test` 55 個檔、666 條全過，2.6 秒，沒有碰 KAN（原本兩分多鐘）。`pnpm test:jira` 66 條全過，185 秒，`jira-cloud times (D140)` 不再逾時。`pnpm e2e` 33 條全過，沒有 `jira` project。同一天也把 KAN 看板缺的 9 欄用看板的內部 API 補上（Triage、Ready to Split、Splitting、Needs Answers、Split Review、Manual、AI Review、Ready to Rework、Blocked），`doctor` 那條契約測試才不再報看板沒放的 status。
+- 重新檢視：CI 要定期驗 Jira 時（另開一個排程 job 帶 secret 跑 `test:jira`）；假 Jira 的單元測試跟契約測試的結果對不上時。

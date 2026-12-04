@@ -10,6 +10,8 @@
     "format": "vp fmt",
     "test": "vp test",
     "e2e": "pnpm --filter @tasuki/web e2e",
+    "test:jira": "TASUKI_TEST_JIRA=1 vp test run packages/jira-cloud",
+    "e2e:jira": "TASUKI_TEST_JIRA=1 pnpm --filter @tasuki/web e2e --project jira",
     "prepare": "vp config --no-agent",
     "verify:plugin-example": "vp run -r build && node scripts/verify-plugin-example.ts",
     "verify:cli-install": "vp run -r build && node scripts/verify-cli-install.ts"
