@@ -1526,7 +1526,7 @@
 
 - 背景：作者 2026-12-03 想在金店的 Jira project 上用 tasuki 跑自己的卡，別人照原本的方式工作。Jira tracker 讀整個 project，別人在 In Progress 的卡會被 execute 認領。作者有兩種用法：一個 tasuki 大家一起用（不篩），或只有自己用 tasuki（只接自己的）。
 - 決定（修改 D66 的「一個 project 只有一個心跳」）：
-  - TrackerPort 多一個選用的 `assignee`。設了之後 engine 認領、接回、dispatch 讀 item 時只看指派給他的；看板列他的與沒指派的，切「Everyone's」看全部。task 不篩，跟著它的 item 走。沒設跟原本一樣。
+  - TrackerPort 多一個選用的 `assignee`。設了之後 engine 認領、接回、dispatch 讀 item 時只看指派給他的；看板列他的與沒指派的，切「Everyone's」看全部。看板這一半已被 D144 推翻。task 不篩，跟著它的 item 走。沒設跟原本一樣。
   - 新建的 item 不指派。要讓 engine 接，就在詳情頁或使用者 MCP（`assign_item`、`list_people`）指派給那個人。tracker 有 `assign` 與 `people` 才有這個功能，sqlite 與 postgres 沒有。
   - Run 跑到一半，item 被改指派給別人或沒人，跟被移走一樣是 soft cancel，原因記成 `moved`，不自動接回。
   - 心跳帶它接誰的 item，每個 assignee 寫在自己的地方（Jira 是 `tasuki.heartbeat.<accountId>`，沒設的是 `tasuki.heartbeat`）。兩個 engine 會搶同一批 item 才擋：其中一個沒設，或兩個設同一個人。判斷在 core，tracker 只負責讀寫。
@@ -1643,4 +1643,40 @@
 - 影響：還沒上線，不搬資料（CLAUDE.md）。之前落在 `public`（或連線字串指的 schema）的 postgres store，升級後讀的是 `tasuki` 裡的新表；要沿用就把 `schema` 設回原本那個。
 - 實測：postgres 71 條全過，多一條：給一個不存在的 schema 時建出來、表放進去，省略時落在 `tasuki`。tracker 借 store 連線的那條改成借 schema。server 與 cli 258 條全過。撞 port 用打包後的版本試過：背景一顆在跑時前景再 `tasuki start`，印出「already running on ~/.tasuki (pid 26389): open http://127.0.0.1:8787, or tasuki stop first」、exit 1，背景那顆照常活著。
 - 重新檢視：有人要 tasuki 的表跟別的 schema 共用時；要在啟動時就擋同一個 `dataDir` 的第二顆時。
+
+## D142 Workflow 頁列出啟動時印的 tracker 檢查
+
+- 背景：2026-12-04 作者在 terminal 看到「board "KAN board" has no column for task status manual (10012)」，打開設定頁卻什麼都沒有。D95 讓第 8 條與 tracker 沒有的 status 只在啟動時印出來，理由是要到設定頁改，但設定頁看不到這些。Agents 頁早就會自己跑 agent 的檢查（D119），tracker 這邊沒有對應的。
+- 決定：
+  - 新增 `GET /api/flow/check`，跑的跟啟動時同一個 `trackerChecks`（tracker 沒有的 status、workflow 不允許的轉移、Jira 看板沒放的 status），權限跟讀流程一樣（D91）。不進使用者 MCP，跟流程設定一樣。
+  - Workflow 頁打開時呼叫一次，結果列在最上面；Push 改了 tracker 之後再呼叫一次。檢查的是存好的流程，不是表單上還沒存的。
+  - 同一天作者也提到 Tracker 頁每次打開都要按 Look up，下拉才顯示名字，不然只看到 `10000` 這種 id。改成存過的 tracker（有 `version`）打開時自動查一次；還沒存過的照舊等人填完再按，免得一打開就跳查不到的錯。
+  - 放 Workflow 頁不放 Tracker 頁：這些都是流程對不上 tracker，要在 Workflow 頁換對應的 status 或 Push。不放看板頂端：Jira 每個看板都要讀一次 configuration，不能跟著每輪 poll 跑。
+- 實測：`pnpm check` 0 error；server 多 1 條（`/api/flow/check` 回 tracker 的 `doctor` 結果並帶上 `where`），權限那條多驗 member 拿到 403；E2E sqlite 的 settings 12 條全過。`pnpm test` 只有 jira 的 doctor 那條失敗，main 上一樣：KAN board 現在有 9 個 status 沒放進任何一欄。Jira 上的畫面（警告列在 Workflow 頁、Tracker 頁自動查）還沒在瀏覽器試，作者的 engine 正接著 KAN（D66）。
+- 重新檢視：看板也需要讓不能改流程的人看到這些時；檢查要跟著表單上還沒存的草稿即時跑時。
+
+## D143 jira-cloud 的 status 與看板欄位在啟動路上只讀一次
+
+- 背景：2026-12-04 作者覺得 `tasuki start` 又變慢了。量 `doctor`：14 支 Jira 請求全部排隊打，約 4.4 秒。`project/{key}/statuses`、看板列表、看板設定各打了三次：`listStatuses('item')`、`listStatuses('task')` 各讀一次，`doctor` 檢查看板欄位時又讀一次。`start` 在 `trackerChecks` 之前自己還先跑一次 `unmatchedStatuses`，同一組再多一輪。上一次啟動變慢是 claude 的 plugin 抓取擋住啟動（f5535f8），同一類問題。
+- 決定：
+  - jira-cloud 的 `layout()` 一次讀 status、看板列表、每個看板的欄位，status 與看板列表同時打，各看板的設定也同時打。結果連同還在跑的 promise 一起留 10 秒，`listStatuses` 與 `doctor` 共用；讀失敗就不留。`pushStatuses` 寫完丟掉，下次重讀。
+  - 10 秒不是更久：人在 Jira 拖完欄位再打開 Workflow 頁，要看得到新的結果。跟 `activeSprints` 留一分鐘一樣用 `ctx.clock` 算。
+  - `doctor` 的兩支 `POST /workflows`（item 與 task）同時打。
+  - `listStatuses` 改成也讀第一個以外的看板設定（`doctor` 本來就要），排序照舊只看第一個看板。
+  - 防回歸：jira-cloud 多一組假 Jira 的測試，照啟動的順序呼叫 `listStatuses('item')`、`listStatuses('task')`、`doctor`，斷言沒有任何一支請求打兩次，再斷言過 10 秒會重讀。專案 CLAUDE.md 的慣例多一條：啟動路上的新讀取要接到共用的那份上，並加進這組測試。
+- 實測：作者的 `~/.tasuki`（KAN）跑 `doctor` 兩次，14 支變 7 支，約 4.4 秒變 1.8～2.0 秒，結果一樣是 0 error 0 warning。假 Jira 的測試在舊的 `tracker.ts` 上會紅，列出重複的 statuses、看板列表、看板設定；新的上面兩條都過。jira-cloud 其他測試照舊，只有打真 KAN 的 doctor 那條紅，main 上一樣（D142）。`start` 本身沒量：作者的 engine 沒在跑，起一顆會照他的規則認領 KAN 的卡。
+- 重新檢視：10 秒讓人看到舊的結果時；第一輪 poll 本身變成啟動最慢的一段時。
+
+## D144 看板列誰的卡由看的人選，跟 engine 接誰的卡分開
+
+- 背景：2026-12-04 作者問「Only items assigned to」要不要多選、能不能放到外面。問清楚之後，他要的是在看板上篩人，不是常換 engine 幫誰做事。D133 把兩件事綁在同一格：engine 只接某人的卡時，看板也預設只列他的與沒指派的，另外給一個「Everyone's」開關。
+- 決定：
+  - 兩件事拆開。Tracker 頁的 `assignee` 只決定 engine 認領、接回誰的卡，不再影響看板。
+  - 看板上方多一個選人的下拉，tracker 有人可以指派時才出現。選項是 Unassigned 與 tracker 上的每個人，可以多選；什麼都沒選就是全部，這也是預設。「Everyone's」開關拿掉。
+  - 選擇存在瀏覽器的 localStorage（`tasuki-board-people`），每個人、每台瀏覽器各自的。存的人已經不在 tracker 上時當作沒選，免得卡片被一個點不掉的選項藏起來。
+  - 人員清單只在進看板與 Tracker 頁存檔後讀，不跟著每 5 秒的看板重讀（D143 同一類的坑）。
+  - core 的 `listBoard` 收 `BoardFilter`（`people`、`unassigned`），沒給就全部。REST 是 `GET /api/board?person=<id>&person=<id>&unassigned=1`，使用者 MCP 的 `list_board` 換成 `people` 與 `unassigned` 兩個參數，同一個 use case（D57）。`Board.assignee` 留著，看板用它決定哪些卡要標名字。
+- 理由：engine 的範圍改了會影響誰的卡被 agent 拿去做，看板想看誰只是畫面。綁在一起時，人只想看一眼別人的卡，也得動到 engine 的設定。
+- 實測：`pnpm check` 0 error；core 的看板那條改成驗「engine 只接 eli 時看板照樣列全部」與四種篩法；server 多 2 條（REST 的 query、MCP 的參數各自篩出一樣的結果）。sqlite 沒有人可以指派，下拉不會出現，所以沒有 E2E，跟 D133 一樣；Jira 上的畫面還沒在瀏覽器試。
+- 重新檢視：要把篩選跟著網址分享給別人時；有人要「只看指派給我的」而 tracker 認不出登入的是誰時。
 

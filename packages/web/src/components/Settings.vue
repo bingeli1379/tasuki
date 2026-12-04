@@ -77,6 +77,12 @@ interface FlowResponse {
   canPush?: boolean
 }
 
+// What the start prints about the saved flow against the tracker (D95, D142).
+interface TrackerFinding {
+  level: 'error' | 'warning'
+  message: string
+}
+
 // What pushing the stations does to the tracker, or did (D135).
 interface StatusPush {
   added: { id: string; name: string; key?: string }[]
@@ -109,6 +115,8 @@ const outcomeLabel = (name: string): string =>
 const NONE = '_'
 
 const loaded = ref<FlowResponse>()
+// Undefined while the tracker is being checked.
+const findings = ref<TrackerFinding[]>()
 const error = ref('')
 // Each agent's skills, for the prompt box to complete (D126). Empty when they cannot be read:
 // the box still takes any text.
@@ -234,6 +242,15 @@ async function load(): Promise<void> {
   }
 }
 
+async function check(): Promise<void> {
+  findings.value = undefined
+  try {
+    findings.value = (await call<{ findings: TrackerFinding[] }>('/api/flow/check')).findings
+  } catch (e) {
+    findings.value = [{ level: 'error', message: messageOf(e) }]
+  }
+}
+
 watch(open, (isOpen) => {
   if (!isOpen) return
   // What was loaded last time could be stale; show nothing until this load answers.
@@ -241,6 +258,7 @@ watch(open, (isOpen) => {
   error.value = ''
   view.value = 'form'
   void load()
+  void check()
 })
 
 async function showHistory(): Promise<void> {
@@ -429,6 +447,7 @@ async function push(): Promise<void> {
     const fresh = await call<FlowResponse>('/api/flow')
     if (loaded.value) loaded.value.trackerStatuses = fresh.trackerStatuses
     pushing.value = undefined
+    void check()
     toast.add({
       title: `Added ${done.added.length} to the tracker. Save the workflow to keep them.`,
       color: 'success',
@@ -592,6 +611,23 @@ function dropOutcome(rule: RuleDraft, name: string): void {
           :title="`Version ${restored} is in the form`"
           description="Save to make it the one in use, as a new version."
         />
+        <section
+          v-if="findings === undefined || findings.length > 0"
+          aria-label="Tracker check"
+          class="flex flex-col gap-2"
+        >
+          <p v-if="findings === undefined" class="flex items-center gap-2 text-sm text-muted">
+            <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+            Checking the saved settings against the tracker…
+          </p>
+          <UAlert
+            v-for="(f, i) in findings"
+            :key="i"
+            :color="f.level === 'error' ? 'error' : 'warning'"
+            variant="subtle"
+            :title="f.message"
+          />
+        </section>
         <section aria-label="Statuses" class="flex flex-col gap-3">
           <h3 class="font-semibold text-highlighted">Statuses</h3>
           <p class="text-sm text-muted">

@@ -66,17 +66,20 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
         'that has tasks, how many are done out of how many, and `holdLabel`: an item with it ' +
         'among its labels is on hold, and no agent starts on it; and `paused`: while true the ' +
         'engine starts no agent on any item. ' +
-        "With `assignee` set, the engine takes only that person's items, and the board lists " +
-        'theirs and the unassigned ones; `everyone` lists all. ' +
+        "With `assignee` set, the engine takes only that person's items; it does not narrow " +
+        'what is listed. Everyone’s items are listed unless `people` or `unassigned` is given: ' +
+        "then only those people's (ids as `assignee` holds them) and, with `unassigned`, the " +
+        'ones nobody has. ' +
         'Items created a few seconds ago may not be listed yet when the tracker is Jira.',
       inputSchema: {
-        everyone: z
-          .boolean()
+        people: z
+          .array(z.string())
           .optional()
-          .describe("List everyone's items, not only the assignee's and the unassigned"),
+          .describe("Only these people's items, by the tracker's id for them"),
+        unassigned: z.boolean().optional().describe('Also the items nobody is assigned to'),
       },
     },
-    async ({ everyone }) =>
+    async ({ people, unassigned }) =>
       json(
         await listBoard(
           tracker,
@@ -85,7 +88,9 @@ export function createMcpServer({ tracker, store, flow, approvals, actor }: McpD
           statuses.mapped('task'),
           rules,
           holdLabel,
-          everyone ?? false,
+          people === undefined && unassigned === undefined
+            ? undefined
+            : { people: people ?? [], unassigned: unassigned ?? false },
         ),
       ),
   )

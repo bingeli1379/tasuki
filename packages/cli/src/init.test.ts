@@ -1,5 +1,5 @@
 import { configFileIn, runDoctor } from '@tasuki/server'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -51,6 +51,7 @@ vi.spyOn(console, 'log').mockImplementation(() => {})
 describe('tasuki init', () => {
   afterEach(() => {
     delete process.env['TASUKI_DATA_DIR']
+    vi.unstubAllEnvs()
   })
 
   it('writes a config into the folder that doctor passes, the store, tracker and agents left to the board (D105, D132)', async () => {
@@ -64,6 +65,11 @@ describe('tasuki init', () => {
     expect(text).not.toContain('"tracker"')
     expect(text).not.toContain('"agents"')
     expect(text).not.toContain('"dataDir"')
+    // The agent picked is the claude CLI, which doctor runs: CI has none installed.
+    const bin = folder()
+    writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho 2.1.0\n')
+    chmodSync(join(bin, 'claude'), 0o755)
+    vi.stubEnv('PATH', `${bin}:${process.env['PATH'] ?? ''}`)
     expect(await runDoctor(undefined, clock)).toBe(0)
   })
 

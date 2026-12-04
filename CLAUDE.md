@@ -74,6 +74,7 @@
 - 不要把 Jira 或 sqlite 的細節漏進 domain 或 MCP tool 的名稱。
 - 檔案依概念命名（`work-unit.ts`、`run.ts`），不放 `types.ts`、`utils.ts` 這類依技術分類的雜物間。依賴只往內，`domain` 不 import `application`。
 - 相對路徑 import 不寫副檔名（D43）。
+- 啟動與每輪 poll 路上的每一支 tracker 請求，都會直接變成人在等的時間。同一份資料在同一段路上只讀一次，例如 jira-cloud 的 `layout()` 與 `activeSprints()`；彼此不相關的請求同時打。新增會在啟動時讀 tracker 的檢查或方法，接到已經共用的那份上，並把它加進 jira-cloud 測試「reads on the way to a start」的流程，重複的請求會在那裡變紅。這個坑踩過兩次（f5535f8、D143）。
 - tracker、store、runner、auth 都是 plugin。內建的與第三方走同一條載入路徑，不准內建的偷用 `core` 沒公開的東西（D44）。
 
 ## 設計取向

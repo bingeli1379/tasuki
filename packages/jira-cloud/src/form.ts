@@ -85,7 +85,7 @@ export const JIRA_FORM: OptionsForm = {
       narrows: true,
       placeholder: "Everyone's items",
       description:
-        'The engine takes only their items. The board shows theirs and the unassigned ones, everyone’s when asked.',
+        'The engine takes only their items. Whose cards the board shows is picked on the board.',
     },
   ],
   choices: lookUp,

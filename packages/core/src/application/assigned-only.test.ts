@@ -6,7 +6,7 @@ import { storeStub } from '../testing/store-stub'
 import { trackerStub } from '../testing/tracker-stub'
 import { assignedOnly } from './assigned-only'
 import { detectOverrides } from './use-cases/detect-overrides'
-import { listBoard } from './use-cases/list-board'
+import { listBoard, type BoardFilter } from './use-cases/list-board'
 
 const unit = (ref: string, over: Partial<WorkUnit> = {}): WorkUnit => ({
   ref,
@@ -54,8 +54,8 @@ describe('only one person’s items (D133)', () => {
     expect(await t.list('item', ['in-progress'])).toEqual([mine])
   })
 
-  it('the board shows theirs and the unassigned ones, everyone’s when asked', async () => {
-    const board = (t: ReturnType<typeof tracker>, everyone = false) =>
+  it('the board lists everyone’s unless the viewer picks whose (D144)', async () => {
+    const board = (t: ReturnType<typeof tracker>, filter?: BoardFilter) =>
       listBoard(
         t,
         storeStub({
@@ -70,15 +70,17 @@ describe('only one person’s items (D133)', () => {
         ['to-do'],
         [],
         'hold',
-        everyone,
+        filter,
       )
-    const filtered = await board(tracker('eli'))
-    expect(filtered.columns[0]?.items).toEqual([mine, nobodys])
-    expect(filtered.assignee).toBe('eli')
-    expect((await board(tracker('eli'), true)).columns[0]?.items).toEqual([mine, nobodys, amys])
-    const all = await board(tracker())
-    expect(all.columns[0]?.items).toEqual([mine, nobodys, amys])
-    expect(all.assignee).toBeUndefined()
+    // The engine taking only eli's items does not narrow what is shown.
+    const engineOnEli = await board(tracker('eli'))
+    expect(engineOnEli.columns[0]?.items).toEqual([mine, nobodys, amys])
+    expect(engineOnEli.assignee).toBe('eli')
+    const items = async (filter: BoardFilter) => (await board(tracker(), filter)).columns[0]?.items
+    expect(await items({ people: ['amy'], unassigned: false })).toEqual([amys])
+    expect(await items({ people: ['eli', 'amy'], unassigned: false })).toEqual([mine, amys])
+    expect(await items({ people: [], unassigned: true })).toEqual([nobodys])
+    expect(await items({ people: ['eli'], unassigned: true })).toEqual([mine, nobodys])
   })
 
   it('a Run on an item assigned to someone else is asked to wind down, as if moved', async () => {

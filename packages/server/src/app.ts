@@ -59,6 +59,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createAgentMcpServer } from './agent-mcp'
+import { trackerChecks } from './doctor'
 import { DEFAULT_FLOW, type LiveFlow } from './flow'
 import type { LiveInstance } from './instance'
 import type { StoreSettings } from './store-settings'
@@ -399,6 +400,15 @@ export function createApp({
       canPush: tracker.pushStatuses !== undefined,
     })
   })
+  // What the start prints about the saved flow against the tracker (D95), for the page where
+  // it is put right. Jira reads every board's configuration, so the page asks for it on its
+  // own rather than on every poll (D142).
+  app.get('/api/flow/check', async (c) => {
+    assertEditsFlow(c.var.actor)
+    return c.json({
+      findings: await trackerChecks(plainTracker, trackerSettings.current().plugin, flow),
+    })
+  })
   // Changes the tracker's workflow, someone else's system: an admin's, after a preview (D135).
   app.post('/api/flow/push', async (c) => {
     assertEditsInstance(c.var.actor)
@@ -583,7 +593,10 @@ export function createApp({
       flow.statuses.mapped('task'),
       rules,
       holdLabel,
-      c.req.query('everyone') === '1',
+      // ?person=<id> for each person picked, ?unassigned=1 for the ones nobody has (D144).
+      c.req.query('person') === undefined && c.req.query('unassigned') === undefined
+        ? undefined
+        : { people: c.req.queries('person') ?? [], unassigned: c.req.query('unassigned') === '1' },
     )
     return c.json({
       ...board,
