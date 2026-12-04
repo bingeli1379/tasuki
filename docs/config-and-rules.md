@@ -30,7 +30,9 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
       "email": "me@example.com",
       "apiToken": "…",                         // typed on the page, never shown again
       "project": "PROJ",
-      "issueTypes": { "item": "10009", "task": "10007" },   // ids, see D50
+      // ids, see D50. Any of items is an item, new ones are made as the first; task is the
+      // sub-task type new tasks are made as, any sub-task of an item is a task (D152).
+      "issueTypes": { "items": ["10009", "10010"], "task": "10007" },
       "dependencyLinkType": "10000"            // issue link type id, see D50
     }
   },

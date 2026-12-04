@@ -48,7 +48,7 @@ export async function resumeBlocked(
       target: item.ref,
       author: 'engine',
       kind: 'system',
-      body: `No task is manual any more. Moved ${named(item.status)} → ${named(rule.watch)} for rule \`${rule.id}\` to carry on.`,
+      body: `Moved ${named(item.status)} → ${named(rule.watch)}: no task is manual any more.`,
     })
     resumed.push(item.ref)
   }

@@ -220,7 +220,7 @@ async function removeComment(id: string): Promise<void> {
     )
     edits++
     confirmingComment.value = undefined
-    // Read again: the deletion left a line among the comments.
+    // Read again, as after any other change here.
     await load()
   } catch (e) {
     toast.add({ title: messageOf(e), color: 'error' })

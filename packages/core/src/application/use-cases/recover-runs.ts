@@ -61,7 +61,7 @@ export async function recoverRuns(
         author: 'engine',
         kind: 'system',
         body: back
-          ? `${runReport(rule.id, run.attempt)} the agent stopped answering. Moved ${named(rule.claim ?? rule.watch)} → ${named(rule.watch)} to try again.`
+          ? `Moved ${named(rule.claim ?? rule.watch)} → ${named(rule.watch)}: the agent stopped answering on attempt ${run.attempt} of \`${rule.id}\`.`
           : `${runReport(rule.id, run.attempt)} the agent stopped answering. The next round tries again.`,
       })
     await releaseTasks(tracker, await tracker.children(run.target), 'the agent stopped answering')

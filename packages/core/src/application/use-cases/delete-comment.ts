@@ -3,7 +3,6 @@ import type { Ref } from '../../domain/work-unit'
 import { InvalidInput } from '../invalid-input'
 import { NotFound } from '../not-found'
 import type { TrackerPort } from '../ports/tracker'
-import { logAction } from './log-action'
 
 // A person may take back what they wrote and nothing else: not an agent's or the engine's
 // words, nor the line a button left. by is the signed-in person's name, empty where nobody
@@ -23,5 +22,4 @@ export async function deleteComment(
   if (!isOwnComment(comment, input.by))
     throw new InvalidInput('only a comment you wrote yourself can be deleted')
   await tracker.deleteComment(input.ref, input.id)
-  await logAction(tracker, input.ref, 'Deleted a comment.')
 }

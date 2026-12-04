@@ -61,7 +61,7 @@ export async function stopRun(
     await logAction(
       tracker,
       ref,
-      `Stopped the agent and took it over: ${named(unit.status)} → ${named('manual')}.`,
+      `Moved ${named(unit.status)} → ${named('manual')}: stopped the agent and took it over.`,
     )
     return task
   }

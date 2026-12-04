@@ -21,4 +21,14 @@ describe('checkRequired', () => {
     expect(checkRequired({ auth: 'inherit-login' }, form)).toBeUndefined()
     expect(checkRequired({}, form)).toBeUndefined()
   })
+
+  it('counts a field that takes several as empty with none picked (D152)', () => {
+    const several = {
+      fields: [
+        { key: 'types', label: 'Types', type: 'select' as const, multiple: true, required: true },
+      ],
+    }
+    expect(checkRequired({ types: [] }, several)).toBe('Types is required')
+    expect(checkRequired({ types: ['10'] }, several)).toBeUndefined()
+  })
 })

@@ -29,10 +29,10 @@ function setup(comments: Comment[]) {
 }
 
 describe('deleteComment (D125)', () => {
-  it("deletes a person's own note and leaves a line saying so", async () => {
+  it("deletes a person's own note and leaves no line about it", async () => {
     const { tracker, log } = setup([comment({ authorName: 'Amy' })])
     await deleteComment(tracker, { ref: 'X-1', id: '1', by: 'Amy' })
-    expect(log).toEqual(['delete X-1 1', 'system Deleted a comment.'])
+    expect(log).toEqual(['delete X-1 1'])
   })
 
   it('where nobody signs in, every note a person left is theirs, whatever name it shows', async () => {

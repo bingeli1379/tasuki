@@ -47,8 +47,8 @@ export async function resumeReleased(
       kind: 'system',
       body:
         latest?.cancelRequestedBy === 'pause'
-          ? `Stopped by pausing the engine. Moved ${named(rule.claim)} → ${named(rule.watch)} for rule \`${rule.id}\` to start again.`
-          : `The hold is off. Moved ${named(rule.claim)} → ${named(rule.watch)} for rule \`${rule.id}\` to start again.`,
+          ? `Moved ${named(rule.claim)} → ${named(rule.watch)}: the engine is running again.`
+          : `Moved ${named(rule.claim)} → ${named(rule.watch)}: the hold is off.`,
     })
     moved.push(item.ref)
   }

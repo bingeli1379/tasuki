@@ -149,6 +149,7 @@ async function lookUp(): Promise<void> {
       values.value,
       choices.value,
       new Set(fields.value.filter((f) => f.required === true).map((f) => f.key)),
+      new Set(fields.value.filter((f) => f.multiple === true).map((f) => f.key)),
     )
   } catch (e) {
     toast.add({ title: messageOf(e), color: 'error' })

@@ -46,7 +46,9 @@ async function lookUp(options: unknown): Promise<Record<string, OptionChoice[]>>
   const blocks = links.filter((l) => l.name === 'Blocks')
   return {
     // Epics sit above the standard level and are not where work items go.
-    'issueTypes.item': types.filter((t) => !t.subtask && (t.hierarchyLevel ?? 0) === 0).map(choice),
+    'issueTypes.items': types
+      .filter((t) => !t.subtask && (t.hierarchyLevel ?? 0) === 0)
+      .map(choice),
     'issueTypes.task': types.filter((t) => t.subtask).map(choice),
     dependencyLinkType: (blocks.length > 0 ? blocks : links).map(choice),
     assignee: people.map((u) => ({ value: u.accountId, label: u.displayName })),
@@ -65,12 +67,20 @@ export const JIRA_FORM: OptionsForm = {
     { key: 'email', label: 'Email', type: 'text', required: true },
     { key: 'apiToken', label: 'API token', type: 'secret', required: true },
     { key: 'project', label: 'Project key', type: 'text', required: true, placeholder: 'KAN' },
-    { key: 'issueTypes.item', label: 'Issue type for items', type: 'select', required: true },
+    {
+      key: 'issueTypes.items',
+      label: 'Issue types for items',
+      type: 'select',
+      multiple: true,
+      required: true,
+      description: 'New items are made as the first one.',
+    },
     {
       key: 'issueTypes.task',
-      label: 'Sub-task type for tasks',
+      label: 'Sub-task type for new tasks',
       type: 'select',
       required: true,
+      description: 'Every sub-task of an item is one of its tasks, whatever its type.',
     },
     {
       key: 'dependencyLinkType',

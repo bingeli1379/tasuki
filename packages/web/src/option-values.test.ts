@@ -111,4 +111,23 @@ describe('a plugin form as the page edits it (D111)', () => {
     // An optional one, empty, means none (D133).
     expect(pickFirstChoices({ a: '' }, { a: [{ value: 'eli' }] }, new Set())).toEqual({ a: '' })
   })
+
+  it('ticks every looked-up choice of a required field that takes several (D152)', () => {
+    const choices = { types: [{ value: '10' }, { value: '12' }] }
+    const required = new Set(['types'])
+    const multiple = new Set(['types'])
+    expect(pickFirstChoices({ types: '' }, choices, required, multiple)).toEqual({
+      types: '10\n12',
+    })
+    expect(pickFirstChoices({ types: '12' }, choices, required, multiple)).toEqual({ types: '12' })
+  })
+
+  it('keeps the picks of a field that takes several as an array (D152)', () => {
+    const several: OptionField[] = [
+      { key: 'issueTypes.items', label: 'Types', type: 'select', multiple: true },
+    ]
+    const options = toOptions(several, { 'issueTypes.items': '10\n12' })
+    expect(options).toEqual({ issueTypes: { items: ['10', '12'] } })
+    expect(toValues(several, options)).toEqual({ 'issueTypes.items': '10\n12' })
+  })
 })

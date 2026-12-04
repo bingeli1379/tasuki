@@ -1398,7 +1398,7 @@
 - 決定：
   - Activity：一條時間軸，每筆一顆點（Run 的點是結果的顏色，其他是灰的），每筆最多四行：做了什麼（粗一點，比標題輕一階）、從哪站到哪站、原因（有才顯示）、誰跟時間。Run 的第一行是「Ran 規則名」與結果，規則名照設定頁上的 id 原樣寫，跟「Moved」同一種字，attempt 只在大於 1 時寫，誰是規則的 agent。Run 的英文 summary 不再顯示，agent 的留言講的是同一件事。移動的紀錄靠站名加粗那個寫法（D82）切開，切不開的整行照舊。task 詳情也分成 Comments 與 Activity，`system` 的紀錄只在 Activity，跟 item 用同一個元件畫。窄螢幕時 item 詳情的 Tasks 與 Comments 排在附件與 Activity 上面：Activity 變成時間軸之後會越來越長，排上面會把決定的按鈕推到很下面。
   - 留言框換成跟 Body 一樣的編輯器（item 與 task 都是）。原本是純文字框，存的卻當 markdown 顯示，開頭打 `>=22.12` 會變成引用、`>` 不見。編輯器的 label 用 `aria-labelledby` 指到看得見的那行字，因為傳給 UEditor 的 props 換物件就會重建編輯器。
-  - 刪留言：`TrackerPort.deleteComment(target, id)`，sqlite、Jira、範例的 memory tracker 都實作，契約測試多一條（只有自己那張 unit 刪得到、版本不動）。use case `deleteComment` 只讓人刪自己寫的 `note`：有登入時 comment 的 `authorName` 要等於登入者的 displayName；沒開登入時只有一個人在用，人留的 note 都算他的，因為 Jira 會把 tasuki 寫的留言掛在 engine 的 Jira 帳號名下，比名字對不起來。agent、engine 的留言與按鈕留下的 `system` 不給刪。刪完留一則「Deleted a comment.」（D74）。看板的詳情回傳每則留言帶 `mine`，只有自己的有垃圾桶，按兩次才刪。REST 是 `DELETE /api/items|tasks/:ref/comments/:id`，使用者 MCP 加 `delete_comment`（D57）。
+  - 刪留言：`TrackerPort.deleteComment(target, id)`，sqlite、Jira、範例的 memory tracker 都實作，契約測試多一條（只有自己那張 unit 刪得到、版本不動）。use case `deleteComment` 只讓人刪自己寫的 `note`：有登入時 comment 的 `authorName` 要等於登入者的 displayName；沒開登入時只有一個人在用，人留的 note 都算他的，因為 Jira 會把 tasuki 寫的留言掛在 engine 的 Jira 帳號名下，比名字對不起來。agent、engine 的留言與按鈕留下的 `system` 不給刪。刪完原本留一則「Deleted a comment.」（D74），D151 拿掉。看板的詳情回傳每則留言帶 `mine`，只有自己的有垃圾桶，按兩次才刪。REST 是 `DELETE /api/items|tasks/:ref/comments/:id`，使用者 MCP 加 `delete_comment`（D57）。
   - 誰在講：留言卡片前面有圖示（人、bot、engine 齒輪），名字加粗；agent 的卡片是淡淡的主色底，engine 的是灰底。
   - 編輯器工具列：H2 換成「Text / H1 / H2 / H3」下拉，加 Link 與分隔線。task list、表格、文字顏色不做：task list 轉不成 Jira 的 ADF。
 - 理由：前台每一點都是作者跑一次真的流程就卡到的；後台多的只有刪留言的一個 port 方法，兩個 tracker 各幾行。
@@ -1767,3 +1767,28 @@
 - 代價：清掉之後被拖出 Done、又回到 Done 的卡，下次清空或 Show 之前還是藏著。看板沒有「哪幾張被清掉」的清單，只有張數與全部帶回來。
 - 實測：core 多 4 條（清空後 Done 不列而別欄照舊、之後才完成的照常出現、Show 全部回來、清掉後拖出 Done 的在別欄出現、搶輸一次會重存、流程沒有 done 回錯）；server 多 1 條（MCP 的 `clear_done` 清空與 `show`，`list_board` 回 `cleared`）；E2E 多一條主路徑（API 建卡移到 Done，看板上按 Clear Done、確認，卡不見、欄底有「cleared」，重新整理後還是不見，按 Show 回來）。
 - 重新檢視：有人要只帶回其中幾張時；一欄真的有幾百張、看板或拖拉變慢時（那時先看 tracker 那邊少撈，再看虛擬滾動）。
+
+## D151 Activity 的移動一律寫成 `Moved` 開頭，刪留言不留紀錄
+
+- 背景：2026-12-04 作者測試時看到 Activity 的移動標題不一致：人移的是「Moved」，engine 自動復原的是「No task is manual any more. Moved」，其他還有「Stopped by pausing the engine. Moved」、「Rule `x`: every task is done.」等各種開頭，標題長短不一，原因跟動作混在一起。另外刪掉自己的留言會在 Activity 留一則「Deleted a comment.」，作者認為不必要。
+- 決定：
+  - engine 與按鈕留下的移動紀錄一律寫成 `Moved **From** → **To**.`，有原因就接在冒號後面：`Moved **From** → **To**: <原因>.`。看板的 Activity 因此標題都是「Moved」，站名是兩個標籤，原因放在下面一行小字。原因寫短，看得出來的不寫：自動復原不再寫「for rule `x` to carry on」，下一行的 Run 已經寫著規則名；進 Manual 不再寫「a person has to look at it」。
+  - agent 沒回應被移回去的那則，原本用 Run 回報的開頭（`Rule `x`, attempt N:`），看板把 Run 回報當成 Run 那一行已經講過而藏起來，連帶這次移動也看不到。改成 `Moved` 開頭之後會顯示。沒有移動的那則照舊用 Run 回報開頭、照舊藏起來。
+  - 刪自己的留言不再留紀錄。人改自己寫的 description 本來就不留，刪自己的留言是同一類，跟 item 的進度無關；Jira 上這則還會多吵一次。刪附件照舊留，附件不只屬於刪的人。
+- 理由：只動 comment 的字串與一條紀錄，前台的 Activity 每一則都是「發生什麼 → 從哪到哪 → 為什麼」同一個形狀。
+- 代價：已經存在 tracker 裡的舊 comment 照舊顯示原本的樣子（還沒上線，不轉換，D147）。
+- 重新檢視：要讓人分得出是誰為了什麼移動，而標題一樣讓人找不到時。
+
+## D152 Jira 的 item 可以是好幾種 issue type，子任務不分類型都是 task
+
+- 背景：2026-12-05 作者用 TET 測試，Tracker 頁查完自動帶了第一個 issue type「故事」，可是卡片都是「任務」，看板一張都讀不到。作者說一個 project 裡 item 本來就會有好幾種，問三個下拉能不能都不用選。
+- 決定：
+  - `issueTypes.item`（一個）改成 `issueTypes.items`（陣列）。這些類型的 issue 都是 item，New item 建卡時用第一個。表單欄位加 `multiple`，查回來時預設全部勾起來；查回來的清單照舊不含 Epic，Epic 底下掛的是 Story，不是子任務。
+  - task 不再限定類型：item 底下的子任務不管哪一種，都是它的 task，`list('task')` 用 `issuetype in subTaskIssueTypes()`。`issueTypes.task` 只剩「新的 task 建成哪一種」。
+  - `dependencyLinkType` 不動。它是「意思」不是分類：relates to、duplicates 不是「要等它做完」，全收的話隨手連一條 relates 就會讓 task 永遠派不出去。site 上有 Blocks 時查回來只給 Blocks（D129 已經這樣）。
+  - 必填的 `select` 查回來只有一個選項時，填好就藏起來，不只填好（修改 D129 的畫面部分）。一般的 project 只有一種子任務、site 有 Blocks，Jira 表單因此只剩 item 類型一格要看。
+  - status：item 的 status 選單只列每一種 item 類型的 workflow 都有的 status，因為對照只有一份，只有某一種有的 status，另一種的卡移不進去。doctor 對每個 workflow 檢查轉移。push 對所有 item 類型一起讀 workflow：Jira 一個 workflow 只回一次，team-managed project 預設全部類型共用一套（2026-12-05 在 TET 實測，五種類型同一個 workflow）；讀到不只一套就拒絕，請人讓它們共用或只勾共用同一套的類型。
+- 理由：前台少一個一定會選錯的欄位（查回來的第一個常常不是團隊開卡用的那種），後台多的是 JQL 從 `=` 改 `in`、status 取交集與 push 多一條檢查。
+- 代價：「New item 建成第一個勾的類型」，順序跟查回來的順序一樣，要換建卡類型得先取消再重新勾。company-managed project 每種類型的 workflow 可以不同，push 在那裡本來就不做（只有 Jira admin 能改）。已經存的 `issueTypes.item` 讀不進去，engine 起不來，要手動改 store（還沒上線，D147）。
+- 重新檢視：有人要分開指定「建卡用哪一種」時；有人要 push 到好幾套 workflow 時。
+

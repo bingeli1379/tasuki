@@ -79,7 +79,7 @@ interface Issue {
     status: { id: string }
     updated?: string
     labels: string[]
-    issuetype: { id: string }
+    issuetype: { id: string; subtask?: boolean }
     project: { key: string }
     attachment: JiraAttachment[]
     parent?: { key: string }
@@ -161,11 +161,19 @@ export function createJiraTracker(
     )
 
   const kindOf = (issue: Issue): Kind | undefined =>
-    issue.fields.issuetype.id === options.issueTypes.item
+    options.issueTypes.items.includes(issue.fields.issuetype.id)
       ? 'item'
-      : issue.fields.issuetype.id === options.issueTypes.task
+      : issue.fields.issuetype.subtask === true
         ? 'task'
         : undefined
+  // Every sub-task is a task, whichever sub-task type made it (D152).
+  const typeIn = (kind: Kind): string =>
+    kind === 'item'
+      ? `issuetype in (${options.issueTypes.items.join(', ')})`
+      : 'issuetype in subTaskIssueTypes()'
+  // The issue types a kind's statuses come from: a task's are those of the type new ones are.
+  const typesOf = (kind: Kind): readonly string[] =>
+    kind === 'item' ? options.issueTypes.items : [options.issueTypes.task]
 
   // An issue outside the project or of a type tasuki does not use is not ours.
   async function getUnit(key: string): Promise<Issue> {
@@ -455,7 +463,7 @@ export function createJiraTracker(
       const scope = kind === 'item' ? await itemScope() : ''
       if (scope === undefined) return []
       const issues = await search(
-        `project = "${options.project}" AND issuetype = ${options.issueTypes[kind]} AND status in (${keys.join(', ')})${scope} ORDER BY Rank ASC`,
+        `project = "${options.project}" AND ${typeIn(kind)} AND status in (${keys.join(', ')})${scope} ORDER BY Rank ASC`,
       )
       return Promise.all(issues.map(toWorkUnit))
     },
@@ -515,7 +523,7 @@ export function createJiraTracker(
       const statusId = ctx.statuses.toTracker('item', item.status)
       const fields: Record<string, unknown> = {
         project: { key: options.project },
-        issuetype: { id: options.issueTypes.item },
+        issuetype: { id: options.issueTypes.items[0] },
         summary: item.title,
       }
       // A new issue has no attachments yet, so its body cannot embed one.
@@ -747,7 +755,12 @@ export function createJiraTracker(
       const order = columns.flatMap((c) => c.statuses.map((s) => s.id))
       const columnOf = new Map(columns.flatMap((c) => c.statuses.map((s) => [s.id, c.name])))
       const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
-      return (types.find((t) => t.id === options.issueTypes[kind])?.statuses ?? [])
+      // Only a status every one of the kind's types has can hold any of its units.
+      const [first = [], ...rest] = typesOf(kind).map(
+        (id) => types.find((t) => t.id === id)?.statuses ?? [],
+      )
+      return first
+        .filter((s) => rest.every((other) => other.some((o) => o.id === s.id)))
         .map((s) => {
           const column = columnOf.get(s.id)
           return { key: s.id, name: s.name, ...(column === undefined ? {} : { column }) }
@@ -782,11 +795,19 @@ export function createJiraTracker(
             transitions: { id: string }[]
           })[]
         }>('POST', '/workflows?expand=values.transitions', {
-          projectAndIssueTypes: [{ projectId: project.id, issueTypeId: options.issueTypes.item }],
+          projectAndIssueTypes: options.issueTypes.items.map((issueTypeId) => ({
+            projectId: project.id,
+            issueTypeId,
+          })),
         })
       const current = await read()
       const workflow = current.workflows[0]
       if (workflow === undefined) throw new InvalidInput(`no workflow for ${options.project}`)
+      // Jira answers each workflow once, however many of the types share it.
+      if (current.workflows.length > 1)
+        throw new InvalidInput(
+          `the issue types for items use ${current.workflows.length} workflows in ${options.project}: give them one, or pick the types that share one`,
+        )
       const held = new Set(
         workflow.statuses.map((st) => (st as { statusReference: string }).statusReference),
       )
@@ -893,7 +914,7 @@ export function createJiraTracker(
       const scope = await itemScope()
       if (scope === undefined) return []
       const issues = await search(
-        `project = "${options.project}" AND issuetype = ${options.issueTypes.item}${keys.length > 0 ? ` AND status not in (${keys.join(', ')})` : ''}${scope} ORDER BY Rank ASC`,
+        `project = "${options.project}" AND ${typeIn('item')}${keys.length > 0 ? ` AND status not in (${keys.join(', ')})` : ''}${scope} ORDER BY Rank ASC`,
       )
       return Promise.all(issues.map(toWorkUnit))
     },
@@ -907,31 +928,35 @@ export function createJiraTracker(
         KINDS.map(async (kind): Promise<DoctorFinding[]> => {
           const wanted = transitions.filter((t) => t.kind === kind)
           if (wanted.length === 0) return []
-          const issueTypeId = options.issueTypes[kind]
+          const ids = typesOf(kind)
           const { workflows } = await jira<{ workflows: JiraWorkflow[] }>('POST', '/workflows', {
-            projectAndIssueTypes: [{ projectId: project.id, issueTypeId }],
+            projectAndIssueTypes: ids.map((issueTypeId) => ({
+              projectId: project.id,
+              issueTypeId,
+            })),
           })
-          const workflow = workflows[0]
-          if (workflow === undefined)
+          if (workflows.length === 0)
             return [
-              { level: 'error', message: `no workflow for ${kind} issue type ${issueTypeId}` },
+              { level: 'error', message: `no workflow for ${kind} issue type ${ids.join(', ')}` },
             ]
-          const held = new Set(workflow.statuses.map((s) => s.statusReference))
           const mapped = ctx.statuses.mapped(kind)
           const found: DoctorFinding[] = []
-          for (const { from, to } of wanted) {
-            // A status keyed to nothing in the workflow is reported once, by listStatuses.
-            if (!mapped.includes(from) || !mapped.includes(to)) continue
-            const keys = [
-              ctx.statuses.toTracker(kind, from),
-              ctx.statuses.toTracker(kind, to),
-            ] as const
-            if (!keys.every((k) => held.has(k))) continue
-            if (!allowsMove(workflow, ...keys))
-              found.push({
-                level: 'error',
-                message: `${kind} ${from} → ${to}: workflow "${workflow.name}" has no transition from status ${keys[0]} to ${keys[1]}`,
-              })
+          for (const workflow of workflows) {
+            const held = new Set(workflow.statuses.map((s) => s.statusReference))
+            for (const { from, to } of wanted) {
+              // A status keyed to nothing in the workflow is reported once, by listStatuses.
+              if (!mapped.includes(from) || !mapped.includes(to)) continue
+              const keys = [
+                ctx.statuses.toTracker(kind, from),
+                ctx.statuses.toTracker(kind, to),
+              ] as const
+              if (!keys.every((k) => held.has(k))) continue
+              if (!allowsMove(workflow, ...keys))
+                found.push({
+                  level: 'error',
+                  message: `${kind} ${from} → ${to}: workflow "${workflow.name}" has no transition from status ${keys[0]} to ${keys[1]}`,
+                })
+            }
           }
           return found
         }),

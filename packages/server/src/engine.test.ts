@@ -803,7 +803,7 @@ describe('rule dispatch: one Run per task (D102)', () => {
       to: 'in-review',
     })
     expect((await t.tracker.comments(ref(item))).at(-1)?.body).toBe(
-      'Rule `dispatch`: every task is done. **In Progress** → **In Review**.',
+      'Moved **In Progress** → **In Review**: every task is done.',
     )
     expect((await t.tracker.comments(ref(schema))).at(-1)?.body).toBe(
       'Rule `dispatch`, attempt 1: `succeeded`. **In Progress** → **Done**.\n\nsaid succeeded',
@@ -854,7 +854,7 @@ describe('rule dispatch: one Run per task (D102)', () => {
       [1, 'failed'],
     ])
     expect((await t.tracker.comments(ref(schema))).at(-1)?.body).toBe(
-      'Rule `dispatch` gave up after 2 attempts. Moved **To Do** → **Manual**: a person has to look at it.',
+      'Moved **To Do** → **Manual**: `dispatch` gave up after 2 attempts.',
     )
     await engine.tick()
     expect(await statusOf(t, item)).toBe('blocked')
@@ -882,7 +882,7 @@ describe('rule dispatch: one Run per task (D102)', () => {
     expect(
       (await t.tracker.comments(ref(schema))).map((c) => [c.author, c.body.split('\n')[0]]),
     ).toEqual([
-      ['human', 'Stopped the agent and took it over: **In Progress** → **Manual**.'],
+      ['human', 'Moved **In Progress** → **Manual**: stopped the agent and took it over.'],
       [
         'engine',
         'Rule `dispatch`, attempt 1: `cancelled`, a person pressed Stop. The engine moved nothing.',
@@ -944,7 +944,7 @@ describe('rule dispatch: one Run per task (D102)', () => {
       [1, 'abandoned'],
     ])
     expect((await second.tracker.comments(ref(schema))).at(-1)?.body).toBe(
-      'Rule `dispatch`, attempt 1: the agent stopped answering. Moved **In Progress** → **To Do** to try again.',
+      'Moved **In Progress** → **To Do**: the agent stopped answering on attempt 1 of `dispatch`.',
     )
   })
 
@@ -1124,7 +1124,7 @@ describe('auto-resume (state-machine.md)', () => {
       [1, 'blocked_manual'],
     ])
     expect((await t.tracker.comments(ref)).map((c) => c.body)).toContain(
-      'No task is manual any more. Moved **Blocked** → **In Progress** for rule `execute` to carry on.',
+      'Moved **Blocked** → **In Progress**: no task is manual any more.',
     )
   })
 
@@ -1245,7 +1245,7 @@ describe('lease expiry (stop-and-recovery.md, D38)', () => {
     ])
     expect((await second.tracker.get(item.ref)).status).toBe('splitting')
     expect((await second.tracker.comments(item.ref))[0]?.body).toBe(
-      'Rule `split`, attempt 1: the agent stopped answering. Moved **Splitting** → **Ready to Split** to try again.',
+      'Moved **Splitting** → **Ready to Split**: the agent stopped answering on attempt 1 of `split`.',
     )
   })
 
@@ -1285,7 +1285,7 @@ describe('lease expiry (stop-and-recovery.md, D38)', () => {
       [1, 'abandoned'],
     ])
     expect((await t.tracker.comments(item.ref)).at(-1)?.body).toBe(
-      'Rule `split` gave up after 2 attempts that never finished. Moved **Ready to Split** → **Blocked**.',
+      'Moved **Ready to Split** → **Blocked**: `split` gave up after 2 attempts that never finished.',
     )
     const board = async () =>
       (await (await t.app.request('/api/board')).json()) as { failed: Record<string, unknown> }
@@ -1375,7 +1375,7 @@ describe('stopping a run (stop-and-recovery.md)', () => {
       outcome: 'succeeded',
     })
     expect((await t.tracker.comments(item.ref)).map((c) => c.body)).toContain(
-      'The hold is off. Moved **Splitting** → **Ready to Split** for rule `split` to start again.',
+      'Moved **Splitting** → **Ready to Split**: the hold is off.',
     )
   })
 
@@ -1604,7 +1604,7 @@ describe('global pause (stop-and-recovery.md)', () => {
     expect((await t.tracker.get(split1.ref)).status).toBe('ready-to-split')
     expect((await t.tracker.get(exec?.ref ?? '')).status).toBe('in-progress')
     expect((await t.tracker.comments(split1.ref)).at(-1)?.body).toBe(
-      'Stopped by pausing the engine. Moved **Splitting** → **Ready to Split** for rule `split` to start again.',
+      'Moved **Splitting** → **Ready to Split**: the engine is running again.',
     )
 
     await resume(t)

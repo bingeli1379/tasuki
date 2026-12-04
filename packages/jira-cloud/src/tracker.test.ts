@@ -80,7 +80,7 @@ describe('jira-cloud reads on the way to a start', () => {
         email: 'e',
         apiToken: 't',
         project: 'S',
-        issueTypes: { item: '10', task: '11' },
+        issueTypes: { items: ['10'], task: '11' },
         dependencyLinkType: '1',
       }),
       jira,
@@ -154,7 +154,7 @@ describe('jira-cloud people', () => {
         email: 'e',
         apiToken: 't',
         project: 'S',
-        issueTypes: { item: '10', task: '11' },
+        issueTypes: { items: ['10'], task: '11' },
         dependencyLinkType: '1',
       }),
       jira,
@@ -212,7 +212,7 @@ describe('jira-cloud on a board with sprints (D140)', () => {
         email: 'e',
         apiToken: 't',
         project: 'S',
-        issueTypes: { item: '10', task: '11' },
+        issueTypes: { items: ['10'], task: '11' },
         dependencyLinkType: '1',
       }),
       jira,
@@ -286,7 +286,7 @@ if (configured && env['TASUKI_TEST_JIRA'] === '1') {
     email: env['JIRA_EMAIL'],
     apiToken: env['JIRA_API_TOKEN'],
     project: env['JIRA_TEST_PROJECT'],
-    issueTypes: { item: env['JIRA_TEST_ITEM_TYPE'], task: env['JIRA_TEST_TASK_TYPE'] },
+    issueTypes: { items: [env['JIRA_TEST_ITEM_TYPE'] ?? ''], task: env['JIRA_TEST_TASK_TYPE'] },
     dependencyLinkType: env['JIRA_TEST_LINK_TYPE'],
   })
   const jiraFetch = createFetch(options)
@@ -310,9 +310,9 @@ if (configured && env['TASUKI_TEST_JIRA'] === '1') {
         project: options.project.toLowerCase(),
       })
       const values = (key: string) => choices?.[key]?.map((c) => c.value)
-      expect(values('issueTypes.item')).toContain(options.issueTypes.item)
+      expect(values('issueTypes.items')).toContain(options.issueTypes.items[0])
       expect(values('issueTypes.task')).toContain(options.issueTypes.task)
-      expect(values('issueTypes.item')).not.toContain(options.issueTypes.task)
+      expect(values('issueTypes.items')).not.toContain(options.issueTypes.task)
       expect(values('dependencyLinkType')).toEqual([options.dependencyLinkType])
     })
 
@@ -431,6 +431,116 @@ if (configured && env['TASUKI_TEST_JIRA'] === '1') {
   })
 }
 
+describe('jira-cloud with several issue types for items (D152)', () => {
+  // Story (10) and Task (12) are items; Subtask (11) and Spike (13) are sub-task types.
+  const fake = (workflows = 1) => {
+    const searched: string[] = []
+    const posted: { path: string; body: unknown }[] = []
+    const issue = (key: string, type: string, subtask: boolean) => ({
+      key,
+      fields: {
+        summary: 's',
+        description: null,
+        status: { id: '1' },
+        labels: [],
+        issuetype: { id: type, subtask },
+        project: { key: 'S' },
+        updated: '2026-12-04T07:00:00.000+0000',
+      },
+    })
+    const issues: Record<string, ReturnType<typeof issue>> = {
+      'S-1': issue('S-1', '12', false),
+      'S-2': issue('S-2', '13', true),
+      'S-3': issue('S-3', '20', false),
+    }
+    const jira = (async (method: string, path: string, body?: unknown) => {
+      if (path === '/project/S') return { id: '100', style: 'next-gen', issueTypes: [] }
+      if (path === '/project/S/statuses')
+        return [
+          {
+            id: '10',
+            statuses: [
+              { id: '1', name: 'To Do' },
+              { id: '2', name: 'Review' },
+            ],
+          },
+          { id: '12', statuses: [{ id: '1', name: 'To Do' }] },
+          { id: '11', statuses: [{ id: '1', name: 'To Do' }] },
+        ]
+      if (path.startsWith('/rest/agile/1.0/board')) return { values: [] }
+      if (path === '/search/jql') {
+        searched.push((body as { jql: string }).jql)
+        return { issues: [] }
+      }
+      if (path.startsWith('/workflows?expand'))
+        return {
+          statuses: [],
+          workflows: Array.from({ length: workflows }, (_, i) => ({
+            id: `w${i}`,
+            version: {},
+            statuses: [],
+            transitions: [],
+          })),
+        }
+      if (method === 'POST' && path === '/issue') {
+        posted.push({ path, body })
+        return { key: 'S-1' }
+      }
+      const key = /^\/issue\/(S-\d+)/.exec(path)?.[1]
+      if (method === 'GET' && key !== undefined && issues[key]) return issues[key]
+      throw new Error(`unexpected ${method} ${path}`)
+    }) as JiraRequest
+    const tracker = createJiraTracker(
+      {
+        clock: { now: () => new Date(0) },
+        configDir: '',
+        dataDir: '',
+        statuses: createStatusMap({ item: { todo: '1' }, task: { 'to-do': '1' } }),
+      },
+      parseOptions({
+        baseUrl: 'https://x.atlassian.net',
+        email: 'e',
+        apiToken: 't',
+        project: 'S',
+        issueTypes: { items: ['10', '12'], task: '11' },
+        dependencyLinkType: '1',
+      }),
+      jira,
+      (() => Promise.reject(new Error('not used'))) as JiraFetch,
+    )
+    return { tracker, searched, posted }
+  }
+
+  it('lists items of every type picked, and tasks of every sub-task type', async () => {
+    const { tracker, searched } = fake()
+    await tracker.list('item', ['todo'])
+    await tracker.list('task', ['to-do'])
+    expect(searched[0]).toContain('issuetype in (10, 12)')
+    expect(searched[1]).toContain('issuetype in subTaskIssueTypes()')
+  })
+
+  it('reads an item of the second type, and a sub-task of another type as a task', async () => {
+    const { tracker } = fake()
+    expect((await tracker.get('S-1')).kind).toBe('item')
+    expect((await tracker.get('S-2')).kind).toBe('task')
+    await expect(tracker.get('S-3')).rejects.toThrow()
+  })
+
+  it('offers only the statuses every item type has, and makes a new item as the first type', async () => {
+    const { tracker, posted } = fake()
+    expect((await tracker.listStatuses?.('item'))?.map((s) => s.key)).toEqual(['1'])
+    await tracker.createItem({ title: 's', body: '', status: 'todo' })
+    expect(posted[0]?.body).toMatchObject({ fields: { issuetype: { id: '10' } } })
+  })
+
+  it('will not push when the item types use workflows of their own', async () => {
+    const { tracker } = fake(2)
+    await expect(tracker.pushStatuses?.([], true)).rejects.toThrow(
+      'the issue types for items use 2 workflows in S',
+    )
+  })
+})
+
 describe('jira-cloud pushes the stations and task statuses (D149)', () => {
   // A team-managed project holding To Do and Ready to Split; a push adds what it lacks.
   const fake = () => {
@@ -479,7 +589,7 @@ describe('jira-cloud pushes the stations and task statuses (D149)', () => {
         email: 'e',
         apiToken: 't',
         project: 'S',
-        issueTypes: { item: '10', task: '11' },
+        issueTypes: { items: ['10'], task: '11' },
         dependencyLinkType: '1',
       }),
       jira,

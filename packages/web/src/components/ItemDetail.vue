@@ -341,7 +341,7 @@ async function removeComment(id: string): Promise<void> {
     )
     edits++
     confirmingComment.value = undefined
-    // Read again: the deletion left a line in the activity.
+    // Read again, as after any other change here.
     await load()
   } catch (e) {
     toast.add({ title: messageOf(e), color: 'error' })

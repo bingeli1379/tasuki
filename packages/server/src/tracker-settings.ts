@@ -218,11 +218,16 @@ export async function createLiveTracker(
           throw new InvalidInput(e instanceof Error ? e.message : String(e))
         }
         for (const f of form.fields) {
-          const value = getPath(next.options, f.key)
+          const at = getPath(next.options, f.key)
           const list = looked[f.key]
-          if (typeof value !== 'string' || value === '' || list === undefined) continue
-          if (!list.some((c) => c.value === value))
-            throw new InvalidInput(`${f.label}: ${value} is not one to pick here, look it up again`)
+          if (list === undefined) continue
+          for (const value of Array.isArray(at) ? at : [at]) {
+            if (typeof value !== 'string' || value === '') continue
+            if (!list.some((c) => c.value === value))
+              throw new InvalidInput(
+                `${f.label}: ${value} is not one to pick here, look it up again`,
+              )
+          }
         }
       }
       if (moves) {

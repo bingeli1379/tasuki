@@ -72,7 +72,7 @@ export async function claimTasks(
         await engineSays(
           tracker,
           task.ref,
-          `Rule \`${rule.id}\` gave up after ${rule.maxAttempts} attempts. Moved ${taskStatusName(task.status)} → ${taskStatusName('manual')}: a person has to look at it.`,
+          `Moved ${taskStatusName(task.status)} → ${taskStatusName('manual')}: \`${rule.id}\` gave up after ${rule.maxAttempts} attempts.`,
         )
       continue
     }
@@ -163,8 +163,8 @@ export async function settleDispatched(
         tracker,
         item.ref,
         outcome === 'succeeded'
-          ? `Rule \`${rule.id}\`: every task is done. ${named(rule.watch)} → ${named(to)}.`
-          : `Rule \`${rule.id}\`: ${done} of ${tasks.length} tasks are done and the rest wait for manual work. ${named(rule.watch)} → ${named(to)}.`,
+          ? `Moved ${named(rule.watch)} → ${named(to)}: every task is done.`
+          : `Moved ${named(rule.watch)} → ${named(to)}: ${done} of ${tasks.length} tasks are done, the rest wait for manual work.`,
       )
       moved.push(item.ref)
     }
@@ -234,7 +234,7 @@ export async function recoverTaskRun(
     await engineSays(
       tracker,
       run.target,
-      `${runReport(rule.id, run.attempt)} the agent stopped answering. Moved ${taskStatusName('in-progress')} → ${taskStatusName('to-do')} to try again.`,
+      `Moved ${taskStatusName('in-progress')} → ${taskStatusName('to-do')}: the agent stopped answering on attempt ${run.attempt} of \`${rule.id}\`.`,
     )
 }
 
