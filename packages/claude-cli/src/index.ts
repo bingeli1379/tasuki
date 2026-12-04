@@ -273,7 +273,7 @@ const FORM: OptionsForm = {
       key: 'auth',
       label: 'Sign-in',
       type: 'select',
-      placeholder: "This machine's claude login",
+      required: true,
       choices: [
         { value: 'inherit-login', label: "This machine's claude login" },
         { value: 'api-key', label: 'An Anthropic API key' },

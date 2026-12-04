@@ -154,7 +154,7 @@ const FORM: OptionsForm = {
       key: 'auth',
       label: 'Sign-in',
       type: 'select',
-      placeholder: "This machine's codex login",
+      required: true,
       choices: [
         { value: 'inherit-login', label: "This machine's codex login" },
         { value: 'api-key', label: 'An OpenAI API key' },
