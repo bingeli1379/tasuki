@@ -1,5 +1,5 @@
 import { API_VERSION, definePlugin, type Plugin } from '@tasuki/core'
-import { openPool } from './database'
+import { DEFAULT_SCHEMA, openSchema } from './database'
 import { migrate } from './migrate'
 import { createPostgresStore } from './store'
 import { STORE_MIGRATIONS } from './store-migrations'
@@ -19,8 +19,8 @@ const given = (options: unknown, key: string): string | undefined => {
 }
 
 // The engine opens the store before the tracker, whose settings live in it; a postgres
-// tracker left without a url takes the store's (D130).
-let storeUrl: string | undefined
+// tracker left without a url takes the store's, schema and all (D130).
+let storeAt: { url: string; schema: string } | undefined
 
 const plugin: Plugin = definePlugin({
   name: '@tasuki/postgres',
@@ -28,9 +28,10 @@ const plugin: Plugin = definePlugin({
   store: async (ctx, options) => {
     const url = given(options, 'url')
     if (url === undefined) throw new Error('options.url must be a postgres connection string')
-    const pool = openPool(url)
+    const schema = given(options, 'schema') ?? DEFAULT_SCHEMA
+    const pool = await openSchema(url, schema)
     await migrate(pool, 'store_migration', STORE_MIGRATIONS)
-    storeUrl = url
+    storeAt = { url, schema }
     return createPostgresStore(pool, ctx.clock)
   },
   tracker: async (ctx, options) => {
@@ -40,10 +41,15 @@ const plugin: Plugin = definePlugin({
       throw new Error(
         'options.refPrefix must be uppercase letters and digits, starting with a letter',
       )
-    const url = given(options, 'url') ?? storeUrl
+    const own = given(options, 'url')
+    const url = own ?? storeAt?.url
     if (url === undefined)
       throw new Error('options.url is needed: the store is not on postgres to borrow it from')
-    const pool = openPool(url)
+    const schema =
+      given(options, 'schema') ??
+      (own === undefined ? storeAt?.schema : undefined) ??
+      DEFAULT_SCHEMA
+    const pool = await openSchema(url, schema)
     await migrate(pool, 'tracker_migration', TRACKER_MIGRATIONS)
     return createPostgresTracker(ctx, pool, refPrefix)
   },
@@ -57,6 +63,13 @@ const plugin: Plugin = definePlugin({
           required: true,
           placeholder: 'postgres://user:password@host:5432/tasuki',
         },
+        {
+          key: 'schema',
+          label: 'Schema',
+          type: 'text',
+          placeholder: 'tasuki',
+          description: 'Where its tables go, made if missing.',
+        },
       ],
     },
     tracker: {
@@ -67,6 +80,14 @@ const plugin: Plugin = definePlugin({
           type: 'secret',
           placeholder: 'postgres://user:password@host:5432/tasuki',
           description: "Left blank, the store's, when the store is on postgres too.",
+        },
+        {
+          key: 'schema',
+          label: 'Schema',
+          type: 'text',
+          placeholder: 'tasuki',
+          description:
+            "Where its tables go, made if missing. Left blank with the connection, the store's.",
         },
         {
           key: 'refPrefix',

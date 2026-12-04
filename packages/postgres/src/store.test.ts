@@ -72,5 +72,26 @@ if (url !== undefined && url !== '') {
       await second?.setPaused(true)
       expect(await first?.isPaused()).toBe(true)
     })
+
+    it('puts its tables in a schema of their own, tasuki unless told, made if missing (D141)', async () => {
+      const admin = openPool(url)
+      const schema = `t_${randomUUID().replaceAll('-', '')}`
+      const tables = async (s: string) =>
+        (
+          await admin.query<{ table_name: string }>(
+            'SELECT table_name FROM information_schema.tables WHERE table_schema = $1',
+            [s],
+          )
+        ).rows.map((r) => r.table_name)
+      try {
+        await plugin.store?.(ctx, { url, schema })
+        expect(await tables(schema)).toEqual(expect.arrayContaining(['run', 'store_migration']))
+        await plugin.store?.(ctx, { url })
+        expect(await tables('tasuki')).toEqual(expect.arrayContaining(['run', 'store_migration']))
+      } finally {
+        await admin.query(`DROP SCHEMA IF EXISTS ${schema} CASCADE`)
+        await admin.end()
+      }
+    })
   })
 }
