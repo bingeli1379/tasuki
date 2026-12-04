@@ -68,7 +68,8 @@ const plugin: Plugin = definePlugin({
           label: 'Schema',
           type: 'text',
           placeholder: 'tasuki',
-          description: 'Where its tables go, made if missing.',
+          description:
+            'Optional: tasuki when left blank, made if missing. Its tables go here, so give each engine that shares this database a schema of its own.',
         },
       ],
     },

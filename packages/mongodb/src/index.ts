@@ -62,7 +62,8 @@ const plugin: Plugin = definePlugin({
           label: 'Database',
           type: 'text',
           placeholder: 'tasuki',
-          description: 'Where its tables go, made if missing.',
+          description:
+            'Optional: tasuki when left blank, made if missing. Its collections go here, not in a database the connection string names, so give each engine that shares this server a database of its own.',
         },
       ],
     },
