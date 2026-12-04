@@ -1652,7 +1652,7 @@
   - Workflow 頁打開時呼叫一次，結果列在最上面；Push 改了 tracker 之後再呼叫一次。檢查的是存好的流程，不是表單上還沒存的。
   - 同一天作者也提到 Tracker 頁每次打開都要按 Look up，下拉才顯示名字，不然只看到 `10000` 這種 id。改成存過的 tracker（有 `version`）打開時自動查一次；還沒存過的照舊等人填完再按，免得一打開就跳查不到的錯。
   - 放 Workflow 頁不放 Tracker 頁：這些都是流程對不上 tracker，要在 Workflow 頁換對應的 status 或 Push。不放看板頂端：Jira 每個看板都要讀一次 configuration，不能跟著每輪 poll 跑。
-- 實測：`pnpm check` 0 error；server 多 1 條（`/api/flow/check` 回 tracker 的 `doctor` 結果並帶上 `where`），權限那條多驗 member 拿到 403；E2E sqlite 的 settings 12 條全過。`pnpm test` 只有 jira 的 doctor 那條失敗，main 上一樣：KAN board 現在有 9 個 status 沒放進任何一欄。Jira 上的畫面（警告列在 Workflow 頁、Tracker 頁自動查）還沒在瀏覽器試，作者的 engine 正接著 KAN（D66）。
+- 實測：`pnpm check` 0 error；server 多 1 條（`/api/flow/check` 回 tracker 的 `doctor` 結果並帶上 `where`），權限那條多驗 member 拿到 403；E2E sqlite 的 settings 12 條全過。`pnpm test` 只有 jira 的 doctor 那條失敗，main 上一樣：KAN board 現在有 9 個 status 沒放進任何一欄。同一天在作者的 `~/.tasuki`（KAN）暫停後起 engine，用瀏覽器看過：Workflow 頁打開時 `/api/flow/check` 回空陣列（0.54 秒），那一塊不出現；在頁面上把這支的回應換成一條 warning 與一條 error，兩條照顏色列在最上面；Tracker 頁沒按 Look up，選單就顯示「故事 (10009)」「Blocks (10000)」這種名字。齒輪選單照 Work、Data、Engine、People 分組。
 - 重新檢視：看板也需要讓不能改流程的人看到這些時；檢查要跟著表單上還沒存的草稿即時跑時。
 
 ## D143 jira-cloud 的 status 與看板欄位在啟動路上只讀一次
@@ -1664,7 +1664,7 @@
   - `doctor` 的兩支 `POST /workflows`（item 與 task）同時打。
   - `listStatuses` 改成也讀第一個以外的看板設定（`doctor` 本來就要），排序照舊只看第一個看板。
   - 防回歸：jira-cloud 多一組假 Jira 的測試，照啟動的順序呼叫 `listStatuses('item')`、`listStatuses('task')`、`doctor`，斷言沒有任何一支請求打兩次，再斷言過 10 秒會重讀。專案 CLAUDE.md 的慣例多一條：啟動路上的新讀取要接到共用的那份上，並加進這組測試。
-- 實測：作者的 `~/.tasuki`（KAN）跑 `doctor` 兩次，14 支變 7 支，約 4.4 秒變 1.8～2.0 秒，結果一樣是 0 error 0 warning。假 Jira 的測試在舊的 `tracker.ts` 上會紅，列出重複的 statuses、看板列表、看板設定；新的上面兩條都過。jira-cloud 其他測試照舊，只有打真 KAN 的 doctor 那條紅，main 上一樣（D142）。`start` 本身沒量：作者的 engine 沒在跑，起一顆會照他的規則認領 KAN 的卡。
+- 實測：作者的 `~/.tasuki`（KAN）跑 `doctor` 兩次，14 支變 7 支，約 4.4 秒變 1.8～2.0 秒，結果一樣是 0 error 0 warning。假 Jira 的測試在舊的 `tracker.ts` 上會紅，列出重複的 statuses、看板列表、看板設定；新的上面兩條都過。jira-cloud 其他測試照舊，只有打真 KAN 的 doctor 那條紅，main 上一樣（D142）。`start` 在暫停狀態下量：從啟動到印出 listening 3.4 秒，含第一輪 poll。
 - 重新檢視：10 秒讓人看到舊的結果時；第一輪 poll 本身變成啟動最慢的一段時。
 
 ## D144 看板列誰的卡由看的人選，跟 engine 接誰的卡分開
@@ -1677,7 +1677,7 @@
   - 人員清單只在進看板與 Tracker 頁存檔後讀，不跟著每 5 秒的看板重讀（D143 同一類的坑）。
   - core 的 `listBoard` 收 `BoardFilter`（`people`、`unassigned`），沒給就全部。REST 是 `GET /api/board?person=<id>&person=<id>&unassigned=1`，使用者 MCP 的 `list_board` 換成 `people` 與 `unassigned` 兩個參數，同一個 use case（D57）。`Board.assignee` 留著，看板用它決定哪些卡要標名字。
 - 理由：engine 的範圍改了會影響誰的卡被 agent 拿去做，看板想看誰只是畫面。綁在一起時，人只想看一眼別人的卡，也得動到 engine 的設定。
-- 實測：`pnpm check` 0 error；core 的看板那條改成驗「engine 只接 eli 時看板照樣列全部」與四種篩法；server 多 2 條（REST 的 query、MCP 的參數各自篩出一樣的結果）。sqlite 沒有人可以指派，下拉不會出現，所以沒有 E2E，跟 D133 一樣；Jira 上的畫面還沒在瀏覽器試。
+- 實測：`pnpm check` 0 error；core 的看板那條改成驗「engine 只接 eli 時看板照樣列全部」與四種篩法；server 多 2 條（REST 的 query、MCP 的參數各自篩出一樣的結果）。sqlite 沒有人可以指派，下拉不會出現，所以沒有 E2E，跟 D133 一樣。Jira（KAN）上用瀏覽器看過：預設顯示 Everyone；選項是 Unassigned 與 bingyi Ye；兩個都勾之後請求是 `/api/board?unassigned=1&person=<accountId>`，localStorage 存下兩個值，重新整理後選擇還在。KAN 當時沒有卡，篩出來的結果只靠單元與 server 測試。
 - 重新檢視：要把篩選跟著網址分享給別人時；有人要「只看指派給我的」而 tracker 認不出登入的是誰時。
 
 ## D145 `pnpm test` 與 `pnpm e2e` 不打真的 Jira，另開 `test:jira` 與 `e2e:jira`
@@ -1690,3 +1690,4 @@
   - postgres 的契約測試照舊：讀到 `POSTGRES_URL` 就跑，打的是本機的 container，又快又不會被別人動到（D130）。
 - 實測：`pnpm test` 55 個檔、666 條全過，2.6 秒，沒有碰 KAN（原本兩分多鐘）。`pnpm test:jira` 66 條全過，185 秒，`jira-cloud times (D140)` 不再逾時。`pnpm e2e` 33 條全過，沒有 `jira` project。同一天也把 KAN 看板缺的 9 欄用看板的內部 API 補上（Triage、Ready to Split、Splitting、Needs Answers、Split Review、Manual、AI Review、Ready to Rework、Blocked），`doctor` 那條契約測試才不再報看板沒放的 status。
 - 重新檢視：CI 要定期驗 Jira 時（另開一個排程 job 帶 secret 跑 `test:jira`）；假 Jira 的單元測試跟契約測試的結果對不上時。
+
