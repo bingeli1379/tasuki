@@ -414,27 +414,33 @@ export function createApp({
     assertEditsInstance(c.var.actor)
     const body = await c.req.json<{
       stations?: unknown
+      tasks?: unknown
       entry?: unknown
       done?: unknown
       preview?: unknown
     }>()
     if (!Array.isArray(body.stations) || typeof body.entry !== 'string')
       throw new InvalidInput('stations and entry are required')
-    const stations = body.stations.map((s: unknown) => {
+    if (body.tasks !== undefined && !Array.isArray(body.tasks))
+      throw new InvalidInput('tasks must be a list')
+    const named = (s: unknown) => {
       const o = (s ?? {}) as Record<string, unknown>
       if (typeof o['id'] !== 'string' || typeof o['name'] !== 'string')
-        throw new InvalidInput('each station needs an id and a name')
+        throw new InvalidInput('each station and task status needs an id and a name')
       return {
         id: o['id'],
         name: o['name'],
         ...(typeof o['key'] === 'string' && o['key'] !== '' ? { key: o['key'] } : {}),
       }
-    })
+    }
+    const stations = body.stations.map(named)
+    const tasks = (body.tasks ?? []).map(named)
     return c.json(
       await pushStatuses(
         tracker,
         {
           stations,
+          tasks,
           entry: body.entry,
           ...(typeof body.done === 'string' ? { done: body.done } : {}),
         },

@@ -1,6 +1,12 @@
-import { DEFAULT_WORKFLOW, InvalidInput } from '@tasuki/core'
+import {
+  DEFAULT_WORKFLOW,
+  InvalidInput,
+  type Account,
+  type StorePort,
+  type TrackerPort,
+} from '@tasuki/core'
 import { describe, expect, it } from 'vite-plus/test'
-import { DEFAULT_FLOW, defaultFlow, parseFlow } from './flow'
+import { createLiveFlow, DEFAULT_FLOW, defaultFlow, parseFlow } from './flow'
 
 const ctx = { agents: ['fake'], defaultMaxAttempts: 3 }
 const parse = (raw: unknown) => parseFlow(raw, ctx)
@@ -366,5 +372,38 @@ describe('parseFlow', () => {
       ['needs-answers', 'needs-answers', 'refining'],
       ['refining', 'refining', 'refining'],
     ])
+  })
+})
+
+describe('saving a flow with stations the tracker lacks', () => {
+  it('saves it and keeps what is left unmatched, so the engine still waits (D91)', async () => {
+    const raw = defaultFlow('fake')
+    const live = createLiveFlow(ctx, { flow: parse(raw), raw })
+    const store = {
+      saveSettings: async (_doc: string, expected: number | undefined, value: unknown) => ({
+        version: (expected ?? 0) + 1,
+        value,
+        savedBy: 'Eli',
+        savedAt: '2026-12-04T00:00:00Z',
+      }),
+    } as unknown as StorePort
+    // A tracker holding only the entry station's key.
+    const tracker = {
+      listStatuses: async (kind: string) =>
+        kind === 'item' ? [{ key: 'to-do', name: 'To Do' }] : [],
+      list: async () => [],
+    } as unknown as TrackerPort
+    const admin: Account = {
+      userId: 'u',
+      username: 'eli',
+      displayName: 'Eli',
+      access: 'admin',
+      disabled: false,
+      createdAt: '2026-12-04T00:00:00Z',
+    }
+    const saved = await live.save({ tracker, store }, admin, undefined, raw)
+    expect(saved.version).toBe(1)
+    expect(live.unmatched).toContain('refining')
+    expect(live.unmatched).not.toContain('to-do')
   })
 })

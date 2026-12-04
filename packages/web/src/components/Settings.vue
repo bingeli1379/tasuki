@@ -85,7 +85,8 @@ interface TrackerFinding {
 
 // What pushing the stations does to the tracker, or did (D135).
 interface StatusPush {
-  added: { id: string; name: string; key?: string }[]
+  added: { name: string; key?: string }[]
+  keys: { kind: 'item' | 'task'; id: string; key: string }[]
   left: TrackerStatus[]
   ordered?: boolean
 }
@@ -419,6 +420,11 @@ const pushBody = (preview: boolean) =>
     stations: stations.value
       .filter((s) => s.id !== '')
       .map((s) => ({ id: s.id, name: s.name || s.id, ...(s.key === '' ? {} : { key: s.key }) })),
+    tasks: TASK_STATUSES.map((s) => ({
+      id: s,
+      name: TASK_STATUS_DISPLAY[s],
+      ...(taskKeys.value[s] ? { key: taskKeys.value[s] } : {}),
+    })),
     entry: entry.value,
     ...(done.value === NO_DONE ? {} : { done: done.value }),
     preview,
@@ -435,21 +441,27 @@ async function previewPush(): Promise<void> {
   }
 }
 
-// The new statuses' keys go into the draft; saving the workflow keeps them.
+// Every station's and task status's key goes into the draft, the ones matched by name too;
+// saving the workflow keeps them.
 async function push(): Promise<void> {
   pushBusy.value = true
   try {
     const done = await call<StatusPush>('/api/flow/push', pushBody(false))
-    for (const added of done.added) {
-      const station = stations.value.find((s) => s.id === added.id)
-      if (station && added.key !== undefined) station.key = added.key
+    for (const k of done.keys) {
+      if (k.kind === 'task') taskKeys.value[k.id] = k.key
+      else {
+        const station = stations.value.find((s) => s.id === k.id)
+        if (station) station.key = k.key
+      }
     }
     const fresh = await call<FlowResponse>('/api/flow')
     if (loaded.value) loaded.value.trackerStatuses = fresh.trackerStatuses
     pushing.value = undefined
     void check()
     toast.add({
-      title: `Added ${done.added.length} to the tracker. Save the workflow to keep them.`,
+      title: `Every status has its key${
+        done.added.length > 0 ? `, ${done.added.length} added to the tracker` : ''
+      }. Save the workflow to keep them.`,
       color: 'success',
     })
     if (done.ordered === false)

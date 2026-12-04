@@ -381,7 +381,7 @@ export function createLiveFlow(
     async save(deps, actor, expected, raw) {
       assertEditsFlow(actor)
       const next = parseFlow(raw, context)
-      const version = await saveFlow(deps, actor, flow.statuses, {
+      const { saved: version, unmatched } = await saveFlow(deps, actor, flow.statuses, {
         expected,
         flow: raw,
         mapping: next.statuses,
@@ -389,7 +389,7 @@ export function createLiveFlow(
       flow = next
       map = createStatusMap(next.statuses)
       saved = { version: version.version, flow: raw }
-      live.unmatched = []
+      live.unmatched = unmatched
       return version
     },
   }

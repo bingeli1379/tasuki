@@ -794,7 +794,14 @@ export function createJiraTracker(
       // A station without a status of its own takes one of the same name before a new one.
       const keyOf = (st: (typeof stations)[number]) =>
         st.key !== undefined && held.has(st.key) ? st.key : byName.get(st.name.toLowerCase())
-      const missing = stations.filter((st) => keyOf(st) === undefined)
+      // A station and a task status of the same name share one status, made once.
+      const missing = [
+        ...new Map(
+          stations
+            .filter((st) => keyOf(st) === undefined)
+            .map((st) => [st.name.toLowerCase(), st] as const),
+        ).values(),
+      ]
       const used = new Set([
         ...stations.map(keyOf),
         ...ctx.statuses.mapped('task').map((t) => ctx.statuses.toTracker('task', t)),
@@ -802,7 +809,12 @@ export function createJiraTracker(
       const left = current.statuses
         .filter((st) => held.has(st.id) && !used.has(st.id))
         .map((st) => ({ key: st.id, name: st.name }))
-      if (preview) return { added: missing.map(({ id, name }) => ({ id, name })), left }
+      const keyed = () =>
+        stations.flatMap((st) => {
+          const key = keyOf(st)
+          return key === undefined ? [] : [{ kind: st.kind, id: st.id, key }]
+        })
+      if (preview) return { added: missing.map(({ name }) => ({ name })), keys: keyed(), left }
 
       if (missing.length > 0) {
         const refs = missing.map(() => randomUUID())
@@ -860,14 +872,17 @@ export function createJiraTracker(
         for (const st of after.workflows[0]?.statuses ?? [])
           held.add((st as { statusReference: string }).statusReference)
       }
-      const keys = stations.map((st) => ({ ...st, key: keyOf(st) }))
-      const order = [...new Set(keys.map((st) => st.key).filter((k) => k !== undefined))]
+      const keys = keyed()
+      // The board in the stations' order; task statuses sit wherever the board has them.
+      const order = [...new Set(keys.filter((k) => k.kind === 'item').map((k) => k.key))]
       const ordered = await orderBoard(order)
       layoutRead = undefined
       return {
-        added: keys
-          .filter((st) => missing.some((m) => m.id === st.id))
-          .map(({ id, name, key }) => ({ id, name, ...(key === undefined ? {} : { key }) })),
+        added: missing.map(({ name }) => {
+          const key = byName.get(name.toLowerCase())
+          return { name, ...(key === undefined ? {} : { key }) }
+        }),
+        keys,
         left,
         ordered,
       } satisfies StatusPush

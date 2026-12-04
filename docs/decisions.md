@@ -1729,3 +1729,28 @@
   - beta 不算「已經上線」（作者 2026-12-04）：beta 期間 config、DB schema、API、MCP tool 照舊直接改，不寫轉換、不留舊路徑，beta 的使用者升版自己重來。顧兼容從發 `1.0.0` 到 `latest` 開始。
 - 理由：不帶 tag 的 `npm i` 拿的是 `latest`，beta 只會被明確要它的人裝到。beta 本來就是給人踩坑的，這時候就綁兼容，等於把還沒驗過的形狀定死。
 - 重新檢視：官方 plugin 要不要跟本體分開升版時；有 beta 的使用者真的需要帶著資料升版時。
+
+## D148 站沒對到 tracker 的 status 也能存流程，警告合成一筆
+
+- 背景：2026-12-04 作者在 KAN 上開一台新的 instance，預設流程的 14 站都對不到 Jira 的 status。Workflow 頁一站一個警告框，同一句話重複 14 次；只要還有一站沒對到，`saveFlow` 就拒絕存檔，等於要一次對完 14 站才存得進去。作者不知道怎麼解，也不能一站一站來。
+- 決定：
+  - `saveFlow` 不再因為沒對到的站拒絕存檔，改成回傳還剩哪些站（`unmatched`），`LiveFlow` 存完把它記成 `flow.unmatched`。engine 照 D91 只要還有站沒對到就不派 Run，看板頂端照樣提示，所以多擋這一關換不到安全。拿掉或改 key 時上面還有卡的檢查照舊。
+  - `trackerChecks`（`doctor` 與 Workflow 頁共用）把沒對到的站合成一筆警告，一次列出全部，後面只說一次怎麼處理。只有一站時用單數。
+- 理由：一站一個框跟一次全對完才能存，兩個加起來就是作者遇到的牆。存一份對了一半的流程只會比全部沒對好，不會更糟。Jira 的 `/search/jql` 碰到不存在的 status 回 200 加空清單（2026-12-04 對 KAN 實測），看板讀得出來，不會因為存了沒對完的流程而壞掉。
+- 實測：`pnpm test` 896 條、`pnpm check` 0 error。core 的「拒絕存檔」那條改成「照樣存，回報 `task to-do` 還沒對到」；server 多一條：存了只對到 entry 站的預設流程，`flow.unmatched` 裡有 `refining`、沒有 `to-do`；`trackerChecks` 多兩條（三站合成一筆、一站用單數、全對到時沒有警告），它原本沒有測試。
+- 重新檢視：有 tracker 對不存在的 status 會報錯而不是回空時（那時 list 要先濾掉沒對到的 key）。
+
+## D149 一次 push 就把站跟 task status 全部對好
+
+- 背景：2026-12-04 作者用使用者的角度從頭試：新 instance 接 KAN，照提示按「Push the statuses to the tracker」，存檔還是被擋，警告也沒消失。查下來 D135 的 push 有兩個洞，當初在 MID 上測沒碰到，因為那邊 task 早就對好、站也都是新的：
+  - 只管 9 個站，task 的 5 個 status 沒管。新 instance 的 task 還是 `to-do` 這種邏輯名，對不上 Jira。
+  - 只回傳新建的 status 的 key。照名字對上 Jira 既有 status 的站（KAN 上的 Ready to Split、Needs Answers 這些）沒有 key 回來，設定頁也就不會填，存了照樣對不上。
+- 決定：
+  - push 連 task status 一起送（`PushStatusesInput.tasks`，`StationToPush.kind`）。task 的分類：`to-do` 是待辦、`done` 是完成、其他是進行中。
+  - 回傳多一個 `keys`，列出每個站與 task status 最後的 key，照名字對上的也算；設定頁照它把站的 key 與 task 的下拉都填好，按 Save 才存。`added` 改成一個名字一筆：站跟 task 同名的（To Do、In Review、Done）共用同一個 Jira status，只建一次。
+  - 看板欄位照樣只照站的順序排，task status 留在看板原本的位置。
+- 理由：提示叫使用者按 push，push 卻只做一半，使用者照做完還是卡住，也不知道還差什麼。這是 D148 那面牆的最後一塊。
+- 用中文介面建的 project：Jira 給預設的四個 status 取了翻譯過的名字（KAN 是待辦事項、進行中、審核中、完成），`/project/{key}/statuses` 回的是這些名字，另外帶 `untranslatedName`（To Do、In Progress、In Review、Done）。push 讀的 `/workflows` 回的是沒翻譯的原名，所以 To Do 站照名字就對上待辦事項，不會再建一個英文的 To Do（2026-12-04 對 KAN 查過兩支 API）。設定頁的下拉照樣顯示翻譯過的名字。
+- 代價：team-managed project 裡 task 的 issue type 用的不是同一個 workflow 時，新建的 status 只加進 item 那個 workflow，task 那邊還是要手動選。KAN 與 MID 都是所有 issue type 共用一個 workflow（D59）。
+- 實測：`pnpm test` 899 條、`pnpm check` 0 error。core 的 push 測試加上 task 的分類；jira-cloud 多兩條假 Jira 的測試：真的 push 時，照名字對上的站與 task 都拿到 key、站與 task 同名的 In Review 只建一次、task 才有的 Manual 也建；預覽不動 Jira，只回報要加的名字與已經對得上的 key。還沒在真的 KAN 上按過，要等作者那台裝了新版再按一次確認。
+- 重新檢視：有 team-managed project 的 task 用另一個 workflow 時。

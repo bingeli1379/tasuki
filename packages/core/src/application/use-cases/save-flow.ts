@@ -76,20 +76,26 @@ export interface FlowChange {
   mapping: StatusMapping
 }
 
+// A station keyed to no tracker status does not stop the save: the engine starts no Run while
+// any is left (D91), so a flow can be put right a station at a time. unmatched is what is left.
 export async function saveFlow(
   deps: { tracker: TrackerPort; store: StorePort },
   actor: Account,
   current: StatusMapping,
   change: FlowChange,
-): Promise<SettingsVersion> {
+): Promise<{ saved: SettingsVersion; unmatched: string[] }> {
   assertEditsFlow(actor)
   const unmatched = await unmatchedStatuses(deps.tracker, change.mapping)
-  if (unmatched.length > 0)
-    throw new InvalidInput(`not a status in the tracker: ${unmatched.join(', ')}`)
   const left = await stranded(deps.tracker, current, change.mapping)
   if (left.length > 0)
     throw new InvalidInput(
       `move these off the statuses removed, rekeyed or no longer first of a shared key: ${left.join(', ')}`,
     )
-  return deps.store.saveSettings('flow', change.expected, change.flow, actor.displayName)
+  const saved = await deps.store.saveSettings(
+    'flow',
+    change.expected,
+    change.flow,
+    actor.displayName,
+  )
+  return { saved, unmatched }
 }

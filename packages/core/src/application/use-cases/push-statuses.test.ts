@@ -5,12 +5,17 @@ import { trackerStub } from '../../testing/tracker-stub'
 import { pushStatuses } from './push-statuses'
 
 describe('pushing the stations to the tracker (D135)', () => {
-  it('sorts each station as the tracker does: where new items start, finished, the rest', async () => {
+  it('sorts each station and task status as the tracker does: to do, finished, the rest (D149)', async () => {
     let sent: readonly StationToPush[] = []
     const tracker = trackerStub({
       pushStatuses: (stations, preview) => {
         sent = stations
-        return Promise.resolve({ added: [], left: [], ...(preview ? {} : { ordered: true }) })
+        return Promise.resolve({
+          added: [],
+          keys: [],
+          left: [],
+          ...(preview ? {} : { ordered: true }),
+        })
       },
     })
     const input = {
@@ -19,14 +24,22 @@ describe('pushing the stations to the tracker (D135)', () => {
         { id: 'ai-review', name: 'AI Review' },
         { id: 'done', name: 'Done', key: '2' },
       ],
+      tasks: [
+        { id: 'to-do', name: 'To Do' },
+        { id: 'manual', name: 'Manual' },
+        { id: 'done', name: 'Done' },
+      ],
       entry: 'to-do',
       done: 'done',
     }
-    expect(await pushStatuses(tracker, input, true)).toEqual({ added: [], left: [] })
-    expect(sent.map((s) => [s.id, s.category])).toEqual([
-      ['to-do', 'todo'],
-      ['ai-review', 'in-progress'],
-      ['done', 'done'],
+    expect(await pushStatuses(tracker, input, true)).toEqual({ added: [], keys: [], left: [] })
+    expect(sent.map((s) => [s.kind, s.id, s.category])).toEqual([
+      ['item', 'to-do', 'todo'],
+      ['item', 'ai-review', 'in-progress'],
+      ['item', 'done', 'done'],
+      ['task', 'to-do', 'todo'],
+      ['task', 'manual', 'in-progress'],
+      ['task', 'done', 'done'],
     ])
   })
 
