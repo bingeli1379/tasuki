@@ -1679,6 +1679,7 @@
 - 理由：engine 的範圍改了會影響誰的卡被 agent 拿去做，看板想看誰只是畫面。綁在一起時，人只想看一眼別人的卡，也得動到 engine 的設定。
 - 實測：`pnpm check` 0 error；core 的看板那條改成驗「engine 只接 eli 時看板照樣列全部」與四種篩法；server 多 2 條（REST 的 query、MCP 的參數各自篩出一樣的結果）。sqlite 沒有人可以指派，下拉不會出現，所以沒有 E2E，跟 D133 一樣。Jira（KAN）上用瀏覽器看過：預設顯示 Everyone；選項是 Unassigned 與 bingyi Ye；兩個都勾之後請求是 `/api/board?unassigned=1&person=<accountId>`，localStorage 存下兩個值，重新整理後選擇還在。KAN 當時沒有卡，篩出來的結果只靠單元與 server 測試。
 - 重新檢視：要把篩選跟著網址分享給別人時；有人要「只看指派給我的」而 tracker 認不出登入的是誰時。
+- 後續（2026-12-04，作者自測手機寬度）：Jira 模式多了選人的下拉之後，header 在 427 寬塞不下，鈴鐺、深色模式、齒輪被擠出畫面，整頁被撐寬。改成小於 `sm` 時選人、Resume／Pause、New item 都只剩 icon，跟旁邊的 icon 按鈕一樣是 32×32，文字留給螢幕閱讀器（`max-sm:sr-only`），選單另外給最小寬度，不然會跟著按鈕縮成只剩勾勾。作者接著要兩件事：有篩人時按鈕不明顯（原本的 soft 是灰的），改成主色的淡底；放人頭像。`Person` 多選填的 `avatar`，是不用登入 tracker 也載得到的圖片網址；Jira 從原本那支 `user/assignable/search` 取 `avatarUrls['48x48']`（gravatar 加 Atlassian 的公開 CDN，不帶 token 實測 200），不多打請求，使用者 MCP 的 `list_people` 也跟著帶。按鈕的前面：沒篩人是一群人的 icon，只篩一個就是他的頭像（Unassigned 是「沒人」的 icon），篩好幾個是主色的一群人 icon。實測：jira-cloud 多一條假 Jira 的測試（帶出頭像、沒頭像的照常、app 帳號不列）；`pnpm test` 893 條、`pnpm check` 0 error；在 KAN 那台看板上用 Playwright 量 427 與 375 寬，header 六顆都是 32×32、整頁寬度等於視窗寬；頭像用攔下 `/api/people` 換成真的 Jira 回應的方式看過手機與桌機，因為作者那台引擎還是舊的 jira-cloud。
 
 ## D145 `pnpm test` 與 `pnpm e2e` 不打真的 Jira，另開 `test:jira` 與 `e2e:jira`
 

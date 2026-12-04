@@ -228,8 +228,10 @@ async function save(): Promise<void> {
         >
           <template #description>
             <span class="flex flex-col items-start gap-2">
-              <span class="flex items-center gap-2">
-                <code class="font-mono text-xs">{{ missing.install }}</code>
+              <span class="flex items-start gap-2 self-stretch">
+                <code class="min-w-0 flex-1 font-mono text-xs break-all">{{
+                  missing.install
+                }}</code>
                 <UButton
                   icon="i-lucide-copy"
                   aria-label="Copy"

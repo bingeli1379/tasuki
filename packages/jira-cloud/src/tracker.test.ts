@@ -126,6 +126,47 @@ describe('jira-cloud reads on the way to a start', () => {
   })
 })
 
+describe('jira-cloud people', () => {
+  it('lists the people with their avatar, leaving apps out', async () => {
+    const jira = (async (_method: string, path: string) => {
+      if (!path.startsWith('/user/assignable/search?project=S'))
+        throw new Error(`unexpected ${path}`)
+      return [
+        {
+          accountId: 'a1',
+          displayName: 'Eli',
+          accountType: 'atlassian',
+          avatarUrls: { '24x24': 'https://cdn/eli-24.png', '48x48': 'https://cdn/eli-48.png' },
+        },
+        { accountId: 'a2', displayName: 'No Face', accountType: 'atlassian' },
+        { accountId: 'bot', displayName: 'Automation', accountType: 'app' },
+      ]
+    }) as JiraRequest
+    const tracker = createJiraTracker(
+      {
+        clock: { now: () => new Date(0) },
+        configDir: '',
+        dataDir: '',
+        statuses: createStatusMap({ item: { todo: '1' } }),
+      },
+      parseOptions({
+        baseUrl: 'https://x.atlassian.net',
+        email: 'e',
+        apiToken: 't',
+        project: 'S',
+        issueTypes: { item: '10', task: '11' },
+        dependencyLinkType: '1',
+      }),
+      jira,
+      (() => Promise.reject(new Error('not used'))) as JiraFetch,
+    )
+    expect(await tracker.people?.()).toEqual([
+      { id: 'a1', name: 'Eli', avatar: 'https://cdn/eli-48.png' },
+      { id: 'a2', name: 'No Face' },
+    ])
+  })
+})
+
 describe('jira-cloud on a board with sprints (D140)', () => {
   // A fake Jira: one board, its sprints as given; records the JQL searched and what was moved.
   const fake = (active: number[] | 'none') => {

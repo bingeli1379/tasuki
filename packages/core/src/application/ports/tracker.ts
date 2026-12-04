@@ -85,6 +85,8 @@ export interface StatusPush {
 export interface Person {
   id: string
   name: string
+  // A picture of them a browser can load without signing in to the tracker.
+  avatar?: string
 }
 
 // Each call takes effect on its own; there is no transaction across calls (D47).

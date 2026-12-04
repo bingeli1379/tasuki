@@ -995,14 +995,25 @@ export function createJiraTracker(
     },
 
     async people() {
-      const users = await jira<{ accountId: string; displayName: string; accountType: string }[]>(
+      const users = await jira<
+        {
+          accountId: string
+          displayName: string
+          accountType: string
+          avatarUrls?: Record<string, string>
+        }[]
+      >(
         'GET',
         `/user/assignable/search?project=${encodeURIComponent(options.project)}&maxResults=1000`,
       )
       // Apps and customers show up too; only people do the work.
       return users
         .filter((u) => u.accountType === 'atlassian')
-        .map((u) => ({ id: u.accountId, name: u.displayName }))
+        .map((u) => {
+          // Served from a public CDN, so the board shows it without the Jira token.
+          const avatar = u.avatarUrls?.['48x48']
+          return { id: u.accountId, name: u.displayName, ...(avatar ? { avatar } : {}) }
+        })
     },
 
     async deleteComment(target, id) {

@@ -956,7 +956,7 @@ function dropOutcome(rule: RuleDraft, name: string): void {
               </UFormField>
             </li>
           </ul>
-          <UDropdownMenu :items="addItems" :content="{ align: 'start' }">
+          <UDropdownMenu :items="addItems" :content="{ align: 'end' }">
             <UButton
               label="Add a rule"
               icon="i-lucide-plus"
