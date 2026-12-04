@@ -301,7 +301,7 @@ const FORM: OptionsForm = {
       type: 'boolean',
       showWhen: { key: 'auth', value: 'inherit-login' },
       description:
-        "Loads this machine's settings, CLAUDE.md, hooks, plugins and MCP servers, as claude in a terminal does. A Run then differs from machine to machine, and those MCP servers are not checked.",
+        "Loads this machine's settings, CLAUDE.md, hooks, plugins and MCP servers, as claude in a terminal does. A Run then differs from machine to machine, and those MCP servers are not checked. The agent gets their tools with your sign-in: a tracker's MCP server, such as Atlassian's, lets it move items itself, which the engine cannot stop.",
     },
     {
       key: 'model',

@@ -78,21 +78,41 @@ const editsFlow = computed(
 // The gear holds what is the instance's, each item for whoever may change it; what is your
 // own stays under your name (D105).
 const isAdmin = computed(() => auth.value?.mode === 'none' || auth.value?.me?.access === 'admin')
-const settingsItems = computed(() => [
-  ...(editsFlow.value ? [{ label: 'Workflow', onSelect: () => (settingsOpen.value = true) }] : []),
-  ...(isAdmin.value
-    ? [
-        { label: 'Tracker', onSelect: () => (trackerOpen.value = true) },
-        { label: 'Store', onSelect: () => (storeOpen.value = true) },
-        { label: 'Agents', onSelect: () => (agentsOpen.value = true) },
-        { label: 'Repositories', onSelect: () => (reposOpen.value = true) },
-        { label: 'General', onSelect: () => (generalOpen.value = true) },
-      ]
-    : []),
-  ...(isAdmin.value && auth.value?.me !== undefined
-    ? [{ label: 'Accounts', onSelect: () => (accountsOpen.value = true) }]
-    : []),
-])
+// Grouped by what each page is about; a group only shows when it has a page for whoever looks.
+const settingsItems = computed(() =>
+  [
+    {
+      label: 'Flow',
+      items: editsFlow.value
+        ? [{ label: 'Workflow', onSelect: () => (settingsOpen.value = true) }]
+        : [],
+    },
+    {
+      label: 'Connections',
+      items: isAdmin.value
+        ? [
+            { label: 'Tracker', onSelect: () => (trackerOpen.value = true) },
+            { label: 'Store', onSelect: () => (storeOpen.value = true) },
+            { label: 'Agents', onSelect: () => (agentsOpen.value = true) },
+            { label: 'Repositories', onSelect: () => (reposOpen.value = true) },
+          ]
+        : [],
+    },
+    {
+      label: 'This engine',
+      items: [
+        ...(isAdmin.value
+          ? [{ label: 'General', onSelect: () => (generalOpen.value = true) }]
+          : []),
+        ...(isAdmin.value && auth.value?.me !== undefined
+          ? [{ label: 'Accounts', onSelect: () => (accountsOpen.value = true) }]
+          : []),
+      ],
+    },
+  ]
+    .filter((g) => g.items.length > 0)
+    .map((g) => [{ label: g.label, type: 'label' as const }, ...g.items]),
+)
 const tasks = ref<Record<string, { done: number; total: number }>>({})
 // Items a Run sent off on failing or giving up, while they are still where it put them.
 const failed = ref<

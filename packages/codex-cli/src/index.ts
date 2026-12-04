@@ -173,7 +173,7 @@ const FORM: OptionsForm = {
       type: 'boolean',
       showWhen: { key: 'auth', value: 'inherit-login' },
       description:
-        "Loads this machine's codex config and rules, as codex in a terminal does. A Run then differs from machine to machine.",
+        "Loads this machine's codex config and rules, MCP servers included, as codex in a terminal does. A Run then differs from machine to machine. The agent gets those servers' tools with your sign-in: a tracker's, such as Atlassian's, lets it move items itself, which the engine cannot stop.",
     },
     { key: 'model', label: 'Model', type: 'text', placeholder: 'the CLI default' },
     {
