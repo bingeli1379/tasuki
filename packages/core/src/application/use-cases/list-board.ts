@@ -1,4 +1,4 @@
-import type { Rule } from '../../domain/rule'
+import { runningStatus, type Rule } from '../../domain/rule'
 import type { Roles, Workflow } from '../../domain/workflow'
 import type { Ref, WorkUnit } from '../../domain/work-unit'
 import type { StorePort } from '../ports/store'
@@ -87,6 +87,15 @@ export async function listBoard(
     if (t.status === 'done') count.done++
   }
   const statusOf = new Map(items.map((i) => [i.ref, i.status]))
+  // The engine moves the item before it finishes the Run, and claims it after starting one
+  // (finish-run.ts, claim-items.ts): a live Run counts only while its item is still where
+  // its rule works, or it would follow the card into another column.
+  const ruleOf = new Map(rules.map((r) => [r.id, r]))
+  const working = live.filter((r) => {
+    const rule = ruleOf.get(r.rule)
+    const at = statusOf.get(r.item)
+    return rule === undefined || at === rule.watch || at === runningStatus(rule)
+  })
   const failed: Board['failed'] = {}
   // A person moving it on, or the next Run, puts it behind them.
   for (const run of [...failedRuns, ...gaveUp])
@@ -99,10 +108,10 @@ export async function listBoard(
       }
   return {
     columns,
-    running: [...new Set(live.map((r) => r.item))],
+    running: [...new Set(working.map((r) => r.item))],
     failed,
     stopping: [
-      ...new Set(live.filter((r) => r.cancelRequestedAt !== undefined).map((r) => r.item)),
+      ...new Set(working.filter((r) => r.cancelRequestedAt !== undefined).map((r) => r.item)),
     ],
     tasks: counts,
     holdLabel,
