@@ -59,6 +59,7 @@ import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createAgentMcpServer } from './agent-mcp'
+import { trackerChecks } from './doctor'
 import { DEFAULT_FLOW, type LiveFlow } from './flow'
 import type { LiveInstance } from './instance'
 import type { StoreSettings } from './store-settings'
@@ -397,6 +398,15 @@ export function createApp({
           : { item: await tracker.listStatuses('item'), task: await tracker.listStatuses('task') },
       // Whether the stations can be pushed to the tracker's own statuses (D135).
       canPush: tracker.pushStatuses !== undefined,
+    })
+  })
+  // What the start prints about the saved flow against the tracker (D95), for the page where
+  // it is put right. Jira reads every board's configuration, so the page asks for it on its
+  // own rather than on every poll (D142).
+  app.get('/api/flow/check', async (c) => {
+    assertEditsFlow(c.var.actor)
+    return c.json({
+      findings: await trackerChecks(plainTracker, trackerSettings.current().plugin, flow),
     })
   })
   // Changes the tracker's workflow, someone else's system: an admin's, after a preview (D135).

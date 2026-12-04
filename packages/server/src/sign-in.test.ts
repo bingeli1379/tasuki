@@ -242,6 +242,7 @@ describe('accounts', () => {
     const cookie = (c: string) => ({ headers: { Cookie: c } })
     expect((await e.app.request('/api/flow', cookie(member))).status).toBe(403)
     expect((await e.app.request('/api/flow', json('PUT', { flow: {} }, member))).status).toBe(403)
+    expect((await e.app.request('/api/flow/check', cookie(member))).status).toBe(403)
     expect((await e.app.request('/api/flow', cookie(admin))).status).toBe(200)
     await e.app.request(
       `/api/accounts/${amy.userId}`,

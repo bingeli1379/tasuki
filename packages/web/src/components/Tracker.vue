@@ -85,6 +85,9 @@ async function load(): Promise<void> {
     otherPlugin.value = builtIn ? '' : res.plugin
     fill(res, res.options)
     error.value = ''
+    // A saved tracker has what a lookup needs, so its selects show names rather than ids
+    // without a click; a new one waits for the form to be filled.
+    if (res.lookup && res.version !== undefined) void lookUp()
   } catch (e) {
     error.value = messageOf(e)
   }

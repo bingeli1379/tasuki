@@ -1644,3 +1644,13 @@
 - 實測：postgres 71 條全過，多一條：給一個不存在的 schema 時建出來、表放進去，省略時落在 `tasuki`。tracker 借 store 連線的那條改成借 schema。server 與 cli 258 條全過。撞 port 用打包後的版本試過：背景一顆在跑時前景再 `tasuki start`，印出「already running on ~/.tasuki (pid 26389): open http://127.0.0.1:8787, or tasuki stop first」、exit 1，背景那顆照常活著。
 - 重新檢視：有人要 tasuki 的表跟別的 schema 共用時；要在啟動時就擋同一個 `dataDir` 的第二顆時。
 
+## D142 Workflow 頁列出啟動時印的 tracker 檢查
+
+- 背景：2026-12-04 作者在 terminal 看到「board "KAN board" has no column for task status manual (10012)」，打開設定頁卻什麼都沒有。D95 讓第 8 條與 tracker 沒有的 status 只在啟動時印出來，理由是要到設定頁改，但設定頁看不到這些。Agents 頁早就會自己跑 agent 的檢查（D119），tracker 這邊沒有對應的。
+- 決定：
+  - 新增 `GET /api/flow/check`，跑的跟啟動時同一個 `trackerChecks`（tracker 沒有的 status、workflow 不允許的轉移、Jira 看板沒放的 status），權限跟讀流程一樣（D91）。不進使用者 MCP，跟流程設定一樣。
+  - Workflow 頁打開時呼叫一次，結果列在最上面；Push 改了 tracker 之後再呼叫一次。檢查的是存好的流程，不是表單上還沒存的。
+  - 同一天作者也提到 Tracker 頁每次打開都要按 Look up，下拉才顯示名字，不然只看到 `10000` 這種 id。改成存過的 tracker（有 `version`）打開時自動查一次；還沒存過的照舊等人填完再按，免得一打開就跳查不到的錯。
+  - 放 Workflow 頁不放 Tracker 頁：這些都是流程對不上 tracker，要在 Workflow 頁換對應的 status 或 Push。不放看板頂端：Jira 每個看板都要讀一次 configuration，不能跟著每輪 poll 跑。
+- 實測：`pnpm check` 0 error；server 多 1 條（`/api/flow/check` 回 tracker 的 `doctor` 結果並帶上 `where`），權限那條多驗 member 拿到 403；E2E sqlite 的 settings 12 條全過。`pnpm test` 只有 jira 的 doctor 那條失敗，main 上一樣：KAN board 現在有 9 個 status 沒放進任何一欄。Jira 上的畫面（警告列在 Workflow 頁、Tracker 頁自動查）還沒在瀏覽器試，作者的 engine 正接著 KAN（D66）。
+- 重新檢視：看板也需要讓不能改流程的人看到這些時；檢查要跟著表單上還沒存的草稿即時跑時。
