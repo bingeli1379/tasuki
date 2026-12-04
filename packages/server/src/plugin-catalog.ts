@@ -22,6 +22,12 @@ const OFFICIAL: { package: string; label: string; store?: string; tracker?: stri
     store: 'A MySQL database several machines reach',
     tracker: "The store's database, or another",
   },
+  {
+    package: '@tasuki/mssql',
+    label: 'SQL Server',
+    store: 'A SQL Server database several machines reach',
+    tracker: "The store's database, or another",
+  },
   { package: '@tasuki/jira-cloud', label: 'Jira', tracker: 'A Jira Cloud project' },
 ]
 
