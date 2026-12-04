@@ -183,7 +183,7 @@ const trackers = [
               apiToken: process.env['JIRA_API_TOKEN'],
               project: process.env['JIRA_TEST_PROJECT'],
               issueTypes: {
-                item: process.env['JIRA_TEST_ITEM_TYPE'],
+                items: [process.env['JIRA_TEST_ITEM_TYPE']],
                 task: process.env['JIRA_TEST_TASK_TYPE'],
               },
               dependencyLinkType: process.env['JIRA_TEST_LINK_TYPE'],

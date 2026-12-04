@@ -9,6 +9,7 @@ export interface OptionField {
   description?: string
   placeholder?: string
   choices?: { value: string; label: string }[]
+  multiple?: boolean
   showWhen?: { key: string; value: string }
   add?: string
 }
@@ -78,7 +79,8 @@ export function toValues(
       if (v === undefined) return [f.key, '']
       if (f.type === 'list' && f.add !== undefined)
         return [f.key, Array.isArray(v) && v.length > 0 ? JSON.stringify(v) : '']
-      if (f.type === 'list') return [f.key, Array.isArray(v) ? v.join('\n') : '']
+      if (f.type === 'list' || f.multiple === true)
+        return [f.key, Array.isArray(v) ? v.join('\n') : '']
       if (f.type === 'json') return [f.key, JSON.stringify(v, null, 2)]
       return [f.key, typeof v === 'string' ? v : '']
     }),
@@ -86,16 +88,18 @@ export function toValues(
 }
 
 // After a lookup, a required field left empty takes its first choice, which the person can
-// still change (D129). An optional one stays empty: empty is a choice of its own there (D133).
+// still change (D129); one that takes several takes them all (D152). An optional one stays
+// empty: empty is a choice of its own there (D133).
 export function pickFirstChoices(
   values: Record<string, string>,
   choices: Record<string, { value: string }[]>,
   required: ReadonlySet<string>,
+  multiple: ReadonlySet<string> = new Set(),
 ): Record<string, string> {
   const out = { ...values }
   for (const [key, list] of Object.entries(choices))
     if (required.has(key) && (out[key] ?? '') === '' && list.length > 0)
-      out[key] = list[0]?.value ?? ''
+      out[key] = multiple.has(key) ? list.map((c) => c.value).join('\n') : (list[0]?.value ?? '')
   return out
 }
 
@@ -152,7 +156,7 @@ export function toOptions(
     } else if (f.type === 'list' && f.add !== undefined) {
       value = (JSON.parse(text) as string[]).map((l) => l.trim()).filter((l) => l !== '')
       if ((value as string[]).length === 0) continue
-    } else if (f.type === 'list')
+    } else if (f.type === 'list' || f.multiple === true)
       value = text
         .split('\n')
         .map((l) => l.trim())

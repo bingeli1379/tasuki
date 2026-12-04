@@ -1778,3 +1778,17 @@
 - 理由：只動 comment 的字串與一條紀錄，前台的 Activity 每一則都是「發生什麼 → 從哪到哪 → 為什麼」同一個形狀。
 - 代價：已經存在 tracker 裡的舊 comment 照舊顯示原本的樣子（還沒上線，不轉換，D147）。
 - 重新檢視：要讓人分得出是誰為了什麼移動，而標題一樣讓人找不到時。
+
+## D152 Jira 的 item 可以是好幾種 issue type，子任務不分類型都是 task
+
+- 背景：2026-12-05 作者用 TET 測試，Tracker 頁查完自動帶了第一個 issue type「故事」，可是卡片都是「任務」，看板一張都讀不到。作者說一個 project 裡 item 本來就會有好幾種，問三個下拉能不能都不用選。
+- 決定：
+  - `issueTypes.item`（一個）改成 `issueTypes.items`（陣列）。這些類型的 issue 都是 item，New item 建卡時用第一個。表單欄位加 `multiple`，查回來時預設全部勾起來；查回來的清單照舊不含 Epic，Epic 底下掛的是 Story，不是子任務。
+  - task 不再限定類型：item 底下的子任務不管哪一種，都是它的 task，`list('task')` 用 `issuetype in subTaskIssueTypes()`。`issueTypes.task` 只剩「新的 task 建成哪一種」。
+  - `dependencyLinkType` 不動。它是「意思」不是分類：relates to、duplicates 不是「要等它做完」，全收的話隨手連一條 relates 就會讓 task 永遠派不出去。site 上有 Blocks 時查回來只給 Blocks（D129 已經這樣）。
+  - 必填的 `select` 查回來只有一個選項時，填好就藏起來，不只填好（修改 D129 的畫面部分）。一般的 project 只有一種子任務、site 有 Blocks，Jira 表單因此只剩 item 類型一格要看。
+  - status：item 的 status 選單只列每一種 item 類型的 workflow 都有的 status，因為對照只有一份，只有某一種有的 status，另一種的卡移不進去。doctor 對每個 workflow 檢查轉移。push 對所有 item 類型一起讀 workflow：Jira 一個 workflow 只回一次，team-managed project 預設全部類型共用一套（2026-12-05 在 TET 實測，五種類型同一個 workflow）；讀到不只一套就拒絕，請人讓它們共用或只勾共用同一套的類型。
+- 理由：前台少一個一定會選錯的欄位（查回來的第一個常常不是團隊開卡用的那種），後台多的是 JQL 從 `=` 改 `in`、status 取交集與 push 多一條檢查。
+- 代價：「New item 建成第一個勾的類型」，順序跟查回來的順序一樣，要換建卡類型得先取消再重新勾。company-managed project 每種類型的 workflow 可以不同，push 在那裡本來就不做（只有 Jira admin 能改）。已經存的 `issueTypes.item` 讀不進去，engine 起不來，要手動改 store（還沒上線，D147）。
+- 重新檢視：有人要分開指定「建卡用哪一種」時；有人要 push 到好幾套 workflow 時。
+

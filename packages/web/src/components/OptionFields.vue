@@ -27,13 +27,16 @@ const replacing = ref(new Set<string>())
 const NONE = '\u0000none'
 const selectItems = (f: OptionField): { value: string; label: string }[] => {
   const listed = props.choices?.[f.key] ?? f.choices ?? []
-  return f.required || listed.length === 0
+  return f.required || f.multiple || listed.length === 0
     ? listed
     : [{ value: NONE, label: f.placeholder ?? 'None' }, ...listed]
 }
 
+// A required select a lookup found one choice for has nothing to ask: it is filled with that
+// one and kept out of sight, as a project with one sub-task type (D152).
 const shown = (f: OptionField): boolean =>
-  f.showWhen === undefined || values.value[f.showWhen.key] === f.showWhen.value
+  (f.showWhen === undefined || values.value[f.showWhen.key] === f.showWhen.value) &&
+  !(f.type === 'select' && f.required === true && props.choices?.[f.key]?.length === 1)
 
 // A JSON field is checked once the person leaves it, then as they fix it; valid, it is laid
 // out two spaces deep.
@@ -122,6 +125,15 @@ const rows = (f: OptionField): number =>
       :label="f.label"
       :description="f.description ?? ''"
       @update:model-value="(v) => (values[f.key] = v === true ? 'true' : '')"
+    />
+    <USelect
+      v-else-if="f.type === 'select' && f.multiple === true"
+      :model-value="(values[f.key] ?? '').split('\n').filter((v) => v !== '')"
+      :items="selectItems(f)"
+      multiple
+      :placeholder="lookup ? 'Look up first' : (f.placeholder ?? '')"
+      class="w-full"
+      @update:model-value="(v) => (values[f.key] = (v as string[]).join('\n'))"
     />
     <USelect
       v-else-if="f.type === 'select'"

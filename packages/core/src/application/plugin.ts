@@ -53,6 +53,9 @@ export interface OptionField {
   placeholder?: string
   // The choices of a select that are known without looking anything up.
   choices?: OptionChoice[]
+  // A select that takes several: the options hold an array of the values picked. Required, a
+  // lookup ticks every choice while none is (D152).
+  multiple?: boolean
   // Shown, and required, only while another field holds this value, e.g. an API key only
   // while the sign-in picked is api-key. Hidden, what it holds is kept.
   showWhen?: { key: string; value: string }

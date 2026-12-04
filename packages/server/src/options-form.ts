@@ -90,7 +90,10 @@ export function checkRequired(options: Raw, form: OptionsForm | undefined): stri
     const when = field.showWhen
     if (when !== undefined && getPath(options, when.key) !== when.value) continue
     const v = getPath(options, field.key)
-    if (field.required === true && (v === undefined || v === ''))
+    if (
+      field.required === true &&
+      (v === undefined || v === '' || (Array.isArray(v) && v.length === 0))
+    )
       return `${field.label} is required`
   }
   return undefined
