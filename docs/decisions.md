@@ -1755,3 +1755,15 @@
 - 代價：team-managed project 裡 task 的 issue type 用的不是同一個 workflow 時，新建的 status 只加進 item 那個 workflow，task 那邊還是要手動選。KAN 與 MID 都是所有 issue type 共用一個 workflow（D59）。
 - 實測：`pnpm test` 899 條、`pnpm check` 0 error。core 的 push 測試加上 task 的分類；jira-cloud 多兩條假 Jira 的測試：真的 push 時，照名字對上的站與 task 都拿到 key、站與 task 同名的 In Review 只建一次、task 才有的 Manual 也建；預覽不動 Jira，只回報要加的名字與已經對得上的 key。還沒在真的 KAN 上按過，要等作者那台裝了新版再按一次確認。
 - 重新檢視：有 team-managed project 的 task 用另一個 workflow 時。
+
+## D150 Done 欄可以清空，清掉的卡記在 store
+
+- 背景：plan 待釐清 15。2026-12-04 作者要 Done 欄有一顆按鈕把卡清掉、清之前要確認，不限張數；他也提了虛擬滾動。
+- 決定：
+  - `roles.done` 那一欄的標題旁有一顆橡皮擦，按下去跳確認框，確認後那欄現在的卡全部離開看板。卡留在 tracker，誰的看板都不列（清的是大家共用的看板，跟移動卡片一樣，登入的人都能按）。欄底寫「N cleared」，旁邊的 Show 把清掉的全部帶回來。使用者 MCP 有同一件事：`clear_done`，`show: true` 是帶回來（D57）；`list_board` 也不列清掉的卡，多回一個 `cleared`。
+  - 清掉的 ref 存在 store 的設定文件 `board`（`{ cleared: [...] }`），用現成的 `latestSettings`／`saveSettings`，五個 store plugin 都不用改。每次清空都用「Done 現在有哪些卡」整個換掉，所以清單不會比 Done 欄還長；兩個人同時按會 409，重讀再存一次，最多試三次，因為兩邊要的是同一件事。
+  - 看板每次讀都多讀一次 `board` 文件，跟其他 store 的讀取同時打。只有還在 Done 而且在清單上的卡不列；清掉之後被拖出 Done 的卡，在別欄照常出現。
+  - 不限張數，不做虛擬滾動：看板慢的是每 5 秒把 Done 的卡從 tracker 撈回來，不是畫卡片。虛擬滾動只省後者，又要跟拖拉的放置位置、跨欄拖拉打架。
+- 代價：清掉之後被拖出 Done、又回到 Done 的卡，下次清空或 Show 之前還是藏著。看板沒有「哪幾張被清掉」的清單，只有張數與全部帶回來。
+- 實測：core 多 4 條（清空後 Done 不列而別欄照舊、之後才完成的照常出現、Show 全部回來、清掉後拖出 Done 的在別欄出現、搶輸一次會重存、流程沒有 done 回錯）；server 多 1 條（MCP 的 `clear_done` 清空與 `show`，`list_board` 回 `cleared`）；E2E 多一條主路徑（API 建卡移到 Done，看板上按 Clear Done、確認，卡不見、欄底有「cleared」，重新整理後還是不見，按 Show 回來）。
+- 重新檢視：有人要只帶回其中幾張時；一欄真的有幾百張、看板或拖拉變慢時（那時先看 tracker 那邊少撈，再看虛擬滾動）。

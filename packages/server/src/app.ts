@@ -2,6 +2,7 @@ import { WebStandardStreamableHTTPServerTransport } from '@modelcontextprotocol/
 import {
   ACCESS_LEVELS,
   addAttachment,
+  clearDone,
   assertPassword,
   changeOwnPassword,
   addAccounts,
@@ -663,6 +664,13 @@ export function createApp({
         from: body.from,
         answer: typeof body.answer === 'string' ? body.answer : '',
       }),
+    )
+  })
+  // Leaves what is in done off the board, or with show brings it all back (D150).
+  app.post('/api/board/clear-done', async (c) => {
+    const body = await c.req.json<{ show?: unknown }>().catch(() => ({}) as { show?: unknown })
+    return c.json(
+      await clearDone({ tracker, store }, flow.current().workflow, c.var.actor, body.show === true),
     )
   })
   app.post('/api/engine/pause', async (c) => {

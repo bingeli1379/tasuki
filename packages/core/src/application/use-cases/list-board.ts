@@ -3,6 +3,7 @@ import type { Roles, Workflow } from '../../domain/workflow'
 import type { Ref, WorkUnit } from '../../domain/work-unit'
 import type { StorePort } from '../ports/store'
 import type { TrackerPort } from '../ports/tracker'
+import { clearedRefs } from './clear-done'
 
 export interface BoardColumn {
   status: string
@@ -30,6 +31,8 @@ export interface Board {
   // The engine starts no new Run while paused.
   paused: boolean
   roles: Roles
+  // Cards a person cleared off the done column that are still there, left out of it (D150).
+  cleared: number
   // Set when the engine takes only this person's items (D133). Whose cards the board lists
   // is the viewer's own filter (D144).
   assignee?: string
@@ -69,12 +72,15 @@ export async function listBoard(
         )
   // After the tracker, which takes seconds on Jira: read alongside it, a Run that ended
   // meanwhile shows as Running on a card already in its outcome's column.
-  const [live, paused, failedRuns, gaveUp] = await Promise.all([
+  const [live, paused, failedRuns, gaveUp, clearedOff] = await Promise.all([
     store.liveRuns(),
     store.isPaused(),
     store.latestRunsEndedIn('failed'),
     store.latestRunsEndedIn('max_attempts'),
+    clearedRefs(store),
   ])
+  const done = workflow.roles.done
+  const hidden = (i: WorkUnit) => i.status === done && clearedOff.has(i.ref)
   const watched = new Set(rules.map((r) => r.watch))
   // A station a person waits on and a rule watches is the engine's (D68).
   const columns = workflow.statuses.map((station) => ({
@@ -86,7 +92,7 @@ export async function listBoard(
         ? { handledBy: station.handledBy }
         : {}),
     outcomes: station.outcomes,
-    items: items.filter((i) => i.status === station.id),
+    items: items.filter((i) => i.status === station.id && !hidden(i)),
   }))
   const counts: Board['tasks'] = {}
   for (const t of tasks) {
@@ -126,6 +132,7 @@ export async function listBoard(
     holdLabel,
     paused,
     roles: workflow.roles,
+    cleared: items.filter(hidden).length,
     ...(assignee === undefined ? {} : { assignee }),
   }
 }

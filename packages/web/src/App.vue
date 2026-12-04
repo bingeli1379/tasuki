@@ -364,6 +364,21 @@ function notifyChanges(before: Map<string, string>, board: Column[], asked: Appr
     }
 }
 
+// The done column can be cleared: its cards leave the board and stay in the tracker, until
+// someone shows them again (D150).
+const doneStatus = ref<string>()
+const cleared = ref(0)
+const clearOpen = ref(false)
+async function clearDone(show: boolean): Promise<void> {
+  try {
+    await call('/api/board/clear-done', sendJson('POST', { show }))
+    clearOpen.value = false
+    await load()
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  }
+}
+
 async function load(): Promise<void> {
   try {
     const board = await call<{
@@ -373,6 +388,8 @@ async function load(): Promise<void> {
       tasks: Record<string, { done: number; total: number }>
       holdLabel: string
       paused: boolean
+      roles: { done?: string }
+      cleared: number
       unmatched: string[]
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
       approvals: Approval[]
@@ -403,6 +420,8 @@ async function load(): Promise<void> {
     approvals.value = board.approvals
     holdLabel.value = board.holdLabel
     paused.value = board.paused
+    doneStatus.value = board.roles.done
+    cleared.value = board.cleared
     assignee.value = board.assignee
     blockedAgents.value = board.blockedAgents
     unmatched.value = board.unmatched
@@ -922,7 +941,34 @@ onMounted(start)
                   </UTooltip>
                   <span :id="`column-${column.status}`">{{ column.displayName }}</span>
                 </span>
-                <span class="text-sm font-medium text-dimmed">{{ column.items.length }}</span>
+                <span class="flex items-center gap-1">
+                  <UModal
+                    v-if="column.status === doneStatus && column.items.length > 0"
+                    v-model:open="clearOpen"
+                    :title="`Clear ${column.displayName}?`"
+                    :description="`The ${column.items.length} cards in it leave the board for everyone. They stay in the tracker, and Show brings them back.`"
+                  >
+                    <UButton
+                      icon="i-lucide-eraser"
+                      :aria-label="`Clear ${column.displayName}`"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                    />
+                    <template #footer>
+                      <span class="ms-auto flex gap-2">
+                        <UButton
+                          label="Cancel"
+                          color="neutral"
+                          variant="ghost"
+                          @click="clearOpen = false"
+                        />
+                        <UButton label="Clear" @click="clearDone(false)" />
+                      </span>
+                    </template>
+                  </UModal>
+                  <span class="text-sm font-medium text-dimmed">{{ column.items.length }}</span>
+                </span>
               </h2>
               <TransitionGroup name="card" tag="div" class="flex flex-col gap-2">
                 <article
@@ -1028,6 +1074,19 @@ onMounted(start)
                   </div>
                 </article>
               </TransitionGroup>
+              <p
+                v-if="column.status === doneStatus && cleared > 0"
+                class="flex items-center justify-between px-1.5 text-sm text-muted"
+              >
+                {{ cleared }} cleared
+                <UButton
+                  label="Show"
+                  color="neutral"
+                  variant="link"
+                  size="xs"
+                  @click="clearDone(true)"
+                />
+              </p>
               <div
                 v-if="target === column.status"
                 class="rounded-md border-2 border-dashed border-primary p-3 text-center text-sm text-primary"
