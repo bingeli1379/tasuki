@@ -1,0 +1,36 @@
+#!/usr/bin/env node
+// The claude CLI as the engines under E2E see it, so a run does not depend on whether this
+// machine has the real one: CI does not. Answers --version, and for doctor's preflight prints
+// the init line the real CLI prints before asking the model: every MCP server given failed to
+// connect, and a --plugin-dir loaded only when it holds .claude-plugin/plugin.json, its skills
+// listed as <plugin name>:<skill folder>.
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
+
+const args = process.argv.slice(2)
+if (args.includes('--version')) {
+  console.log('2.1.0 (Claude Code)')
+  process.exit(0)
+}
+const after = (flag) => args.flatMap((a, i) => (a === flag ? [args[i + 1]] : []))
+const servers = after('--mcp-config').flatMap((c) => Object.keys(JSON.parse(c).mcpServers ?? {}))
+const plugins = after('--plugin-dir').filter((dir) =>
+  existsSync(join(dir, '.claude-plugin', 'plugin.json')),
+)
+const skillsOf = (dir) => {
+  const { name } = JSON.parse(readFileSync(join(dir, '.claude-plugin', 'plugin.json'), 'utf8'))
+  const root = join(dir, 'skills')
+  if (!existsSync(root)) return []
+  return readdirSync(root)
+    .filter((skill) => existsSync(join(root, skill, 'SKILL.md')))
+    .map((skill) => `${name}:${skill}`)
+}
+console.log(
+  JSON.stringify({
+    type: 'system',
+    subtype: 'init',
+    mcp_servers: servers.map((name) => ({ name, status: 'failed' })),
+    plugins: plugins.map((path) => ({ path })),
+    skills: plugins.flatMap(skillsOf),
+  }),
+)
