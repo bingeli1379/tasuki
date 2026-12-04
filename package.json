@@ -23,6 +23,7 @@
     "@tasuki/codex-cli": "workspace:*",
     "@tasuki/fake-runner": "workspace:*",
     "@tasuki/jira-cloud": "workspace:*",
+    "@tasuki/mongodb": "workspace:*",
     "@tasuki/mssql": "workspace:*",
     "@tasuki/mysql": "workspace:*",
     "@tasuki/postgres": "workspace:*",

@@ -52,6 +52,12 @@ try {
     const webDir = join(import.meta.dirname, '..', 'web')
     await startEngine(values.config, clock, existsSync(webDir) ? { webDir } : {})
   }
+  // A store plugin may keep its connections open (MongoDB's client cannot let go of the event
+  // loop), so a short command ends itself once its output is out (D146).
+  if (command !== 'start') {
+    await new Promise<void>((done) => process.stdout.write('', () => done()))
+    process.exit(0)
+  }
 } catch (e) {
   console.error(e instanceof Error ? e.message : e)
   process.exit(1)

@@ -92,7 +92,7 @@
 | PL3 | GitLab Issues tracker（官方 plugin）（D146） | 同 PL2，對 GitLab project |
 | PL4 | MySQL tracker 與 store（官方 plugin），跟 postgres 一樣兩個角色，通過 tracker 與 store 契約（已完成），讀到 `MYSQL_URL` 才跑契約測試（同 D130）（D146） | Store 頁換成 MySQL，帳號與設定存在 MySQL；Tracker 頁選 MySQL，新增的卡重新整理後還在 |
 | PL5 | SQL Server tracker 與 store（官方 plugin），兩個角色（已完成），讀到 `MSSQL_URL` 才跑契約測試（D146） | Store 頁換成 SQL Server，帳號與設定存在 SQL Server；Tracker 頁選 SQL Server，新增的卡重新整理後還在 |
-| PL6 | MongoDB tracker 與 store（官方 plugin），兩個角色，讀到 `MONGODB_URL` 才跑契約測試；lease 與 D104 的 compare-and-set 用單一文件的原子操作，跨文件的 transaction 要 replica set，連單機時 Store 頁存檔先連一次就要講清楚（D146） | Store 頁換成 MongoDB，帳號與設定存在 MongoDB；Tracker 頁選 MongoDB，新增的卡重新整理後還在；連到沒開 replica set 的 MongoDB 時看得到原因 |
+| PL6 | MongoDB tracker 與 store（官方 plugin），兩個角色（已完成），讀到 `MONGODB_URL` 才跑契約測試；lease 與 D104 的 compare-and-set 用單一文件的原子操作，跨文件的 transaction 要 replica set，連單機時 Store 頁存檔先連一次就要講清楚（D146） | Store 頁換成 MongoDB，帳號與設定存在 MongoDB；Tracker 頁選 MongoDB，新增的卡重新整理後還在；連到沒開 replica set 的 MongoDB 時看得到原因 |
 | S14 | 對外發佈：每個 AGPL 套件的 tarball 帶上 `LICENSE`、README 加授權段落（D138）、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建與官方 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97）。版本：所有套件從 `0.0.0` 一起改成 `1.0.0`，彼此的依賴與 peer 範圍跟著改；先發 beta（`1.0.0-beta.N`，npm 的 dist-tag `beta`，image 的 tag 也是 beta，`latest` 不動），作者用過、沒問題才發 `1.0.0` 到 `latest`（D147） | 在一台乾淨的機器上從 npm（`@beta`）與 registry 裝起來，照 README 跑得起來，`tasuki plugin add` 裝得到同一版的官方 plugin；`npm i -g` 不帶 tag 時還裝不到 beta |
 
 S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整。調整照 S7e 的方式插成切片，全部定了才進 S14（D97）。所有對外發佈的事只放在 S14，前面的切片做到本機裝得起來為止。

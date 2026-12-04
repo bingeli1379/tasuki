@@ -28,6 +28,12 @@ const OFFICIAL: { package: string; label: string; store?: string; tracker?: stri
     store: 'A SQL Server database several machines reach',
     tracker: "The store's database, or another",
   },
+  {
+    package: '@tasuki/mongodb',
+    label: 'MongoDB',
+    store: 'A MongoDB replica set several machines reach',
+    tracker: "The store's database, or another",
+  },
   { package: '@tasuki/jira-cloud', label: 'Jira', tracker: 'A Jira Cloud project' },
 ]
 

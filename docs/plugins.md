@@ -2,7 +2,7 @@
 
 狀態：草稿。方向已確認（D44），匯出形狀、config 寫法、載入失敗的行為已確認（D48），options 驗證、`apiVersion`、命名、依賴寫法已確認（D96），其餘列在「待定」。怎麼寫一個 plugin 見 plugin-development.md。
 
-tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli，官方的 postgres、MySQL、SQL Server，都與第三方走同一條路，沒有任何第三方拿不到的東西。內建的是 CLI 的依賴；官方的是 `@tasuki/` 底下要用再裝的那些，用 `tasuki plugin add` 裝（D146）。
+tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli，官方的 postgres、MySQL、SQL Server、MongoDB，都與第三方走同一條路，沒有任何第三方拿不到的東西。內建的是 CLI 的依賴；官方的是 `@tasuki/` 底下要用再裝的那些，用 `tasuki plugin add` 裝（D146）。
 
 ## 確認的方向
 
@@ -51,7 +51,7 @@ export default definePlugin({
 ```
 
 - 有提供的角色才寫那個 key（`tracker`、`store`、`runner`、`auth`），一個套件可以寫多個。
-- `store` 工廠回傳 `StorePort`，engine 啟動時呼叫一次。資料放哪裡、migration 怎麼跑都是 plugin 的事；內建的 sqlite 開 `<dataDir>/store.db`，跟 tracker 的 `tracker.db` 分開；postgres 連 `options.url`，表建在連線落到的那個 schema（D130）。Run 的 log 不歸 store 管，engine 自己寫在 `<dataDir>/logs/`。
+- `store` 工廠回傳 `StorePort`，engine 啟動時呼叫一次。資料放哪裡、migration 怎麼跑都是 plugin 的事；內建的 sqlite 開 `<dataDir>/store.db`，跟 tracker 的 `tracker.db` 分開；postgres 連 `options.url`，表建在連線落到的那個 schema（D130）。Run 的 log 不歸 store 管，engine 自己寫在 `<dataDir>/logs/`。StorePort 沒有 `close()`：store 可以把連線一直開著，`tasuki pause` 這類短指令做完會自己結束，不等 event loop 清空（D146）。
 - `runner` 工廠回傳 `RunnerPort`。engine 對 Agents 頁上的每個 agent 呼叫一次工廠，存檔時重新呼叫，`options` 是那個 agent 的 `options`（D107）。內建的 `@tasuki/fake-runner` 是最小的例子：它跟真的 agent 一樣用 HTTP 打 MCP facade（D63）。`@tasuki/claude-cli` 是第一個真的 runner（S8，D76）：spawn `claude -p`，自己一個 process group，`terminate` 對整個 group 送訊號。
 - `ctx` 是 engine 注入的東西：`Clock`、config 所在的資料夾 `configDir`（options 裡的相對路徑對它解析）、解析成絕對路徑的 `dataDir`、`statuses`（邏輯名與 tracker 端 status key 的雙向對照）、選填的 `gitAccess(url)`（網址落在 Repositories 頁上有 SSH key 的一列底下時，回那一列的網址與只帶那把 key 的 ssh 指令，plugin 從 git 拉東西時放進 `GIT_SSH_COMMAND`；沒有就照這台機器的登入，D120）。plugin 不自己取時間，也不自己決定資料放哪裡。port 進出的 status 一律是邏輯名，翻成 tracker 的 key 是 plugin 的事。logger 等第一個需要它的切片再加。
 - `options` 是 config 裡該 plugin 的 `options`，`${VAR}` 已經展開；tracker 與 runner 的 `options` 從 store 來，不展開，secret 已經解開。
