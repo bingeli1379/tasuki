@@ -489,6 +489,10 @@ export function createApp({
     assertEditsInstance(c.var.actor)
     return c.json(await trackerSettings.view())
   })
+  app.get('/api/tracker/plugins', (c) => {
+    assertEditsInstance(c.var.actor)
+    return c.json(trackerSettings.plugins())
+  })
   app.get('/api/tracker/form', async (c) => {
     assertEditsInstance(c.var.actor)
     return c.json(await trackerSettings.form(c.req.query('plugin') ?? ''))
@@ -508,6 +512,7 @@ export function createApp({
   // The Store page (D131): which store the engine runs on, for an admin only. Saving brings the
   // engine back up on the store picked; a secret is never sent back.
   app.get('/api/store', async (c) => c.json(await storeSettings.view(c.var.actor)))
+  app.get('/api/store/plugins', (c) => c.json(storeSettings.plugins(c.var.actor)))
   app.get('/api/store/form', async (c) =>
     c.json(await storeSettings.form(c.var.actor, c.req.query('plugin') ?? '')),
   )

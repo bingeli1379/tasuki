@@ -252,7 +252,7 @@ packages/
   testkit/      contract tests that every tracker / store / runner / auth plugin has to pass
   sqlite/       tracker and store plugin
   jira-cloud/   tracker plugin
-  postgres/     tracker and store plugin (D130)
+  postgres/     tracker and store plugin (D130), official: not in the CLI (D146)
   claude-cli/   runner plugin
   codex-cli/    runner plugin
   fake-runner/  runner plugin that stands in for an agent, for trying the engine without an LLM
@@ -262,8 +262,9 @@ packages/
                 engine (Poller and Run supervision), plugin loader, config loading, doctor (D95),
                 the built board served at /
   web/          Vue 3 + Vite SPA
-  cli/          the `tasuki` bin: start [-d], stop, status, doctor, pause, resume, init; depends on every
-                built-in plugin and carries the built board (D98)
+  cli/          the `tasuki` bin: start [-d], stop, status, doctor, pause, resume, init, plugin add;
+                depends on every built-in plugin and carries the built board (D98); the official
+                ones (postgres) are installed with `plugin add` (D146)
 Dockerfile      the container image: the CLI from its tarballs, plus the claude and codex CLIs (D100)
 docker/         compose.yaml and the config it mounts, an example to start from
 examples/
@@ -271,7 +272,8 @@ examples/
 scripts/
   verify-plugin-example.ts  packs core and testkit, installs them into a copy of the example, runs its contract
   pack-cli.ts               packs the CLI with what it ships and installs it into a folder
-  verify-cli-install.ts     installs the CLI outside the workspace with pack-cli.ts, drives `tasuki`
+  verify-cli-install.ts     installs the CLI outside the workspace with pack-cli.ts, drives `tasuki`,
+                            `plugin add` of postgres included
 ```
 
 一個技術一個套件，載入方式與契約見 plugins.md（D44）。store 預設是 `sqlite`，所以 Jira 模式下也要裝 `sqlite`，除非換成別的 store plugin（D88）。auth 的內建實作分成 `auth-builtin` 與 `auth-http`，不登入是省略 `auth`（D89）。

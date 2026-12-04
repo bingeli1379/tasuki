@@ -18,6 +18,7 @@ import {
 } from '@tasuki/core'
 import type { LiveFlow } from './flow'
 import { pollDefaultFor, type LiveInstance } from './instance'
+import { offeredPlugins, type OfferedPlugin } from './plugin-catalog'
 import { loadTracker, loadTrackerForm, providesTracker } from './plugin-loader'
 import {
   checkRequired,
@@ -57,6 +58,8 @@ export interface LiveTracker {
   readonly port: TrackerPort
   current(): TrackerSettings
   view(): Promise<TrackerView>
+  // The official tracker plugins, installed or not (D146).
+  plugins(): OfferedPlugin[]
   // The form of any tracker plugin, for switching to it on the page.
   form(plugin: string): Promise<{ fields: OptionField[]; lookup: boolean }>
   choices(actor: Account, plugin: string, options: unknown): Promise<Record<string, OptionChoice[]>>
@@ -164,6 +167,7 @@ export async function createLiveTracker(
         lookup: form?.choices !== undefined,
       }
     },
+    plugins: () => offeredPlugins('tracker', ctx.configDir),
     async form(plugin) {
       const form = await formOf(plugin)
       return { fields: form?.fields ?? [], lookup: form?.choices !== undefined }

@@ -17,11 +17,14 @@
     "build": "vp pack"
   },
   "dependencies": {
-    "@tasuki/core": "workspace:*",
     "pg": "8.23.1"
   },
   "devDependencies": {
+    "@tasuki/core": "workspace:*",
     "@tasuki/testkit": "workspace:*",
     "@types/pg": "8.23.1"
+  },
+  "peerDependencies": {
+    "@tasuki/core": "workspace:*"
   }
 }

@@ -18,6 +18,7 @@ import {
   withoutSecrets,
   type Raw,
 } from './options-form'
+import { offeredPlugins, type OfferedPlugin } from './plugin-catalog'
 import { loadStore, loadStoreForm, NO_STATUSES } from './plugin-loader'
 import type { Secrets } from './secrets'
 import { setupTokenFor } from './sign-ins'
@@ -35,6 +36,8 @@ export interface StoreView {
 
 export interface StoreSettings {
   view(actor: Account): Promise<StoreView>
+  // The official store plugins, installed or not (D146).
+  plugins(actor: Account): OfferedPlugin[]
   form(actor: Account, plugin: string): Promise<{ fields: OptionField[] }>
   // Switches to another store's world: nothing moves over (D131). setup is where the first
   // admin of an empty store signs up, as the start-up log would print it.
@@ -76,6 +79,10 @@ export function createStoreSettings(deps: StoreDeps): StoreSettings {
         secretsSet: secret.filter((k) => getPath(options, k) !== undefined),
         fields: form?.fields ?? [],
       }
+    },
+    plugins(actor) {
+      assertEditsInstance(actor)
+      return offeredPlugins('store', configDir)
     },
     async form(actor, plugin) {
       assertEditsInstance(actor)

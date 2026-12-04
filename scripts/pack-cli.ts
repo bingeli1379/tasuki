@@ -11,7 +11,6 @@ const PACKAGES = [
   'server',
   'sqlite',
   'jira-cloud',
-  'postgres',
   'claude-cli',
   'codex-cli',
   'fake-runner',

@@ -2,7 +2,7 @@
 
 狀態：草稿。方向已確認（D44），匯出形狀、config 寫法、載入失敗的行為已確認（D48），options 驗證、`apiVersion`、命名、依賴寫法已確認（D96），其餘列在「待定」。怎麼寫一個 plugin 見 plugin-development.md。
 
-tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、postgres、Jira Cloud、claude-cli、codex-cli 與第三方走同一條路，內建的沒有任何第三方拿不到的東西。
+tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli，官方的 postgres，都與第三方走同一條路，沒有任何第三方拿不到的東西。內建的是 CLI 的依賴；官方的是 `@tasuki/` 底下要用再裝的那些，用 `tasuki plugin add` 裝（D146）。
 
 ## 確認的方向
 
@@ -60,7 +60,9 @@ export default definePlugin({
 
 ## config 怎麼指定
 
-tracker 在 Tracker 頁、其他角色在 config 用 npm 套件名指定 plugin，engine 從 config 所在的資料夾解析套件（跟那個資料夾的專案解析自己的相依一樣），找不到再從 engine 自己安裝的位置解析，再用 `import()` 載入。也可以填 build 好的 plugin 資料夾路徑，不用發佈到 npm；開頭的 `~` 會換成使用者的家目錄，相對路徑從 config 所在的資料夾算，沒有 config 時是家目錄（D112）。內建的 plugin 是 CLI 的依賴，全域裝 CLI 就一起裝好；第三方的裝在 config 旁邊，同名時 config 旁邊的優先（D98）。plugin 自己的設定放在同一層的 `options`，engine 不看內容，原封不動交給工廠。
+tracker 在 Tracker 頁、其他角色在 config 用 npm 套件名指定 plugin，engine 從 config 所在的資料夾解析套件（跟那個資料夾的專案解析自己的相依一樣），找不到再從 engine 自己安裝的位置解析，再用 `import()` 載入。也可以填 build 好的 plugin 資料夾路徑，不用發佈到 npm；開頭的 `~` 會換成使用者的家目錄，相對路徑從 config 所在的資料夾算，沒有 config 時是家目錄（D112）。內建的 plugin 是 CLI 的依賴，全域裝 CLI 就一起裝好；官方與第三方的裝在 config 旁邊，同名時 config 旁邊的優先（D98）。`tasuki plugin add <套件>` 用 npm 裝進那個資料夾：`--config` 的資料夾，沒帶就是家目錄（D112），沒有 `package.json` 就建一份。Store 頁與 Tracker 頁列出官方 plugin 與這台有沒有裝，沒裝的給安裝指令（D146）。
+
+每個 plugin，內建的也一樣，把 `@tasuki/core` 寫成 `peerDependencies`。npm 會把 peer 一起裝進 config 旁邊，plugin 因此拿到自己的一份 core；core 的錯誤 class（`NotFound`、`StatusConflict` 這些）用 `Symbol.for` 的記號認身分，不靠原型鏈，所以 engine 那份的 `instanceof` 照樣認得（D146）。plugin 自己的設定放在同一層的 `options`，engine 不看內容，原封不動交給工廠。
 
 ```jsonc
 "tracker": {

@@ -1,10 +1,10 @@
 // Installs the CLI from its tarballs (pack-cli.ts) into a folder outside the workspace, then
 // drives the installed `tasuki` against an instance folder that has
-// nothing but a config: doctor, start, the board at /, pause and resume, then start -d, status
-// and stop.
+// nothing but a config: doctor, start, the board at /, `plugin add` of an official plugin the
+// CLI leaves out, pause and resume, then start -d, status and stop.
 import { execFileSync, spawn, spawnSync } from 'node:child_process'
 import { once } from 'node:events'
-import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -43,6 +43,33 @@ try {
   const script = /src="(\/assets\/[^"]+\.js)"/.exec(html)?.[1]
   if (script === undefined || !(await fetch(`${base}${script}`)).ok)
     throw new Error(`the board's script ${script} is not served`)
+
+  // Not in the CLI (D146): missing until `tasuki plugin add` puts it in this instance's home,
+  // then there for the running engine without a restart.
+  const postgres = async () =>
+    (
+      (await (await fetch(`${base}/api/store/plugins`)).json()) as {
+        package: string
+        installed: boolean
+      }[]
+    ).find((p) => p.package === '@tasuki/postgres')
+  if ((await postgres())?.installed !== false)
+    throw new Error('postgres counts as installed before plugin add')
+  const plugins = join(work, 'plugins')
+  run('pnpm', ['pack', '--pack-destination', plugins], join(root, 'packages', 'postgres'))
+  const tarball = (dir: string, name: string): string =>
+    join(dir, readdirSync(dir).find((f) => f.startsWith(`tasuki-${name}-0`)) ?? '')
+  // Until S14 npm cannot fetch the core postgres asks for as a peer; this hands it the tarball.
+  writeFileSync(
+    join(instance, 'package.json'),
+    JSON.stringify({
+      private: true,
+      overrides: { '@tasuki/core': `file:${tarball(join(app, 'tarballs'), 'core')}` },
+    }),
+  )
+  console.log(run(tasuki, ['plugin', 'add', `file:${tarball(plugins, 'postgres')}`], instance))
+  if ((await postgres())?.installed !== true)
+    throw new Error('the engine does not see postgres after plugin add')
 
   console.log(run(tasuki, ['pause', '--kill'], instance))
   const board = async (): Promise<{ paused: boolean }> =>

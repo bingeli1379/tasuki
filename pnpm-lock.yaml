@@ -205,27 +205,25 @@ importers:
         version: 1.7.0(@types/node@24.19.2)(@vitest/ui@5.1.0)(@vue/language-core@3.3.14)(esbuild@0.27.7)(jiti@2.7.0)(playwright@1.65.1)(typescript@7.0.2)(vue-tsc@3.3.14(typescript@7.0.2))
 
   packages/auth-builtin:
-    dependencies:
+    devDependencies:
       '@tasuki/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
       '@tasuki/sqlite':
         specifier: workspace:*
         version: link:../sqlite
 
   packages/auth-http:
-    dependencies:
+    devDependencies:
       '@tasuki/core':
         specifier: workspace:*
         version: link:../core
 
   packages/claude-cli:
-    dependencies:
+    devDependencies:
       '@tasuki/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
       '@tasuki/testkit':
         specifier: workspace:*
         version: link:../testkit
@@ -256,9 +254,6 @@ importers:
       '@tasuki/jira-cloud':
         specifier: workspace:*
         version: link:../jira-cloud
-      '@tasuki/postgres':
-        specifier: workspace:*
-        version: link:../postgres
       '@tasuki/server':
         specifier: workspace:*
         version: link:../server
@@ -271,11 +266,10 @@ importers:
         version: link:../web
 
   packages/codex-cli:
-    dependencies:
+    devDependencies:
       '@tasuki/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
       '@tasuki/testkit':
         specifier: workspace:*
         version: link:../testkit
@@ -287,32 +281,33 @@ importers:
       '@modelcontextprotocol/sdk':
         specifier: 1.32.2
         version: 1.32.2(zod@4.6.7)
+    devDependencies:
       '@tasuki/core':
         specifier: workspace:*
         version: link:../core
 
   packages/jira-cloud:
     dependencies:
-      '@tasuki/core':
-        specifier: workspace:*
-        version: link:../core
       marklassian:
         specifier: 1.2.1
         version: 1.2.1
     devDependencies:
+      '@tasuki/core':
+        specifier: workspace:*
+        version: link:../core
       '@tasuki/testkit':
         specifier: workspace:*
         version: link:../testkit
 
   packages/postgres:
     dependencies:
-      '@tasuki/core':
-        specifier: workspace:*
-        version: link:../core
       pg:
         specifier: 8.23.1
         version: 8.23.1
     devDependencies:
+      '@tasuki/core':
+        specifier: workspace:*
+        version: link:../core
       '@tasuki/testkit':
         specifier: workspace:*
         version: link:../testkit
@@ -352,11 +347,10 @@ importers:
         version: link:../sqlite
 
   packages/sqlite:
-    dependencies:
+    devDependencies:
       '@tasuki/core':
         specifier: workspace:*
         version: link:../core
-    devDependencies:
       '@tasuki/testkit':
         specifier: workspace:*
         version: link:../testkit

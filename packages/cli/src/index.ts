@@ -13,9 +13,10 @@ import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { init } from './init'
+import { pluginAdd } from './plugin-add'
 
 const clock: Clock = { now: () => new Date() }
-const COMMANDS = ['init', 'start', 'stop', 'status', 'doctor', 'pause', 'resume']
+const COMMANDS = ['init', 'start', 'stop', 'status', 'doctor', 'pause', 'resume', 'plugin']
 
 try {
   const { values, positionals } = parseArgs({
@@ -32,6 +33,12 @@ try {
   if (!COMMANDS.includes(command))
     throw new Error(`unknown command ${command}: ${COMMANDS.join(', ')}`)
   if (command === 'init') await init()
+  if (command === 'plugin') {
+    const [, action, spec] = positionals
+    if (action !== 'add' || spec === undefined)
+      throw new Error('usage: tasuki plugin add <package> [--config <file>]')
+    console.log(`${spec} installed in ${pluginAdd(spec, values.config)}`)
+  }
   if (command === 'doctor') process.exit(await runDoctor(values.config, clock))
   if (command === 'pause') await pauseCommand(values.config, clock, values.kill)
   if (command === 'resume') await resumeCommand(values.config, clock)
