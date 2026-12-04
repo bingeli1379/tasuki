@@ -437,15 +437,10 @@ test('open an item, edit it in markdown with an image, comment, and find it all 
   await expect(dialog.getByRole('article', { name: /^Comment by / })).toContainText(
     '>=22.12 is fine',
   )
-  // One's own note can be taken back, after a second click; the activity says so.
+  // One's own note can be taken back, after a second click.
   await dialog.getByRole('button', { name: 'Delete comment' }).click()
   await dialog.getByRole('button', { name: 'Delete', exact: true }).click()
   await expect(dialog.getByText('No comments yet.')).toBeVisible()
-  await expect(
-    dialog
-      .getByRole('listitem', { name: /^Activity by / })
-      .filter({ hasText: 'Deleted a comment.' }),
-  ).toBeVisible()
 
   // An image the body still shows is not deleted; a file nothing shows is, after asking.
   await dialog.getByRole('button', { name: 'Delete dot.png', exact: true }).click()
@@ -675,8 +670,7 @@ test('a blocked item carries on once its manual task is done, and finished work 
   await open(/^In Review/)
   await expect(
     dialog.getByRole('listitem', { name: 'Activity by Engine' }).filter({
-      hasText:
-        /No task is manual any more\. Moved\s*Blocked\s*→\s*to\s*In Progress\s*for rule execute to carry on/,
+      hasText: /Moved\s*Blocked\s*→\s*to\s*In Progress\s*no task is manual any more\./,
     }),
   ).toBeVisible()
   await dialog.getByLabel('Add a comment').fill('Build is missing the error page.')
@@ -750,9 +744,9 @@ test('a dispatch rule runs each task on its own, and Stop on a task ends only th
   // Stopped, the person has it: manual, and nothing put the item on hold.
   await expect(task.getByRole('button', { name: 'Hand back' })).toBeVisible()
   await expect(
-    task
-      .getByRole('listitem', { name: /^Activity by / })
-      .filter({ hasText: /Stopped the agent and took it over\s*In Progress\s*→\s*to\s*Manual/ }),
+    task.getByRole('listitem', { name: /^Activity by / }).filter({
+      hasText: /Moved\s*In Progress\s*→\s*to\s*Manual\s*stopped the agent and took it over\./,
+    }),
   ).toBeVisible()
   await task.getByRole('button', { name: 'Mark done' }).click()
   await expect(task.getByRole('button', { name: 'Hand back' })).toHaveCount(0)

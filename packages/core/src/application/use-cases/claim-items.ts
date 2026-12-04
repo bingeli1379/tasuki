@@ -156,6 +156,9 @@ async function giveUp(
     target: run.target,
     author: 'engine',
     kind: 'system',
-    body: `Rule \`${rule.id}\` gave up after ${rule.maxAttempts} attempts that never finished. ${to === undefined ? 'Left where it is.' : `Moved ${named(rule.watch)} → ${named(to)}.`}`,
+    body:
+      to === undefined
+        ? `\`${rule.id}\` gave up after ${rule.maxAttempts} attempts that never finished. Left where it is.`
+        : `Moved ${named(rule.watch)} → ${named(to)}: \`${rule.id}\` gave up after ${rule.maxAttempts} attempts that never finished.`,
   })
 }
