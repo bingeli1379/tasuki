@@ -82,32 +82,40 @@ const isAdmin = computed(() => auth.value?.mode === 'none' || auth.value?.me?.ac
 const settingsItems = computed(() =>
   [
     {
-      label: 'Flow',
-      items: editsFlow.value
-        ? [{ label: 'Workflow', onSelect: () => (settingsOpen.value = true) }]
-        : [],
+      label: 'Work',
+      items: [
+        ...(editsFlow.value
+          ? [{ label: 'Workflow', onSelect: () => (settingsOpen.value = true) }]
+          : []),
+        ...(isAdmin.value
+          ? [
+              { label: 'Agents', onSelect: () => (agentsOpen.value = true) },
+              { label: 'Repositories', onSelect: () => (reposOpen.value = true) },
+            ]
+          : []),
+      ],
     },
     {
-      label: 'Connections',
+      label: 'Data',
       items: isAdmin.value
         ? [
             { label: 'Tracker', onSelect: () => (trackerOpen.value = true) },
             { label: 'Store', onSelect: () => (storeOpen.value = true) },
-            { label: 'Agents', onSelect: () => (agentsOpen.value = true) },
-            { label: 'Repositories', onSelect: () => (reposOpen.value = true) },
           ]
         : [],
     },
     {
-      label: 'This engine',
-      items: [
-        ...(isAdmin.value
-          ? [{ label: 'General', onSelect: () => (generalOpen.value = true) }]
-          : []),
-        ...(isAdmin.value && auth.value?.me !== undefined
+      label: 'Engine',
+      items: isAdmin.value
+        ? [{ label: 'General', onSelect: () => (generalOpen.value = true) }]
+        : [],
+    },
+    {
+      label: 'People',
+      items:
+        isAdmin.value && auth.value?.me !== undefined
           ? [{ label: 'Accounts', onSelect: () => (accountsOpen.value = true) }]
-          : []),
-      ],
+          : [],
     },
   ]
     .filter((g) => g.items.length > 0)
