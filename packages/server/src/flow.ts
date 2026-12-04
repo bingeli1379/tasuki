@@ -177,9 +177,14 @@ function parseWorkflow(value: unknown): { workflow: Workflow; statuses: StatusMa
   for (const [status, key] of Object.entries(tasks))
     if (typeof key !== 'string' || key === '')
       fail(`workflow.taskStatuses.${status} must be the tracker's status`)
+  // Task statuses sharing a tracker status read back as the first of them in this order
+  // (D104), whatever order they were saved in.
+  const taskKeys = Object.fromEntries(
+    TASK_STATUSES.filter((t) => tasks[t] !== undefined).map((t) => [t, tasks[t] as string]),
+  )
   return {
     workflow: { statuses: stations, roles: rawRoles as unknown as Roles },
-    statuses: { item: keys, task: tasks as Record<string, string> },
+    statuses: { item: keys, task: taskKeys },
   }
 }
 

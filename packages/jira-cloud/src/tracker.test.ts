@@ -2,7 +2,13 @@ import { createStatusMap, type TrackerPort } from '@tasuki/core'
 import { describeTrackerContract } from '@tasuki/testkit'
 import { existsSync } from 'node:fs'
 import { describe, expect, it } from 'vite-plus/test'
-import { createClient, createFetch, JiraHttpError } from './client'
+import {
+  createClient,
+  createFetch,
+  JiraHttpError,
+  type JiraFetch,
+  type JiraRequest,
+} from './client'
 import { JIRA_FORM } from './form'
 import { parseOptions } from './options'
 import { allowsMove, createJiraTracker } from './tracker'
@@ -23,6 +29,100 @@ describe('jira-cloud allowsMove', () => {
     expect(allowsMove(workflow, '2', '3')).toBe(true)
     expect(allowsMove(workflow, '1', '3')).toBe(false)
     expect(allowsMove(workflow, '2', '1')).toBe(false)
+  })
+})
+
+describe('jira-cloud on a board with sprints (D140)', () => {
+  // A fake Jira: one board, its sprints as given; records the JQL searched and what was moved.
+  const fake = (active: number[] | 'none') => {
+    const searched: string[] = []
+    const posted: { path: string; body: unknown }[] = []
+    let clock = 0
+    const issue = {
+      key: 'S-1',
+      fields: {
+        summary: 's',
+        description: null,
+        status: { id: '1' },
+        labels: [],
+        issuetype: { id: '10' },
+        project: { key: 'S' },
+        updated: '2026-12-04T07:00:00.000+0000',
+      },
+    }
+    const jira = (async (method: string, path: string, body?: unknown) => {
+      if (path.startsWith('/rest/agile/1.0/board?')) return { values: [{ id: 7 }] }
+      if (path.startsWith('/rest/agile/1.0/board/7/sprint')) {
+        if (active === 'none') throw new JiraHttpError('此看板不支援衝刺', 400)
+        return { values: active.map((id) => ({ id })) }
+      }
+      if (path === '/search/jql') {
+        searched.push((body as { jql: string }).jql)
+        return { issues: [issue] }
+      }
+      if (method === 'POST' && path === '/issue') return { key: 'S-1' }
+      if (method === 'GET' && path.startsWith('/issue/S-1')) return issue
+      posted.push({ path, body })
+      return {}
+    }) as JiraRequest
+    const tracker = createJiraTracker(
+      {
+        clock: { now: () => new Date(clock) },
+        configDir: '',
+        dataDir: '',
+        statuses: createStatusMap({ item: { todo: '1' }, task: { 'to-do': '1' } }),
+      },
+      parseOptions({
+        baseUrl: 'https://x.atlassian.net',
+        email: 'e',
+        apiToken: 't',
+        project: 'S',
+        issueTypes: { item: '10', task: '11' },
+        dependencyLinkType: '1',
+      }),
+      jira,
+      (() => Promise.reject(new Error('not used'))) as JiraFetch,
+    )
+    const later = (ms: number) => {
+      clock += ms
+    }
+    return { tracker, searched, posted, later }
+  }
+
+  it('lists only the items of the sprints under way, and puts a new item in one', async () => {
+    const { tracker, searched, posted } = fake([41, 42])
+    await tracker.list('item', ['todo'])
+    await tracker.list('task', ['to-do'])
+    expect(searched[0]).toContain('AND sprint in (41, 42)')
+    // Tasks follow their item.
+    expect(searched[1]).not.toContain('sprint')
+    await tracker.createItem({ title: 's', body: '', status: 'todo' })
+    expect(posted).toContainEqual({
+      path: '/rest/agile/1.0/sprint/41/issue',
+      body: { issues: ['S-1'] },
+    })
+  })
+
+  it('shows no items while no sprint is under way, and every item on a board without sprints', async () => {
+    const between = fake([])
+    expect(await between.tracker.list('item', ['todo'])).toEqual([])
+    expect(between.searched).toEqual([])
+    const kanban = fake('none')
+    expect(await kanban.tracker.list('item', ['todo'])).toHaveLength(1)
+    expect(kanban.searched[0]).not.toContain('sprint')
+    await kanban.tracker.createItem({ title: 's', body: '', status: 'todo' })
+    expect(kanban.posted).toEqual([])
+  })
+
+  it('asks for the sprints again only after a minute', async () => {
+    const { tracker, searched, later } = fake([41])
+    await tracker.list('item', ['todo'])
+    later(59_000)
+    await tracker.list('item', ['todo'])
+    expect(searched).toHaveLength(2)
+    later(2_000)
+    await tracker.list('item', ['todo'])
+    expect(searched).toHaveLength(3)
   })
 })
 
@@ -96,6 +196,14 @@ if (configured) {
         expect(listed?.every((s) => s.name !== '')).toBe(true)
       }
     })
+
+    it('names the board column a status sits in, which is what people in Jira call it', async () => {
+      const listed =
+        (await createJiraTracker(ctx, options, jira, jiraFetch).listStatuses?.('item')) ?? []
+      const placed = listed.filter((s) => s.column !== undefined)
+      expect(placed.length).toBeGreaterThan(0)
+      expect(placed.every((s) => s.column !== '')).toBe(true)
+    })
   })
 
   describe('jira-cloud doctor', () => {
@@ -136,6 +244,23 @@ if (configured) {
       expect((await everyone.readHeartbeats?.())?.map((b) => b.engineId)).not.toContain(
         'contract-theirs',
       )
+    })
+  })
+
+  describe('jira-cloud times (D140)', () => {
+    it('reads when the issue last changed, and when its status last did, on Jira’s clock', async () => {
+      const tracker = createJiraTracker(ctx, options, jira, jiraFetch)
+      const item = await tracker.createItem({ title: 'times', body: '', status: 'refining' })
+      try {
+        expect(item.updatedAt).toBeDefined()
+        const moved = await tracker.transition(item.ref, 'refining', 'in-progress')
+        const changed = await tracker.lastStatusChange?.(item.ref)
+        expect(changed).toBeDefined()
+        expect(Date.parse(changed ?? '')).toBeGreaterThanOrEqual(Date.parse(item.updatedAt ?? ''))
+        expect(Date.parse(changed ?? '')).toBeLessThanOrEqual(Date.parse(moved.updatedAt ?? ''))
+      } finally {
+        await jira('DELETE', `/issue/${item.ref}`)
+      }
     })
   })
 

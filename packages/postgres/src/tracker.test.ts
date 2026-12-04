@@ -38,7 +38,7 @@ describe('postgres tracker plugin', () => {
 })
 
 if (url !== undefined && url !== '') {
-  // A schema of its own, dropped by teardown; schemaUrl reaches it through the plugin.
+  // A schema of its own, dropped by teardown.
   const scratch = async () => {
     const schema = `t_${randomUUID().replaceAll('-', '')}`
     const admin = openPool(url)
@@ -46,7 +46,6 @@ if (url !== undefined && url !== '') {
     return {
       schema,
       admin,
-      schemaUrl: `${url}?options=${encodeURIComponent(`-c search_path=${schema}`)}`,
       drop: async () => {
         await admin.query(`DROP SCHEMA ${schema} CASCADE`)
         await admin.end()
@@ -84,7 +83,7 @@ if (url !== undefined && url !== '') {
     it("takes the store's connection when its own url is left blank (D130)", async () => {
       const s = await scratch()
       try {
-        await plugin.store?.(ctx, { url: s.schemaUrl })
+        await plugin.store?.(ctx, { url, schema: s.schema })
         const t = await plugin.tracker?.(ctx, {})
         const item = await t?.createItem({ title: 'a', body: '', status: 'refining' })
         const { rows } = await s.admin.query(`SELECT ref FROM ${s.schema}.work_unit`)

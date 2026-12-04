@@ -767,8 +767,14 @@ describe('the built board', () => {
     const page = await app.request('/')
     expect(page.headers.get('Content-Type')).toContain('text/html')
     expect(await page.text()).toBe('<div id="app"></div>')
-    expect((await app.request('/assets/app.js')).status).toBe(200)
-    expect(await (await app.request('/api/health')).json()).toEqual({ ok: true })
+    // Asked for again each time, so a new version shows at once; assets are named by content.
+    expect(page.headers.get('Cache-Control')).toBe('no-cache')
+    const asset = await app.request('/assets/app.js')
+    expect(asset.status).toBe(200)
+    expect(asset.headers.get('Cache-Control')).toBe('public, max-age=31536000, immutable')
+    const health = await app.request('/api/health')
+    expect(await health.json()).toEqual({ ok: true })
+    expect(health.headers.get('Cache-Control')).toBeNull()
   })
 })
 

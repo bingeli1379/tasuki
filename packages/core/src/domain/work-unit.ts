@@ -23,6 +23,9 @@ export interface WorkUnit {
   // Opaque; changes when title, body or status does, not on comments or attachments.
   // An edit carries the version it started from (EditConflict).
   version: string
+  // When the tracker last changed it, on the tracker's own clock. Unset by a tracker that
+  // keeps no such time; only compared with another time from the same tracker.
+  updatedAt?: string
 }
 
 // A task that cannot start before another one is done. Both are tasks of the same item.

@@ -1076,7 +1076,7 @@
   - 存流程設定的「搬不走」檢查多算一組換了第一站的情況，錯誤訊息改成 `move these off the statuses removed, rekeyed or no longer first of a shared key`。
   - store 的 migration 建 `item_status`。
 - 實測：`pnpm test` 502 條、`pnpm check` 沒有錯誤或警告。core 多 9 條單元測試：同一組裡移動不打 tracker、`list` 只回要的站、跨組移動後寫或刪紀錄、從同一組的另一站移動是 `StatusConflict`、同時移動只有一個成功、在 tracker 被移走後跟著 tracker 而且移回來也不會回到舊站、建在第一站以外會記、刪 item 會清、task 不受影響、`doctor` 不問同一組裡的移動。store 契約多兩條。E2E 兩邊的流程都多一站 `split-done`，跟 `refining` 共用 status，多一條主路徑：從 Move to 移到 Split Done，重新整理後還在。Jira 那邊再確認 KAN 上還是 To Do，用 Jira API 轉到 Done 之後看板跟著到 Done。sqlite 19 條、Jira 18 條過，跳過的一條是原本就有的 dispatch。
-- 重新檢視：要讓不經過 tasuki 的人或工具看得到細的站時（改放 issue property）；要讓 task status 也共用 key 時；`dataDir` 掉了位置也不能掉時；sqlite 的設定頁要能設共用時。
+- 重新檢視：要讓不經過 tasuki 的人或工具看得到細的站時（改放 issue property）；~~要讓 task status 也共用 key 時~~（D139 做了）；`dataDir` 掉了位置也不能掉時；sqlite 的設定頁要能設共用時。
 
 ## D105 啟動設定只留開機必要的，其他搬進設定頁
 
@@ -1454,6 +1454,7 @@
 - 理由：只有一個選項的下拉沒有東西可選，讓人點一次只是多一步；KAN 上從要點三個下拉變成點一個。
 - 代價：site 有 `Blocks` 卻想用別的 link type 表示相依，頁面上選不到，要改 store 裡的 options。現在沒有這種需求。
 - 重新檢視：有人要用 `Blocks` 以外的 link type 表示相依時。
+- 修改（2026-12-04，作者測試少 stage 的 Jira 時提出）：查回來時，還空著的必填 `select` 一律選第一個選項，不再只管只有一個選項的欄位。item 的 type 有多個時也先帶第一個，人看得到、可以改，作者認為少點一次比較重要。代價：帶到的 type 不是團隊開卡用的那個，存檔不會報錯，engine 只是讀不到那些卡；選填欄位照舊留空（D133）。
 
 ## D130 postgres 同時當 store 與 tracker，store 在 `init` 選
 
@@ -1603,4 +1604,43 @@
   - 營利的那一點可能靠著作權留著，不靠授權條文：著作權人可以雙授權，賣不想公開修改的公司一份商業授權，也能替之後的版本換授權。所以外部貢獻要能重新授權。
 - 代價：AGPL 不禁止別人拿去架成服務收錢，只要求公開改過的原始碼；有些公司的法務不准用 AGPL，會少掉一部分使用者。
 - 重新檢視：有人真的拿去包成服務賣、作者想擋時（考慮換 ELv2 一類）；第一個外部 PR 來時（正式的 CLA）。
+
+## D139 少 stage 的 Jira 實測後的一批修正：task 共用 key、跨組移動不掉站、看板的時間差、Tracker 頁
+
+- 背景：2026-12-04 作者拿 KAN 測「Jira 只有四欄」：看板只放待辦事項、進行中、審核中、完成，tasuki 的站共用這四個 key（D104），兩張 item 跑完 split、execute、needs_input 回答後再跑。主路徑都通，途中測出下面這些。
+- 決定：
+  - task status 也能共用 key（D104 的重新檢視條件）。Jira 只有三、四個 status 時，task 的五步一個對一個放不下，`split` 這類會建 task 的規則就存不了。做法跟 item 一樣：store 記 task 在組裡哪個，組內移動不打 Jira，讀的時候換回來。表從 `item_status` 改名 `unit_status`，port 改成 `unitStatuses`、`setUnitStatus`。一組的第一個照 task 的固定順序，所以 `parseWorkflow` 把 `taskStatuses` 照那個順序排。`blocked_manual` 的自動接回讀 task 時經過同一層，人在 Jira 把 task 拖到別的組，就照 Jira 的。
+  - 跨組移動不再先打 tracker、後寫紀錄。原本中間那段被讀到（看板、engine 的 poll），或 engine 剛好死在那裡，item 會被當成新組的第一站：新組第一站有掛規則時會跑錯規則，死掉的話就永遠留在第一站。改成先寫一筆帶 `from` 的紀錄（要去哪、從哪來），再叫 tracker 轉，轉完把 `from` 拿掉；讀的時候 tracker 在 `from` 那組就是還沒轉，在目標那組就是轉好了，都不是才當成人拖走、刪紀錄。tracker 轉失敗時把紀錄還原。store 的 compare-and-set 比整筆紀錄。
+  - 看板的 Running 只算 item 還在規則的 watch 或 claim 站上的 Run。engine 收尾是先移 item 再結束 Run，認領是先開 Run 再移 item（都是為了 crash 時不卡住），中間被看板讀到，Running 會跟著卡片跑到結果那欄，Jira 慢的時候看得到好幾秒。Stopping 同理。
+  - 查回來的下拉：必填的空格帶第一個選項（D129 修改）。換了 secret 以外的 options 存檔時再查一次，存的值不在選項裡就拒絕，因為換了 project 卻留著上一個 project 的 issue type 存得進去，之後 engine 什麼都讀不到；頁面上連線的欄位一改，就清空查回來的那幾格。
+  - Workflow 頁的 tracker status 下拉照 Jira 看板的欄名顯示，一欄放了不只一個 status 時寫「欄名 · status 名」，不在任何一欄的照 status 名。Jira 上的人認得的是欄名，status 名常常是另一種語言。`TrackerStatus` 多選填的 `column`。
+  - `inheritSettings` 的說明寫明：agent 會拿到機器上 MCP server 的 tool，tracker 的（例如 Atlassian）能直接改 status，engine 擋不到。實測時兩次 Run 的 init 都列出 26 個 `mcp__atlassian__*`，含 `transitionJiraIssue`，agent 沒用。agent-contract.md 的「沒有改 status 的 tool」只管 engine 給的 tool。
+- 不做的：看板的 Failed 標記可能晚一輪才出現（item 已到 failure 站，Run 還沒寫結束），要等 Run 結束才知道結果，不能為了它改收尾的順序；只是慢一點，不會錯。
+- 代價：每次跨組移動多兩次 store 寫入；有共用的流程裡，每個轉移要先讀一次 unit 才知道是 item 還是 task；Tracker 頁換連線設定存檔時多查一次 Jira；選第一個 type 若不是團隊開卡用的，存檔不會報錯，只是讀不到卡。
+- 實測：`pnpm test` 694 條，693 過；紅的是 Jira doctor 那條，因為 KAN 看板為了這次測試只留四欄，另外 9 個 status 報「看板上沒有欄位」的 warning，不是程式。Jira 的 `listStatuses` 欄名對 KAN 跑過。wrapper 多三條：移動中讀到離開的站再讀到抵達的站、tracker 轉了才死掉讀得到抵達的站而 tracker 拒絕時讀到原本的站、task 共用 key 時組內移動不打 tracker 而人在 Jira 移出組就照 Jira 的；舊的寫法第一條讀到的是 `in-progress`。store 契約改成比整筆紀錄。看板一條：還在 watch、在 claim、已經移走的三張，只有前兩張算 Running。Tracker 設定一條：換了 site 卻留著舊的值被拒，拿掉檢查會紅。
+- 重新檢視：要讓 engine 主動擋 agent 用 tracker 的 MCP 時（例如給 runner 一個 `disallowedTools`）；Failed 晚一輪變成問題時。
+
+## D140 Jira 的範圍跟著看板的 sprint；共用 key 的紀錄認得出拖出去又拖回來
+
+- 背景：2026-12-04 作者接著 D139 問兩件事。Jira 是一個 sprint 一個 sprint 看的，sprint 結束後完成的卡從看板收掉、沒做完的移到下一個 sprint，tasuki 怎麼辦；engine 暫停的時候有人在 Jira 動了卡，再打開時怎麼同步。
+- 查到的：
+  - JQL 只有 project、issue type、status，不看 sprint。沒做完的卡 status 沒變，照常跑；可是 tasuki 的 Done 欄留著有史以來每一張完成的卡，看板每次刷新都要分頁撈完（描述有圖的每張還多一次 Jira），backlog 裡沒排進 sprint 的卡也出現在 To Do。
+  - 共用 key 的紀錄只有在「讀到時卡在別組」才會清（D104）。人把卡拖出去又拖回來、中間沒人讀到，Jira 看起來跟沒動一樣，舊的站就復活。暫停時 engine 不 list 有規則盯著的站，整段暫停都是這個窗口：例如卡在 Ready to Split，人在 Jira 拖去進行中再拖回待辦事項想放回 To Do，Resume 後又被 split。
+- 決定：
+  - `jira-cloud` 的範圍直接跟專案第一個看板（D134 排欄位也是讀它）：看板有 sprint 時，item 的 JQL 多一句 `sprint in (進行中的 sprint id)`，不用 `openSprints()`，因為它連還沒開始的 sprint 都算；沒有 sprint 在跑時一張都不看，跟 Jira 看板一樣；看板沒有 sprint（Jira 回 400）時全部都看。task 不加，跟著 item 走。進行中的 sprint 每分鐘最多問一次。查 sprint 時 400 以外的錯直接丟出去，不當成「全部都看」，免得 engine 碰到 backlog。在 tasuki 建的 item 放進第一個進行中的 sprint，不然一建好就進 backlog、從看板消失。不加選項：作者要的是跟看板一樣，不用選。
+  - 紀錄多存 `at`：寫紀錄當下 unit 在 tracker 上的 `updatedAt`（tracker 的時鐘，不用本機時鐘，差幾秒就會把 engine 自己的移動當成人的）。讀的時候 unit 的 `updatedAt` 比 `at` 新，才問 tracker 這張的 status 最後什麼時候變過（`lastStatusChange`，Jira 用 `changelog/bulkfetch` 只撈 status），比 `at` 新就是人動過，丟紀錄、照 tracker；只是別的東西變了（例如 comment）就把 `at` 往前推，下次不再問。跨組移動的紀錄在 tracker 轉完後才蓋上轉完的時間，engine 自己的移動不會被誤認。不另外做「打開時同步」：全部重讀一遍看到的還是一樣的 Jira 狀態，分不出來。
+- 代價：每次 list item 前可能多兩次 Jira（看板、sprint），一分鐘一次；有紀錄的卡被改過（含 engine 自己的 comment）後第一次讀多一次 changelog；`WorkUnit` 多選填的 `updatedAt`、TrackerPort 多選用的 `lastStatusChange`，契約的 transition 那條允許 `updatedAt` 跟著變。沒有 sprint 在跑的那段時間 tasuki 看板是空的。
+- 實測：sprint 的範圍、建卡放進 sprint、沒有 sprint 在跑、看板沒 sprint、一分鐘內不重問，用假的 Jira 測（KAN、TTS 的看板都沒開 sprint，真的 Jira 還沒驗）。時間的部分對 KAN 實際跑過：新卡轉一次後 `lastStatusChange` 落在轉之前與轉之後的 `updated` 之間。wrapper 多三條：拖出去又拖回來丟紀錄、只有 comment 時留著而且只問一次、engine 自己組內與跨組的移動不問也不丟。`pnpm test` 702 條，701 過；紅的是 Jira doctor 那條，照 D139 說的是 KAN 看板只留四欄的關係。中途契約的 transition 那條因為 `updatedAt` 跟著變而紅，改成允許後過。
+- 重新檢視：同一個看板同時跑好幾個 sprint、要建卡時挑 sprint 時；要讓看板沒有 sprint 時 Done 只看最近的時。
+
+## D141 postgres 的表放在自己的 schema，預設 `tasuki`；撞 port 時先講清楚再停
+
+- 背景：2026-12-04 作者擔心全部放 postgres 時表太多，大家不想要外部工具在自己的資料庫裡開一堆表。store 7 張、tracker 也用 postgres 時再 5 張，各加一張 migration 紀錄。同一天作者前景 `tasuki start` 撞上背景已經在跑的那顆，只看到 Node 的 `EADDRINUSE` stack。
+- 決定：
+  - 表不合併。每張對到一個概念（Run、帳號、session、token、設定、站的紀錄、卡、comment、附件、相依、heartbeat），合併只會拆掉外鍵與唯一約束。讓人在意的是跟自己的表混在一起，所以改成住在自己的 schema。
+  - `@tasuki/postgres` 的 store 與 tracker 多選填的 `schema`，省略是 `tasuki`，沒有就 `CREATE SCHEMA IF NOT EXISTS`，建不了時說是哪個 schema、請人建或給權限。tracker 沒給連線字串時連 schema 一起借 store 的。原本 `openPool` 就能指定 schema（測試在用），只是 plugin 沒開出來，使用者只能自己在連線字串塞 `search_path`。
+  - 前景的 `start` 先確定拿到 port 才跑第一輪 poll。原本是邊等 listen 邊跑第一輪，撞 port 時第二顆 engine 已經在同一個 tracker 上 poll 了一輪才變成沒處理的 rejection 掛掉。撞 port 時，同一個 `dataDir` 有活著的 pid 就說「已經在跑、pid 多少、開哪個網址或先 `tasuki stop`」，沒有就說 port 被別的程式佔了。不在啟動時先看 pid 檔擋：`pnpm dev` 重啟時新舊兩顆會短暫重疊（`releasePidFile` 的註解）。
+- 影響：還沒上線，不搬資料（CLAUDE.md）。之前落在 `public`（或連線字串指的 schema）的 postgres store，升級後讀的是 `tasuki` 裡的新表；要沿用就把 `schema` 設回原本那個。
+- 實測：postgres 71 條全過，多一條：給一個不存在的 schema 時建出來、表放進去，省略時落在 `tasuki`。tracker 借 store 連線的那條改成借 schema。server 與 cli 258 條全過。撞 port 用打包後的版本試過：背景一顆在跑時前景再 `tasuki start`，印出「already running on ~/.tasuki (pid 26389): open http://127.0.0.1:8787, or tasuki stop first」、exit 1，背景那顆照常活著。
+- 重新檢視：有人要 tasuki 的表跟別的 schema 共用時；要在啟動時就擋同一個 `dataDir` 的第二顆時。
 

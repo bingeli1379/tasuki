@@ -60,6 +60,7 @@ interface SavedVersion {
 interface TrackerStatus {
   key: string
   name: string
+  column?: string
 }
 
 interface FlowResponse {
@@ -145,9 +146,17 @@ const kebab = (text: string): string =>
 const stationItems = computed(() =>
   stations.value.filter((s) => s.id !== '').map((s) => ({ label: s.name || s.id, value: s.id })),
 )
-const trackerItems = computed(() =>
-  (loaded.value?.trackerStatuses?.item ?? []).map((s) => ({ label: s.name, value: s.key })),
-)
+// A status reads as the board column people in the tracker know it by, with its own name when
+// the column holds more than one.
+function statusItems(list: TrackerStatus[]): { label: string; value: string }[] {
+  const shared = (column: string) => list.filter((t) => t.column === column).length > 1
+  return list.map((s) => ({
+    label:
+      s.column === undefined ? s.name : shared(s.column) ? `${s.column} · ${s.name}` : s.column,
+    value: s.key,
+  }))
+}
+const trackerItems = computed(() => statusItems(loaded.value?.trackerStatuses?.item ?? []))
 // The tracker's statuses no station is keyed to yet, in the tracker's own order (D134).
 const missingStatuses = computed(() =>
   (loaded.value?.trackerStatuses?.item ?? []).filter(
@@ -156,7 +165,7 @@ const missingStatuses = computed(() =>
 )
 const taskTrackerItems = computed(() => [
   { label: 'Not used', value: NONE },
-  ...(loaded.value?.trackerStatuses?.task ?? []).map((s) => ({ label: s.name, value: s.key })),
+  ...statusItems(loaded.value?.trackerStatuses?.task ?? []),
 ])
 const failureName = computed(
   () => stations.value.find((s) => s.id === failure.value)?.name ?? failure.value,
@@ -919,7 +928,8 @@ function dropOutcome(rule: RuleDraft, name: string): void {
           <h3 class="font-semibold text-highlighted">Task statuses in the tracker</h3>
           <p class="text-sm text-muted">
             Tasks always go through these five steps. Pick the tracker status each step is kept in,
-            as Tracker status does for each status above. Not used: no task goes to that step.
+            as Tracker status does for each status above. Steps can share one; the tracker then
+            shows the earliest of them. Not used: no task goes to that step.
           </p>
           <div class="grid gap-2 sm:grid-cols-3">
             <UFormField

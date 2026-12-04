@@ -88,6 +88,29 @@ describe('parseFlow', () => {
     })
   })
 
+  it('keeps task statuses in task order, so the first of those sharing a key is the earliest step (D104)', () => {
+    const flow = parse({
+      workflow: {
+        statuses: [{ id: 'a' }],
+        roles: { entry: 'a', failure: 'a' },
+        taskStatuses: {
+          done: 'D',
+          manual: 'P',
+          'in-progress': 'P',
+          'to-do': 'T',
+          'in-review': 'P',
+        },
+      },
+    })
+    expect(Object.keys(flow.statuses.task ?? {})).toEqual([
+      'to-do',
+      'in-progress',
+      'in-review',
+      'manual',
+      'done',
+    ])
+  })
+
   it.each([
     [undefined, 'the flow must be an object'],
     [{ workflow, statuses: [] }, 'statuses: not part of the flow'],

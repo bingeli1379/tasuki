@@ -51,7 +51,7 @@ stateDiagram-v2
 - 人：站設了 `handledBy: "person"`。預設流程是 `needs-answers`、`split-review`、`in-review`、`blocked`，沒有規則會把 item 移出這幾欄。`blocked` 雖然有自動接回，前提是人先把 manual task 做完。
 - 不標：兩者都沒有。預設流程是 `to-do`（還沒人接，不是在等誰確認）、`refining`（人自己在寫，不是在等確認）、claim status（卡片上已經有 Running）、`done`。
 
-卡片另外標兩種狀態：agent 正在跑時外框有繞圈的藍光與 Running；最新一次 Run 以 `failed` 或 `max_attempts` 把 item 送來、而且它還在那站時，外框變紅並標 Failed 或 Gave up after N tries，人移走或下一次 Run 開跑就不標（D93）。
+卡片另外標兩種狀態：agent 正在跑、而且 item 還在那條規則的 watch 或 claim 站時，外框有繞圈的藍光與 Running，engine 已經把它移走而 Run 還在收尾的不算（D139）；最新一次 Run 以 `failed` 或 `max_attempts` 把 item 送來、而且它還在那站時，外框變紅並標 Failed 或 Gave up after N tries，人移走或下一次 Run 開跑就不標（D93）。
 
 一站設了 `handledBy: "person"` 又被規則 watch 時，標 engine，因為 engine 會去撿。
 

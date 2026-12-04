@@ -287,28 +287,44 @@ export function describeStoreContract(
       ])
     })
 
-    it('item statuses start empty and come back only for the refs that have one (D104)', async () => {
-      expect(await store.itemStatuses([])).toEqual({})
-      expect(await store.itemStatuses(['TSK-1'])).toEqual({})
-      expect(await store.setItemStatus('TSK-1', undefined, 'split-done')).toBe(true)
-      expect(await store.setItemStatus('TSK-2', undefined, 'reviewing')).toBe(true)
-      expect(await store.itemStatuses(['TSK-1', 'TSK-3'])).toEqual({ 'TSK-1': 'split-done' })
-      expect(await store.itemStatuses(['TSK-1', 'TSK-2'])).toEqual({
-        'TSK-1': 'split-done',
-        'TSK-2': 'reviewing',
+    it('unit statuses start empty and come back only for the refs that have one (D104)', async () => {
+      expect(await store.unitStatuses([])).toEqual({})
+      expect(await store.unitStatuses(['TSK-1'])).toEqual({})
+      expect(await store.setUnitStatus('TSK-1', undefined, { status: 'split-done' })).toBe(true)
+      expect(
+        await store.setUnitStatus('TSK-2', undefined, { status: 'manual', from: 'in-progress' }),
+      ).toBe(true)
+      expect(await store.unitStatuses(['TSK-1', 'TSK-3'])).toEqual({
+        'TSK-1': { status: 'split-done' },
+      })
+      expect(await store.unitStatuses(['TSK-1', 'TSK-2'])).toEqual({
+        'TSK-1': { status: 'split-done' },
+        'TSK-2': { status: 'manual', from: 'in-progress' },
       })
     })
 
-    it('setItemStatus is a compare-and-set on the entry, and undefined clears it', async () => {
-      await store.setItemStatus('TSK-1', undefined, 'split-done')
-      expect(await store.setItemStatus('TSK-1', undefined, 'other')).toBe(false)
-      expect(await store.setItemStatus('TSK-1', 'refining', 'other')).toBe(false)
-      expect(await store.itemStatuses(['TSK-1'])).toEqual({ 'TSK-1': 'split-done' })
-      expect(await store.setItemStatus('TSK-1', 'split-done', 'ready')).toBe(true)
-      expect(await store.itemStatuses(['TSK-1'])).toEqual({ 'TSK-1': 'ready' })
-      expect(await store.setItemStatus('TSK-1', 'ready', undefined)).toBe(true)
-      expect(await store.itemStatuses(['TSK-1'])).toEqual({})
-      expect(await store.setItemStatus('TSK-1', 'ready', undefined)).toBe(false)
+    it('setUnitStatus is a compare-and-set on the whole entry, and undefined clears it', async () => {
+      const done = { status: 'split-done' }
+      const moving = { status: 'ready', from: 'split-done' }
+      await store.setUnitStatus('TSK-1', undefined, done)
+      expect(await store.setUnitStatus('TSK-1', undefined, { status: 'other' })).toBe(false)
+      expect(await store.setUnitStatus('TSK-1', { status: 'refining' }, moving)).toBe(false)
+      expect(await store.unitStatuses(['TSK-1'])).toEqual({ 'TSK-1': done })
+      expect(await store.setUnitStatus('TSK-1', done, moving)).toBe(true)
+      expect(await store.unitStatuses(['TSK-1'])).toEqual({ 'TSK-1': moving })
+      // The status alone is not the entry while it is moving.
+      expect(await store.setUnitStatus('TSK-1', { status: 'ready' }, undefined)).toBe(false)
+      expect(await store.setUnitStatus('TSK-1', moving, { status: 'ready' })).toBe(true)
+      expect(await store.unitStatuses(['TSK-1'])).toEqual({ 'TSK-1': { status: 'ready' } })
+      // So is the time it was written at (D140).
+      const stamped = { status: 'ready', at: '2026-12-04T07:20:01.123+0000' }
+      expect(await store.setUnitStatus('TSK-1', { status: 'ready' }, stamped)).toBe(true)
+      expect(await store.unitStatuses(['TSK-1'])).toEqual({ 'TSK-1': stamped })
+      expect(await store.setUnitStatus('TSK-1', { status: 'ready' }, undefined)).toBe(false)
+      expect(await store.setUnitStatus('TSK-1', stamped, { status: 'ready' })).toBe(true)
+      expect(await store.setUnitStatus('TSK-1', { status: 'ready' }, undefined)).toBe(true)
+      expect(await store.unitStatuses(['TSK-1'])).toEqual({})
+      expect(await store.setUnitStatus('TSK-1', { status: 'ready' }, undefined)).toBe(false)
     })
 
     const newAccount = (userId: string, username = userId) => ({

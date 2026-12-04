@@ -103,7 +103,8 @@ interface TrackerPort {
   setLabels(ref: Ref, labels: string[]): Promise<void>
   // Optional: the statuses a unit of this kind can be in, for a tracker with a fixed set (Jira).
   // The settings page picks keys from it, and a save is refused on a key outside it (D91).
-  listStatuses?(kind: Kind): Promise<{ key: string; name: string }[]>
+  listStatuses?(kind: Kind): Promise<{ key: string; name: string; column?: string }[]>  // column: the board column it sits in (D139)
+  lastStatusChange?(ref: Ref): Promise<string | undefined>  // on the tracker's clock, as WorkUnit.updatedAt (D140)
 }
 
 interface Clock {
@@ -132,9 +133,10 @@ interface StorePort {
   latestSettings(doc: SettingsDoc): Promise<SettingsVersion | undefined>   // undefined before the first save
   saveSettings(doc: SettingsDoc, expected: number | undefined, value: unknown, savedBy: string): Promise<SettingsVersion>  // throws SettingsConflict if not the latest
   settingsHistory(doc: SettingsDoc): Promise<SettingsVersion[]>             // every save, newest first (W4b)
-  // Which station an item is in when several share its tracker status (D104); no entry is the first.
-  itemStatuses(refs: readonly Ref[]): Promise<Record<Ref, string>>
-  setItemStatus(ref: Ref, expected: string | undefined, status: string | undefined): Promise<boolean>  // compare-and-set; undefined clears
+  // Which status an item or task is in when several share its tracker status (D104, D139); no entry
+  // is the first. from is set only while the engine moves it to another group.
+  unitStatuses(refs: readonly Ref[]): Promise<Record<Ref, { status: string; from?: string; at?: string }>>
+  setUnitStatus(ref: Ref, expected: UnitStation | undefined, next: UnitStation | undefined): Promise<boolean>  // compare-and-set on the whole entry; undefined clears
 }
 
 interface RunnerPort {

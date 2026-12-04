@@ -5,10 +5,10 @@
 | store | 內容 | 後端 |
 |---|---|---|
 | tracker | WorkUnit、Dependency、Comment、Attachment | sqlite、postgres 或 Jira，選一個，不同步 |
-| store | Run、engine_state、帳號與 session、流程設定的每一版、共用 key 時 item 在哪站（D104） | 預設 sqlite，可換成 postgres 或別的 store plugin（D88、D130） |
+| store | Run、engine_state、帳號與 session、流程設定的每一版、共用 key 時 item 在哪站、task 在哪個 status（D104、D139） | 預設 sqlite，可換成 postgres 或別的 store plugin（D88、D130） |
 
 兩邊只靠 `ref`（key）互相指，不做外鍵。Jira 模式下 ticket 全看 Jira，但 Run 沒地方放，所以一定有 store。
-store 被清掉的話，`blocked` 的 item 當成人工 blocked 處理，不會自動接回；共用 key 的站上的 item 都回到那組的第一站（D104）。
+store 被清掉的話，`blocked` 的 item 當成人工 blocked 處理，不會自動接回；共用 key 的站上的 item 與 task 都回到那組的第一個（D104、D139）。
 
 ## Domain 型別
 
@@ -115,7 +115,7 @@ type Outcome =
 | ref | `<refPrefix>-<n>`，前綴在 plugin 的 `options.refPrefix`，預設 `TSK`；n 是 `ref_counter` 發的流水號，刪掉的 task 的號碼不會再發（D52、D70） | issue key |
 | 刪 task | 同一個 transaction 刪掉它的 dependency（兩個方向）、comment、附件與它自己 | `DELETE /issue/{key}`，Jira 連 link、comment、附件一起刪 |
 | status 存什麼 | 流程設定對照的 tracker key（預設是邏輯名，改顯示名不動資料，D91） | status id（D50） |
-| 共用 key 的站 | 兩邊一樣：tracker 存那組的 key，item 不在第一站時，store 的 `item_status` 記它在哪站（D104） | 同左 |
+| 共用 key 的站 | 兩邊一樣：tracker 存那組的 key，item 或 task 不在那組的第一個時，store 的 `unit_status` 記它在哪個（D104、D139） | 同左 |
 
 item 與 task 各有自己的 workflow，所以 Jira 的 status mapping 要兩份。
 engine 用的 token 是誰，engine 寫的東西就顯示成誰。用專用 bot 帳號或個人 token 都可以，comment 一律帶標記，所以兩種情況都分得出來是人還是 engine 寫的。
@@ -179,7 +179,7 @@ CREATE TABLE ref_counter (last INTEGER NOT NULL);
 
 postgres 的 tracker 是同一個形狀加上一張 `tracker_heartbeat`，跟 store 放在同一個資料庫、各自的表，見 `packages/postgres/src/tracker-migrations.ts`。label 存成 `text[]`，一次只改一個 label 是一句 `array_remove`／`array_append`；ref 的號碼從 sequence 拿，刪掉的號碼不會再發（D130）。
 
-store（S4 建了 `run` 表、只建了用到的欄位，S5 加了 `produced_questions`、`produced_tasks`，S7c 加了 cancel 的三欄，S7d 建了 `engine_state` 並重建 `run` 讓 `cancel_requested_by` 多收 `pause`，S8 加了 `session_id`，D82 加了 `from_status`、`to_status`，W3 拿掉 `log_path`（log 由 engine 命名，D88），S13 加了 `item`（D102），W5 建了 `item_status`（D104），見 `packages/sqlite/src/store-migrations.ts`；usage 的欄位等用到的切片再加）：
+store（S4 建了 `run` 表、只建了用到的欄位，S5 加了 `produced_questions`、`produced_tasks`，S7c 加了 cancel 的三欄，S7d 建了 `engine_state` 並重建 `run` 讓 `cancel_requested_by` 多收 `pause`，S8 加了 `session_id`，D82 加了 `from_status`、`to_status`，W3 拿掉 `log_path`（log 由 engine 命名，D88），S13 加了 `item`（D102），W5 建了 `item_status`（D104），D139 改名 `unit_status` 並加 `moving_from`，D140 加 `recorded_at`，見 `packages/sqlite/src/store-migrations.ts`；usage 的欄位等用到的切片再加）：
 
 postgres 的 store 是同一個形狀，一支 migration 建好，時間一樣存 ISO 字串，多一欄 `seq` 代替 sqlite 的 `rowid` 排同一毫秒寫進的列，見 `packages/postgres/src/store-migrations.ts`（D130）。
 
@@ -260,11 +260,14 @@ CREATE TABLE settings_version (
   PRIMARY KEY (doc, version)
 );
 
--- W5 (D104): which station an item is in when its tracker status is shared by several.
--- No row means the first of them; the tracker holds only the shared key.
-CREATE TABLE item_status (
-  ref    TEXT PRIMARY KEY,
-  status TEXT NOT NULL                          -- logical name
+-- W5 (D104): which station an item, or which status a task, is in when its tracker status is
+-- shared by several (tasks since D139). No row means the first of them; the tracker holds only
+-- the shared key.
+CREATE TABLE unit_status (
+  ref         TEXT PRIMARY KEY,
+  status      TEXT NOT NULL,                    -- logical name
+  moving_from TEXT,                             -- set only while the engine moves it to another group (D139)
+  recorded_at TEXT                              -- the unit's updatedAt in the tracker when written (D140)
 );
 ```
 

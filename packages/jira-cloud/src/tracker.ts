@@ -60,6 +60,7 @@ const FIELDS = [
   'subtasks',
   'issuelinks',
   'assignee',
+  'updated',
 ]
 
 interface JiraAttachment {
@@ -76,6 +77,7 @@ interface Issue {
     summary: string
     description: AdfDoc | null
     status: { id: string }
+    updated?: string
     labels: string[]
     issuetype: { id: string }
     project: { key: string }
@@ -252,6 +254,7 @@ export function createJiraTracker(
         : {}),
       ...(kind === 'task' ? { origin: origin ?? 'human' } : {}),
       version: versionOf(issue),
+      ...(issue.fields.updated === undefined ? {} : { updatedAt: issue.fields.updated }),
     }
   }
 
@@ -367,6 +370,40 @@ export function createJiraTracker(
     return inOrder(await shown())
   }
 
+  // The items tasuki sees are the ones the project's first board shows (D140): on a board with
+  // sprints, those of the sprints under way; on one without, all of them. A sprint starts or
+  // ends rarely, so the answer is kept a minute rather than asked on every list.
+  let sprints: { readAt: number; ids: number[] | undefined } | undefined
+  async function activeSprints(): Promise<number[] | undefined> {
+    const now = ctx.clock.now().getTime()
+    if (sprints !== undefined && now - sprints.readAt < 60_000) return sprints.ids
+    const { values: boards } = await jira<{ values: { id: number }[] }>(
+      'GET',
+      `/rest/agile/1.0/board?projectKeyOrId=${options.project}`,
+    )
+    let ids: number[] | undefined
+    if (boards[0] !== undefined)
+      try {
+        const { values } = await jira<{ values: { id: number }[] }>(
+          'GET',
+          `/rest/agile/1.0/board/${boards[0].id}/sprint?state=active`,
+        )
+        ids = values.map((v) => v.id)
+      } catch (e) {
+        // Jira's way of saying the board has no sprints. Anything else is not an answer:
+        // taking it as "all items" would let the engine at the backlog.
+        if (!(e instanceof JiraHttpError && e.status === 400)) throw e
+      }
+    sprints = { readAt: now, ids }
+    return ids
+  }
+  // undefined when no sprint is under way on a board that has them: it shows no items then.
+  async function itemScope(): Promise<string | undefined> {
+    const ids = await activeSprints()
+    if (ids === undefined) return ''
+    return ids.length === 0 ? undefined : ` AND sprint in (${ids.join(', ')})`
+  }
+
   return {
     ...(options.assignee === undefined ? {} : { assignee: options.assignee }),
 
@@ -374,8 +411,11 @@ export function createJiraTracker(
       // `status in ()` is not valid JQL.
       if (statuses.length === 0) return []
       const keys = statuses.map((s) => ctx.statuses.toTracker(kind, s))
+      // Tasks follow their item, which is what the scope is about.
+      const scope = kind === 'item' ? await itemScope() : ''
+      if (scope === undefined) return []
       const issues = await search(
-        `project = "${options.project}" AND issuetype = ${options.issueTypes[kind]} AND status in (${keys.join(', ')}) ORDER BY Rank ASC`,
+        `project = "${options.project}" AND issuetype = ${options.issueTypes[kind]} AND status in (${keys.join(', ')})${scope} ORDER BY Rank ASC`,
       )
       return Promise.all(issues.map(toWorkUnit))
     },
@@ -451,6 +491,10 @@ export function createJiraTracker(
         await moveTo(key, statusId)
         issue = await getIssue(key)
       }
+      // Into the sprint under way, or it lands in the backlog, off the board it was made on.
+      const sprint = (await activeSprints())?.[0]
+      if (sprint !== undefined)
+        await jira('POST', `/rest/agile/1.0/sprint/${sprint}/issue`, { issues: [key] })
       return toWorkUnit(issue)
     },
 
@@ -642,6 +686,19 @@ export function createJiraTracker(
       }
     },
 
+    // Only the status changes, newest first, in one call however long the issue's history.
+    async lastStatusChange(ref) {
+      const { issueChangeLogs } = await jira<{
+        issueChangeLogs: { changeHistories: { created: number }[] }[]
+      }>('POST', '/changelog/bulkfetch', {
+        issueIdsOrKeys: [ref],
+        fieldIds: ['status'],
+        maxResults: 1000,
+      })
+      const times = (issueChangeLogs[0]?.changeHistories ?? []).map((h) => h.created)
+      return times.length === 0 ? undefined : new Date(Math.max(...times)).toISOString()
+    },
+
     async listStatuses(kind) {
       // Per issue type, as the project's workflow gives them, in the order the project's first
       // board shows them; one on no column comes last (D134).
@@ -653,18 +710,22 @@ export function createJiraTracker(
         'GET',
         `/rest/agile/1.0/board?projectKeyOrId=${options.project}`,
       )
-      const order =
+      const columns =
         boards[0] === undefined
           ? []
           : (
-              await jira<{ columnConfig: { columns: { statuses: { id: string }[] }[] } }>(
-                'GET',
-                `/rest/agile/1.0/board/${boards[0].id}/configuration`,
-              )
-            ).columnConfig.columns.flatMap((c) => c.statuses.map((s) => s.id))
+              await jira<{
+                columnConfig: { columns: { name: string; statuses: { id: string }[] }[] }
+              }>('GET', `/rest/agile/1.0/board/${boards[0].id}/configuration`)
+            ).columnConfig.columns
+      const order = columns.flatMap((c) => c.statuses.map((s) => s.id))
+      const columnOf = new Map(columns.flatMap((c) => c.statuses.map((s) => [s.id, c.name])))
       const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
       return (types.find((t) => t.id === options.issueTypes[kind])?.statuses ?? [])
-        .map((s) => ({ key: s.id, name: s.name }))
+        .map((s) => {
+          const column = columnOf.get(s.id)
+          return { key: s.id, name: s.name, ...(column === undefined ? {} : { column }) }
+        })
         .sort((a, b) => rank(a.key) - rank(b.key))
     },
 
@@ -786,8 +847,10 @@ export function createJiraTracker(
 
     async listUnkeyed() {
       const keys = ctx.statuses.mapped('item').map((s) => ctx.statuses.toTracker('item', s))
+      const scope = await itemScope()
+      if (scope === undefined) return []
       const issues = await search(
-        `project = "${options.project}" AND issuetype = ${options.issueTypes.item}${keys.length > 0 ? ` AND status not in (${keys.join(', ')})` : ''} ORDER BY Rank ASC`,
+        `project = "${options.project}" AND issuetype = ${options.issueTypes.item}${keys.length > 0 ? ` AND status not in (${keys.join(', ')})` : ''}${scope} ORDER BY Rank ASC`,
       )
       return Promise.all(issues.map(toWorkUnit))
     },

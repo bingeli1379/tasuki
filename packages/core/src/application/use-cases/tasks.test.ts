@@ -190,6 +190,53 @@ describe('listBoard', () => {
     expect(board.running).toEqual([])
   })
 
+  it('shows a Run as running only while its item is where the rule works on it', async () => {
+    const split: Rule = {
+      id: 'split',
+      watch: 'ready-to-split',
+      claim: 'splitting',
+      agent: 'a',
+      dispatch: false,
+      maxAttempts: 3,
+      prompt: '',
+      session: 'fresh',
+      outcomes: { succeeded: 'split-review' },
+    }
+    const item = (ref: string, status: string): WorkUnit => {
+      const u = unit(ref, { kind: 'item', status })
+      delete u.parent
+      return u
+    }
+    const board = await listBoard(
+      trackerStub({
+        list: (kind) =>
+          Promise.resolve(
+            kind === 'item'
+              ? [
+                  item('X-1', 'ready-to-split'),
+                  item('X-2', 'splitting'),
+                  item('X-3', 'split-review'),
+                ]
+              : [],
+          ),
+      }),
+      storeStub({
+        isPaused: () => Promise.resolve(false),
+        latestRunsEndedIn: () => Promise.resolve([]),
+        // X-1 is claimed but not moved yet; X-3 was moved on and its Run is not finished yet.
+        liveRuns: () =>
+          Promise.resolve(
+            ['X-1', 'X-2', 'X-3'].map((ref) => ({ ...run, id: ref, target: ref, item: ref })),
+          ),
+      }),
+      workflow({ id: 'ready-to-split' }, { id: 'splitting' }, { id: 'split-review' }),
+      ['to-do'],
+      [split],
+      'hold',
+    )
+    expect(board.running).toEqual(['X-1', 'X-2'])
+  })
+
   it('marks the columns a rule watches for the engine and the ones that wait for a person', async () => {
     const watch = (status: string): Rule => ({
       id: status,

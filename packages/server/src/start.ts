@@ -16,7 +16,7 @@ import { createLiveRepos, readRepoSettings } from './repos'
 import { createApprovals } from './approvals'
 import { engineCheck, engineIdOf, printFindings, trackerChecks } from './doctor'
 import { createEngine } from './engine'
-import { releasePidFile, writePidFile } from './engine-process'
+import { releasePidFile, runningPid, writePidFile } from './engine-process'
 import { loadFlow } from './flow'
 import { loadInstance, pollDefaultFor } from './instance'
 import { loadAuth, loadStore, NO_STATUSES } from './plugin-loader'
@@ -179,7 +179,19 @@ async function boot(
     port: config.port,
     hostname: config.host,
   })
-  const up = once(server, 'listening')
+  // Up before the first round: an engine that cannot take the port must not poll on the way
+  // to failing, and its error must say why rather than end the process as an unhandled one.
+  try {
+    await once(server, 'listening')
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code !== 'EADDRINUSE') throw e
+    const pid = runningPid(config.dataDir)
+    throw new Error(
+      pid === undefined
+        ? `${listening} is taken by another program: free it, or set server.port`
+        : `tasuki is already running on ${config.dataDir} (pid ${pid}): open ${listening}, or tasuki stop first`,
+    )
+  }
   const engine = createEngine({
     tracker,
     store,
@@ -250,7 +262,6 @@ async function boot(
   console.log(`tasuki listening on ${listening}`)
   if (config.publicUrl !== undefined) console.log(`public url: ${config.publicUrl}`)
   else if (boardUrl !== undefined) console.log(`board: ${boardUrl}`)
-  await up
   writePidFile(config.dataDir)
   return {
     restarting: restarting.then(async () => {
