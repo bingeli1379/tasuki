@@ -237,6 +237,36 @@ describe('the tracker settings (D105, D106)', () => {
     expect(live.current()).toEqual(DEFAULT_TRACKER)
   })
 
+  it('refuses a looked-up value the place it now points at does not have, e.g. a type of another project', async () => {
+    const { dir, live } = await setup()
+    writeFileSync(
+      join(dir, 'lookup-tracker.mjs'),
+      `export default {
+  name: 'lookup-tracker',
+  apiVersion: 1,
+  tracker: () => ({ list: async () => [] }),
+  forms: {
+    tracker: {
+      fields: [
+        { key: 'site', label: 'Site', type: 'text', required: true },
+        { key: 'type', label: 'Issue type', type: 'select', required: true },
+      ],
+      choices: async (o) => ({ type: (o.site === 'a' ? ['1', '2'] : ['3']).map((value) => ({ value, label: value })) }),
+    },
+  },
+}
+`,
+    )
+    expect(
+      await live.save(admin, undefined, './lookup-tracker.mjs', { site: 'a', type: '2' }),
+    ).toBe(1)
+    await expect(
+      live.save(admin, 1, './lookup-tracker.mjs', { site: 'b', type: '2' }),
+    ).rejects.toThrow('Issue type: 2 is not one to pick here, look it up again')
+    expect(live.current().options).toEqual({ site: 'a', type: '2' })
+    expect(await live.save(admin, 1, './lookup-tracker.mjs', { site: 'b', type: '3' })).toBe(2)
+  })
+
   it('only an admin changes it', async () => {
     const { live } = await setup()
     await expect(

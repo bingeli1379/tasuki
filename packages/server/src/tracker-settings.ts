@@ -204,6 +204,23 @@ export async function createLiveTracker(
         )
       const moves = differs([...secret, ...narrowing])
       const retargets = differs(secret)
+      // A looked-up value only means something in the place it was looked up in: one kept
+      // from another Jira project saves fine and then finds nothing.
+      if (retargets && form?.choices !== undefined) {
+        let looked: Record<string, OptionChoice[]>
+        try {
+          looked = await form.choices(next.options)
+        } catch (e) {
+          throw new InvalidInput(e instanceof Error ? e.message : String(e))
+        }
+        for (const f of form.fields) {
+          const value = getPath(next.options, f.key)
+          const list = looked[f.key]
+          if (typeof value !== 'string' || value === '' || list === undefined) continue
+          if (!list.some((c) => c.value === value))
+            throw new InvalidInput(`${f.label}: ${value} is not one to pick here, look it up again`)
+        }
+      }
       if (moves) {
         if ((await store.liveRuns()).length > 0)
           throw new InvalidInput('agents are running: stop them before changing the tracker')

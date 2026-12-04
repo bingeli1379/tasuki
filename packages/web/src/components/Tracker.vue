@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { ApiError, call, messageOf, sendJson } from '../api'
-import { pickOnlyChoices, toOptions, toValues, type OptionField as Field } from '../option-values'
+import { pickFirstChoices, toOptions, toValues, type OptionField as Field } from '../option-values'
 import OptionFields from './OptionFields.vue'
 
 // Which tracker the engine runs on, for an admin (D105). The form is the plugin's own; a
@@ -58,7 +58,23 @@ function fill(view: { fields: Field[]; lookup: boolean }, options: Record<string
         [{ value: values.value[f.key] ?? '', label: values.value[f.key] ?? '' }],
       ]),
   )
+  lookedUpFrom = source.value
 }
+
+// A select a lookup fills holds a value of the place it was looked up in, e.g. a Jira
+// project's issue type: when what it was looked up from changes, it is emptied to look up
+// again rather than kept pointing into the old place.
+const looksUp = (f: Field) => f.type === 'select' && f.choices === undefined
+const source = computed(() =>
+  JSON.stringify(fields.value.filter((f) => !looksUp(f)).map((f) => values.value[f.key] ?? '')),
+)
+let lookedUpFrom = ''
+watch(source, (now) => {
+  if (!lookup.value || now === lookedUpFrom) return
+  lookedUpFrom = now
+  for (const f of fields.value.filter(looksUp)) values.value[f.key] = ''
+  choices.value = {}
+})
 
 async function load(): Promise<void> {
   try {
@@ -107,7 +123,7 @@ async function lookUp(): Promise<void> {
         options: toOptions(fields.value, values.value, switched.value ? {} : loaded.value?.options),
       }),
     )
-    values.value = pickOnlyChoices(
+    values.value = pickFirstChoices(
       values.value,
       choices.value,
       new Set(fields.value.filter((f) => f.required === true).map((f) => f.key)),

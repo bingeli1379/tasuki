@@ -1,6 +1,6 @@
 import { reactive } from 'vue'
 import { describe, expect, it } from 'vite-plus/test'
-import { pickOnlyChoices, toOptions, toValues, type OptionField } from './option-values'
+import { pickFirstChoices, toOptions, toValues, type OptionField } from './option-values'
 
 const fields: OptionField[] = [
   { key: 'model', label: 'Model', type: 'text' },
@@ -96,19 +96,19 @@ describe('a plugin form as the page edits it (D111)', () => {
     expect(() => toOptions(fields, { settings: '{ nope' })).toThrow('Settings is not valid JSON')
   })
 
-  it('picks a looked-up choice only when it is the one there is and nothing is filled (D129)', () => {
+  it('picks the first looked-up choice of a required field nothing is filled in (D129)', () => {
     const values = { a: '', b: '', c: 'kept' }
     const choices = {
       a: [{ value: '10007' }],
       b: [{ value: '10008' }, { value: '10009' }],
       c: [{ value: '10000' }],
     }
-    expect(pickOnlyChoices(values, choices, new Set(['a', 'b', 'c']))).toEqual({
+    expect(pickFirstChoices(values, choices, new Set(['a', 'b', 'c']))).toEqual({
       a: '10007',
-      b: '',
+      b: '10008',
       c: 'kept',
     })
     // An optional one, empty, means none (D133).
-    expect(pickOnlyChoices({ a: '' }, { a: [{ value: 'eli' }] }, new Set())).toEqual({ a: '' })
+    expect(pickFirstChoices({ a: '' }, { a: [{ value: 'eli' }] }, new Set())).toEqual({ a: '' })
   })
 })
