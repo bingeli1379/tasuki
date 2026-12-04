@@ -19,7 +19,8 @@ const jiraVars = [
   'JIRA_TEST_TASK_STATUSES',
   'JIRA_TEST_LINK_TYPE',
 ]
-const withJira = jiraVars.every((v) => process.env[v])
+// Only from `pnpm e2e:jira` (D145): the jira project empties the Jira test project first.
+const withJira = process.env['TASUKI_TEST_JIRA'] === '1' && jiraVars.every((v) => process.env[v])
 
 // Workers load this file again; reuse the folder the main process made.
 process.env['TASUKI_E2E_DIR'] ??= mkdtempSync(join(tmpdir(), 'tasuki-e2e-'))

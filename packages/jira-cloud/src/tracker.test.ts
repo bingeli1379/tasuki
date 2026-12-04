@@ -1,7 +1,7 @@
 import { createStatusMap, type TrackerPort } from '@tasuki/core'
 import { describeTrackerContract } from '@tasuki/testkit'
 import { existsSync } from 'node:fs'
-import { describe, expect, it } from 'vite-plus/test'
+import { describe, expect, it, vi } from 'vite-plus/test'
 import {
   createClient,
   createFetch,
@@ -220,7 +220,8 @@ describe('jira-cloud on a board with sprints (D140)', () => {
   })
 })
 
-// Runs against a real Jira test project when the repo-root .env has the JIRA_* settings; skipped in CI.
+// Runs against a real Jira test project only from `pnpm test:jira`, which sets TASUKI_TEST_JIRA,
+// and with the JIRA_* settings in the repo-root .env (D145). `pnpm test` never touches it.
 const envFile = new URL('../../../.env', import.meta.url)
 if (existsSync(envFile)) process.loadEnvFile(envFile)
 const env = process.env
@@ -236,7 +237,9 @@ const configured = [
   'JIRA_TEST_LINK_TYPE',
 ].every((k) => env[k])
 
-if (configured) {
+if (configured && env['TASUKI_TEST_JIRA'] === '1') {
+  // Each test is a few round trips to Jira; several take 5 to 15 seconds.
+  vi.setConfig({ testTimeout: 60_000 })
   const options = parseOptions({
     baseUrl: env['JIRA_BASE_URL'],
     email: env['JIRA_EMAIL'],
