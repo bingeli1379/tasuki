@@ -1691,3 +1691,29 @@
 - 實測：`pnpm test` 55 個檔、666 條全過，2.6 秒，沒有碰 KAN（原本兩分多鐘）。`pnpm test:jira` 66 條全過，185 秒，`jira-cloud times (D140)` 不再逾時。`pnpm e2e` 33 條全過，沒有 `jira` project。同一天也把 KAN 看板缺的 9 欄用看板的內部 API 補上（Triage、Ready to Split、Splitting、Needs Answers、Split Review、Manual、AI Review、Ready to Rework、Blocked），`doctor` 那條契約測試才不再報看板沒放的 status。
 - 重新檢視：CI 要定期驗 Jira 時（另開一個排程 job 帶 secret 跑 `test:jira`）；假 Jira 的單元測試跟契約測試的結果對不上時。
 
+## D146 官方 plugin 要用再裝，本體只帶 init 完就跑得起來的那組
+
+- 背景：2026-12-04 作者想在上線前多接幾種資料庫（MySQL、SQL Server、MongoDB）與 tracker（GitHub Issues、GitLab Issues），都做成官方的，但不想全部塞進本體。plugin loader 早就會先從 config 所在的資料夾找套件（D98），只是 CLI 的 `package.json` 把 `postgres`、`jira-cloud` 等全部列成依賴。同一天也重新想過 tasuki 的定位：團隊流程放在 engine 的設定裡，其他人照舊只碰 tracker，不用裝任何東西；跟「每個人自己裝共用的 skill」那條路是互補的，不是競爭。
+- 決定：
+  - 內建 = CLI 的依賴，`tasuki init` 完不用再裝東西就跑得起來的那組：`sqlite`、`jira-cloud`、`claude-cli`、`codex-cli`、`auth-builtin`、`auth-http`。其他 `@tasuki/` 的 plugin 是官方 plugin，要用再裝。`postgres` 從內建移到官方。
+  - 所有 plugin，內建的也一樣，把 `@tasuki/core` 寫成 `peerDependencies`。server 用 `instanceof` 認 `StatusConflict`、`NotFound`、`SettingsConflict` 這些錯誤（`server/src/app.ts`），plugin 帶自己一份 core 時 class 對不上，錯誤會默默變成 500。D96 已經這樣要求第三方，官方的照同一條。
+  - 新指令 `tasuki plugin add <套件>`：裝進這台 instance 的家目錄，找法跟其他指令找 config 一樣（`--config` 的資料夾；沒帶就是 `TASUKI_DATA_DIR`，再沒有是 `~/.tasuki`，D112），沒有 `package.json` 就建一份。一台機器多個家目錄就是多台 instance，各裝各的，不另外給選資料夾的參數。
+  - Store、Tracker 頁列出沒裝的官方 plugin，選了就顯示安裝指令，跟 Agents 頁偵測 CLI 一樣（D107）。
+  - MySQL、SQL Server、MongoDB 跟 postgres 一樣，tracker 與 store 兩個角色都提供：不接 Jira、只拿 tasuki 當看板時，卡片也能放在團隊已經有的那顆資料庫（作者 2026-12-04）。
+  - container 部署要非內建的 plugin，使用者自己 `FROM` tasuki 的 image 再 `tasuki plugin add`（作者 2026-12-04）。
+  - tracker 先接 GitHub Issues：它跟 Jira 最不像（沒有 workflow status），最能驗出 TrackerPort 裡藏著的 Jira 假設，上線前改 port 還不用顧兼容。GitLab Issues 接著做。它們只讀寫 issue，不碰 repo 與 MR，不違反「engine 不內建 git 功能」。
+  - sqlite tracker 的看板定位是試用入口與開發場，不往完整的 tracker 長。
+  - refine 時的卡片就緒檢查先不獨立成一站，先調 split 的預設 prompt；成效數據（每種卡一次過的比例、rework 次數、token）排在「還沒決定要不要做」。
+- 理由：大部分官方 plugin 的使用者只會用到其中一個，全部帶著等於讓每個人背所有 driver 的依賴與安全警告。容量其實省不多，`pg`、`mysql2` 這類純 JS driver 本來就小，肥的是 MongoDB 與 SQL Server 的 driver（大小沒量過）；主要賺的是依賴面變小、各 plugin 能自己發版，以及官方 plugin 跟第三方走完全一樣的路（D44）。這是 Keyv、Payload CMS 的 db adapter、TypeORM 與 Knex 的 driver 都在用的形狀。
+- 代價：多一個指令與「沒裝」的畫面狀態；用 container 的人要自己多 build 一層 image；MongoDB 跨文件的 transaction 要 replica set，store 的原子操作只能靠單一文件。
+- 重新檢視：大部分使用者都要某個官方 plugin 時（把它收回內建）；`npm` 不在 engine 跑的環境裡時（`plugin add` 要換別的裝法）。
+
+## D147 發佈版本一起從 1.0.0 開始，先發 beta
+
+- 背景：2026-12-04 作者整理發佈計畫時提出。所有套件現在是 `0.0.0`（D96）。
+- 決定：
+  - S14 發佈時，所有套件（core、testkit、內建與官方 plugin、CLI）一起改成 `1.0.0`，彼此的依賴與 peer 範圍跟著改。
+  - 先發 beta：`1.0.0-beta.N`，npm 掛 dist-tag `beta`，container image 也用 beta 的 tag，`latest` 不動。作者自己用過、沒問題才發 `1.0.0` 到 `latest`。
+  - beta 不算「已經上線」（作者 2026-12-04）：beta 期間 config、DB schema、API、MCP tool 照舊直接改，不寫轉換、不留舊路徑，beta 的使用者升版自己重來。顧兼容從發 `1.0.0` 到 `latest` 開始。
+- 理由：不帶 tag 的 `npm i` 拿的是 `latest`，beta 只會被明確要它的人裝到。beta 本來就是給人踩坑的，這時候就綁兼容，等於把還沒驗過的形狀定死。
+- 重新檢視：官方 plugin 要不要跟本體分開升版時；有 beta 的使用者真的需要帶著資料升版時。
