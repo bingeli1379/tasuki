@@ -32,6 +32,100 @@ describe('jira-cloud allowsMove', () => {
   })
 })
 
+describe('jira-cloud reads on the way to a start', () => {
+  // A start lists each kind's statuses and runs doctor back to back, and each of those reads
+  // the project's statuses and its boards. Read once and shared, or every start waits on the
+  // same Jira round trips three times over.
+  const fake = () => {
+    const asked: string[] = []
+    let clock = 0
+    const jira = (async (method: string, path: string) => {
+      asked.push(`${method} ${path}`)
+      if (path === '/project/S') return { id: '100' }
+      if (path === '/project/S/statuses')
+        return [
+          { id: '10', statuses: [{ id: '1', name: 'To Do' }] },
+          { id: '11', statuses: [{ id: '2', name: 'To Do' }] },
+        ]
+      if (path.startsWith('/rest/agile/1.0/board?'))
+        return {
+          values: [
+            { id: 7, name: 'S board' },
+            { id: 8, name: 'Other' },
+          ],
+        }
+      if (path.startsWith('/rest/agile/1.0/board/'))
+        return { columnConfig: { columns: [{ name: 'To Do', statuses: [{ id: '1' }] }] } }
+      if (path === '/workflows')
+        return {
+          workflows: [
+            {
+              name: 'w',
+              statuses: [{ statusReference: '1' }, { statusReference: '2' }],
+              transitions: [],
+            },
+          ],
+        }
+      throw new Error(`unexpected ${method} ${path}`)
+    }) as JiraRequest
+    const tracker = createJiraTracker(
+      {
+        clock: { now: () => new Date(clock) },
+        configDir: '',
+        dataDir: '',
+        statuses: createStatusMap({ item: { todo: '1' }, task: { 'to-do': '2' } }),
+      },
+      parseOptions({
+        baseUrl: 'https://x.atlassian.net',
+        email: 'e',
+        apiToken: 't',
+        project: 'S',
+        issueTypes: { item: '10', task: '11' },
+        dependencyLinkType: '1',
+      }),
+      jira,
+      (() => Promise.reject(new Error('not used'))) as JiraFetch,
+    )
+    return { tracker, asked, later: (ms: number) => (clock += ms) }
+  }
+  const start = async (tracker: TrackerPort) => {
+    await tracker.listStatuses?.('item')
+    await tracker.listStatuses?.('task')
+    return tracker.doctor?.([{ kind: 'task', from: 'to-do', to: 'to-do' }])
+  }
+
+  it('asks Jira for each thing once, and finds the same', async () => {
+    const { tracker, asked } = fake()
+    const findings = await start(tracker)
+    expect(asked.filter((a, i) => asked.indexOf(a) !== i)).toEqual([])
+    expect(findings).toEqual([
+      {
+        level: 'error',
+        message: 'task to-do → to-do: workflow "w" has no transition from status 2 to 2',
+      },
+      {
+        level: 'warning',
+        message:
+          'board "S board" has no column for task status to-do (2): those cards do not show on it',
+      },
+      {
+        level: 'warning',
+        message:
+          'board "Other" has no column for task status to-do (2): those cards do not show on it',
+      },
+    ])
+  })
+
+  it('reads them again a little later, so a column moved in Jira shows on the next look', async () => {
+    const { tracker, asked, later } = fake()
+    await start(tracker)
+    const first = asked.length
+    later(10_000)
+    await tracker.listStatuses?.('item')
+    expect(asked.slice(first)).toContain('GET /project/S/statuses')
+  })
+})
+
 describe('jira-cloud on a board with sprints (D140)', () => {
   // A fake Jira: one board, its sprints as given; records the JQL searched and what was moved.
   const fake = (active: number[] | 'none') => {

@@ -370,6 +370,46 @@ export function createJiraTracker(
     return inOrder(await shown())
   }
 
+  // The project's statuses by issue type and every board's columns. listStatuses for each kind
+  // and doctor all need them, and a start asks for them back to back: kept a few seconds so
+  // that run reads them once, not so long that a column a person just moved in Jira is missed
+  // on the next look. Pushing the stations changes both, so it drops what is kept.
+  interface Layout {
+    types: { id: string; statuses: { id: string; name: string }[] }[]
+    boards: { name: string; columns: { name: string; statuses: { id: string }[] }[] }[]
+  }
+  let layoutRead: { readAt: number; layout: Promise<Layout> } | undefined
+  function layout(): Promise<Layout> {
+    const now = ctx.clock.now().getTime()
+    if (layoutRead !== undefined && now - layoutRead.readAt < 10_000) return layoutRead.layout
+    const read = (async (): Promise<Layout> => {
+      const [types, { values }] = await Promise.all([
+        jira<Layout['types']>('GET', `/project/${options.project}/statuses`),
+        jira<{ values: { id: number; name: string }[] }>(
+          'GET',
+          `/rest/agile/1.0/board?projectKeyOrId=${options.project}`,
+        ),
+      ])
+      const boards = await Promise.all(
+        values.map(async (board) => ({
+          name: board.name,
+          columns: (
+            await jira<{ columnConfig: { columns: Layout['boards'][number]['columns'] } }>(
+              'GET',
+              `/rest/agile/1.0/board/${board.id}/configuration`,
+            )
+          ).columnConfig.columns,
+        })),
+      )
+      return { types, boards }
+    })()
+    layoutRead = { readAt: now, layout: read }
+    read.catch(() => {
+      if (layoutRead?.layout === read) layoutRead = undefined
+    })
+    return read
+  }
+
   // The items tasuki sees are the ones the project's first board shows (D140): on a board with
   // sprints, those of the sprints under way; on one without, all of them. A sprint starts or
   // ends rarely, so the answer is kept a minute rather than asked on every list.
@@ -702,22 +742,8 @@ export function createJiraTracker(
     async listStatuses(kind) {
       // Per issue type, as the project's workflow gives them, in the order the project's first
       // board shows them; one on no column comes last (D134).
-      const types = await jira<{ id: string; statuses: { id: string; name: string }[] }[]>(
-        'GET',
-        `/project/${options.project}/statuses`,
-      )
-      const { values: boards } = await jira<{ values: { id: number }[] }>(
-        'GET',
-        `/rest/agile/1.0/board?projectKeyOrId=${options.project}`,
-      )
-      const columns =
-        boards[0] === undefined
-          ? []
-          : (
-              await jira<{
-                columnConfig: { columns: { name: string; statuses: { id: string }[] }[] }
-              }>('GET', `/rest/agile/1.0/board/${boards[0].id}/configuration`)
-            ).columnConfig.columns
+      const { types, boards } = await layout()
+      const columns = boards[0]?.columns ?? []
       const order = columns.flatMap((c) => c.statuses.map((s) => s.id))
       const columnOf = new Map(columns.flatMap((c) => c.statuses.map((s) => [s.id, c.name])))
       const rank = (id: string) => (order.includes(id) ? order.indexOf(id) : order.length)
@@ -836,12 +862,14 @@ export function createJiraTracker(
       }
       const keys = stations.map((st) => ({ ...st, key: keyOf(st) }))
       const order = [...new Set(keys.map((st) => st.key).filter((k) => k !== undefined))]
+      const ordered = await orderBoard(order)
+      layoutRead = undefined
       return {
         added: keys
           .filter((st) => missing.some((m) => m.id === st.id))
           .map(({ id, name, key }) => ({ id, name, ...(key === undefined ? {} : { key }) })),
         left,
-        ordered: await orderBoard(order),
+        ordered,
       } satisfies StatusPush
     },
 
@@ -856,59 +884,49 @@ export function createJiraTracker(
     },
 
     async doctor(transitions) {
-      const findings: DoctorFinding[] = []
-      const project = await jira<{ id: string }>('GET', `/project/${options.project}`)
-      for (const kind of KINDS) {
-        const wanted = transitions.filter((t) => t.kind === kind)
-        if (wanted.length === 0) continue
-        const issueTypeId = options.issueTypes[kind]
-        const { workflows } = await jira<{ workflows: JiraWorkflow[] }>('POST', '/workflows', {
-          projectAndIssueTypes: [{ projectId: project.id, issueTypeId }],
-        })
-        const workflow = workflows[0]
-        if (workflow === undefined) {
-          findings.push({
-            level: 'error',
-            message: `no workflow for ${kind} issue type ${issueTypeId}`,
+      const [project, { types, boards }] = await Promise.all([
+        jira<{ id: string }>('GET', `/project/${options.project}`),
+        layout(),
+      ])
+      const byKind = await Promise.all(
+        KINDS.map(async (kind): Promise<DoctorFinding[]> => {
+          const wanted = transitions.filter((t) => t.kind === kind)
+          if (wanted.length === 0) return []
+          const issueTypeId = options.issueTypes[kind]
+          const { workflows } = await jira<{ workflows: JiraWorkflow[] }>('POST', '/workflows', {
+            projectAndIssueTypes: [{ projectId: project.id, issueTypeId }],
           })
-          continue
-        }
-        const held = new Set(workflow.statuses.map((s) => s.statusReference))
-        const mapped = ctx.statuses.mapped(kind)
-        for (const { from, to } of wanted) {
-          // A status keyed to nothing in the workflow is reported once, by listStatuses.
-          if (!mapped.includes(from) || !mapped.includes(to)) continue
-          const keys = [
-            ctx.statuses.toTracker(kind, from),
-            ctx.statuses.toTracker(kind, to),
-          ] as const
-          if (!keys.every((k) => held.has(k))) continue
-          if (!allowsMove(workflow, ...keys))
-            findings.push({
-              level: 'error',
-              message: `${kind} ${from} → ${to}: workflow "${workflow.name}" has no transition from status ${keys[0]} to ${keys[1]}`,
-            })
-        }
-      }
+          const workflow = workflows[0]
+          if (workflow === undefined)
+            return [
+              { level: 'error', message: `no workflow for ${kind} issue type ${issueTypeId}` },
+            ]
+          const held = new Set(workflow.statuses.map((s) => s.statusReference))
+          const mapped = ctx.statuses.mapped(kind)
+          const found: DoctorFinding[] = []
+          for (const { from, to } of wanted) {
+            // A status keyed to nothing in the workflow is reported once, by listStatuses.
+            if (!mapped.includes(from) || !mapped.includes(to)) continue
+            const keys = [
+              ctx.statuses.toTracker(kind, from),
+              ctx.statuses.toTracker(kind, to),
+            ] as const
+            if (!keys.every((k) => held.has(k))) continue
+            if (!allowsMove(workflow, ...keys))
+              found.push({
+                level: 'error',
+                message: `${kind} ${from} → ${to}: workflow "${workflow.name}" has no transition from status ${keys[0]} to ${keys[1]}`,
+              })
+          }
+          return found
+        }),
+      )
+      const findings = byKind.flat()
       // A status no board column shows is a card nobody sees on the Jira board (plan.md 14).
       // One the project lacks is listStatuses' to report, as above.
-      const types = await jira<{ statuses: { id: string }[] }[]>(
-        'GET',
-        `/project/${options.project}/statuses`,
-      )
       const inProject = new Set(types.flatMap((t) => t.statuses.map((st) => st.id)))
-      const { values: boards } = await jira<{ values: { id: number; name: string }[] }>(
-        'GET',
-        `/rest/agile/1.0/board?projectKeyOrId=${options.project}`,
-      )
       for (const board of boards) {
-        const config = await jira<{ columnConfig: { columns: { statuses: { id: string }[] }[] } }>(
-          'GET',
-          `/rest/agile/1.0/board/${board.id}/configuration`,
-        )
-        const shown = new Set(
-          config.columnConfig.columns.flatMap((c) => c.statuses.map((s) => s.id)),
-        )
+        const shown = new Set(board.columns.flatMap((c) => c.statuses.map((s) => s.id)))
         for (const kind of KINDS)
           for (const status of ctx.statuses.mapped(kind)) {
             const key = ctx.statuses.toTracker(kind, status)

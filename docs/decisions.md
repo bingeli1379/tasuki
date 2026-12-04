@@ -1654,3 +1654,16 @@
   - 放 Workflow 頁不放 Tracker 頁：這些都是流程對不上 tracker，要在 Workflow 頁換對應的 status 或 Push。不放看板頂端：Jira 每個看板都要讀一次 configuration，不能跟著每輪 poll 跑。
 - 實測：`pnpm check` 0 error；server 多 1 條（`/api/flow/check` 回 tracker 的 `doctor` 結果並帶上 `where`），權限那條多驗 member 拿到 403；E2E sqlite 的 settings 12 條全過。`pnpm test` 只有 jira 的 doctor 那條失敗，main 上一樣：KAN board 現在有 9 個 status 沒放進任何一欄。Jira 上的畫面（警告列在 Workflow 頁、Tracker 頁自動查）還沒在瀏覽器試，作者的 engine 正接著 KAN（D66）。
 - 重新檢視：看板也需要讓不能改流程的人看到這些時；檢查要跟著表單上還沒存的草稿即時跑時。
+
+## D143 jira-cloud 的 status 與看板欄位在啟動路上只讀一次
+
+- 背景：2026-12-04 作者覺得 `tasuki start` 又變慢了。量 `doctor`：14 支 Jira 請求全部排隊打，約 4.4 秒。`project/{key}/statuses`、看板列表、看板設定各打了三次：`listStatuses('item')`、`listStatuses('task')` 各讀一次，`doctor` 檢查看板欄位時又讀一次。`start` 在 `trackerChecks` 之前自己還先跑一次 `unmatchedStatuses`，同一組再多一輪。上一次啟動變慢是 claude 的 plugin 抓取擋住啟動（f5535f8），同一類問題。
+- 決定：
+  - jira-cloud 的 `layout()` 一次讀 status、看板列表、每個看板的欄位，status 與看板列表同時打，各看板的設定也同時打。結果連同還在跑的 promise 一起留 10 秒，`listStatuses` 與 `doctor` 共用；讀失敗就不留。`pushStatuses` 寫完丟掉，下次重讀。
+  - 10 秒不是更久：人在 Jira 拖完欄位再打開 Workflow 頁，要看得到新的結果。跟 `activeSprints` 留一分鐘一樣用 `ctx.clock` 算。
+  - `doctor` 的兩支 `POST /workflows`（item 與 task）同時打。
+  - `listStatuses` 改成也讀第一個以外的看板設定（`doctor` 本來就要），排序照舊只看第一個看板。
+  - 防回歸：jira-cloud 多一組假 Jira 的測試，照啟動的順序呼叫 `listStatuses('item')`、`listStatuses('task')`、`doctor`，斷言沒有任何一支請求打兩次，再斷言過 10 秒會重讀。專案 CLAUDE.md 的慣例多一條：啟動路上的新讀取要接到共用的那份上，並加進這組測試。
+- 實測：作者的 `~/.tasuki`（KAN）跑 `doctor` 兩次，14 支變 7 支，約 4.4 秒變 1.8～2.0 秒，結果一樣是 0 error 0 warning。假 Jira 的測試在舊的 `tracker.ts` 上會紅，列出重複的 statuses、看板列表、看板設定；新的上面兩條都過。jira-cloud 其他測試照舊，只有打真 KAN 的 doctor 那條紅，main 上一樣（D142）。`start` 本身沒量：作者的 engine 沒在跑，起一顆會照他的規則認領 KAN 的卡。
+- 重新檢視：10 秒讓人看到舊的結果時；第一輪 poll 本身變成啟動最慢的一段時。
+
