@@ -275,37 +275,49 @@ export function createPostgresStore(pool: pg.Pool, clock: Clock): StorePort {
         await rows('SELECT * FROM settings_version WHERE doc = $1 ORDER BY version DESC', [doc])
       ).map(toSettings)
     },
-    async itemStatuses(refs) {
+    async unitStatuses(refs) {
       if (refs.length === 0) return {}
-      const found = await rows('SELECT ref, status FROM item_status WHERE ref = ANY($1)', [
-        [...refs],
-      ])
-      return Object.fromEntries(found.map((r) => [String(r['ref']), String(r['status'])]))
+      const found = await rows(
+        'SELECT ref, status, moving_from, recorded_at FROM unit_status WHERE ref = ANY($1)',
+        [[...refs]],
+      )
+      return Object.fromEntries(
+        found.map((r) => {
+          const from = r['moving_from']
+          const at = r['recorded_at']
+          return [
+            String(r['ref']),
+            {
+              status: String(r['status']),
+              ...(typeof from === 'string' ? { from } : {}),
+              ...(typeof at === 'string' ? { at } : {}),
+            },
+          ]
+        }),
+      )
     },
     // Each case is one statement, so two engines setting the same ref cannot both win.
-    async setItemStatus(ref, expected, status) {
-      if (expected === undefined && status === undefined)
-        return (await first('SELECT 1 FROM item_status WHERE ref = $1', [ref])) === undefined
+    async setUnitStatus(ref, expected, next) {
+      if (expected === undefined && next === undefined)
+        return (await first('SELECT 1 FROM unit_status WHERE ref = $1', [ref])) === undefined
       if (expected === undefined)
         return (
-          (await changed('INSERT INTO item_status VALUES ($1, $2) ON CONFLICT (ref) DO NOTHING', [
-            ref,
-            status,
-          ])) === 1
+          (await changed(
+            `INSERT INTO unit_status (ref, status, moving_from, recorded_at) VALUES ($1, $2, $3, $4)
+             ON CONFLICT (ref) DO NOTHING`,
+            [ref, next?.status, next?.from ?? null, next?.at ?? null],
+          )) === 1
         )
-      if (status === undefined)
-        return (
-          (await changed('DELETE FROM item_status WHERE ref = $1 AND status = $2', [
-            ref,
-            expected,
-          ])) === 1
-        )
+      const held = `ref = $1 AND status = $2 AND moving_from IS NOT DISTINCT FROM $3::text
+        AND recorded_at IS NOT DISTINCT FROM $4::text`
+      const was = [ref, expected.status, expected.from ?? null, expected.at ?? null]
+      if (next === undefined)
+        return (await changed(`DELETE FROM unit_status WHERE ${held}`, was)) === 1
       return (
-        (await changed('UPDATE item_status SET status = $1 WHERE ref = $2 AND status = $3', [
-          status,
-          ref,
-          expected,
-        ])) === 1
+        (await changed(
+          `UPDATE unit_status SET status = $5, moving_from = $6, recorded_at = $7 WHERE ${held}`,
+          [...was, next.status, next.from ?? null, next.at ?? null],
+        )) === 1
       )
     },
     async createAccount(a) {

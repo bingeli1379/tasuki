@@ -45,6 +45,9 @@ export type RankPlace = { before: Ref } | { after: Ref }
 export interface TrackerStatus {
   key: string
   name: string
+  // The column of the tracker's own board it sits in, which is what people there know it by;
+  // left out when it sits in none, or the tracker has no board.
+  column?: string
 }
 
 // The engine running rules on the project, written every poll round (D66).
@@ -136,6 +139,9 @@ export interface TrackerPort {
   // Items in a status no station is keyed to, with the tracker's own key as their status
   // (D134). Left out by a tracker that takes any key, as sqlite does.
   listUnkeyed?(): Promise<WorkUnit[]>
+  // When the unit's status last changed, on the tracker's own clock as updatedAt is; undefined
+  // when it never did. Left out by a tracker whose units have no updatedAt (D140).
+  lastStatusChange?(ref: Ref): Promise<string | undefined>
   // The statuses units of this kind can be in. Left out by a tracker that takes any key,
   // as sqlite does (D91).
   listStatuses?(kind: Kind): Promise<TrackerStatus[]>

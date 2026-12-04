@@ -167,4 +167,10 @@ export const STORE_MIGRATIONS: readonly string[] = [
   // D137: the agent's process group and its machine, for the next engine to end it.
   `ALTER TABLE run ADD COLUMN process_host TEXT;
   ALTER TABLE run ADD COLUMN process_pid INTEGER;`,
+  // D104 revisited: tasks share tracker statuses too, and a move across groups keeps where it
+  // leaves until the tracker has moved it.
+  `ALTER TABLE item_status RENAME TO unit_status;
+  ALTER TABLE unit_status ADD COLUMN moving_from TEXT;`,
+  // D140: the tracker's time of the unit when its entry was written.
+  `ALTER TABLE unit_status ADD COLUMN recorded_at TEXT;`,
 ]

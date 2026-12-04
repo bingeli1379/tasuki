@@ -65,6 +65,20 @@ export interface ApiToken {
 
 // The engine's own state: Runs, the global pause, the settings, and who may sign in with what. A plugin role, like the tracker (D78).
 // The store stamps every time from the Clock.
+// A unit's status among those sharing its tracker status. from is set only while the engine
+// moves it to another group: the status it leaves, which is where it still is until the
+// tracker has moved it (D104). at is the unit's updatedAt when the entry was written: a status
+// change in the tracker after it means a person moved the unit there and back (D140).
+export interface UnitStation {
+  status: string
+  from?: string
+  at?: string
+}
+
+// The compare in setUnitStatus's compare-and-set, for a store that compares in code.
+export const sameUnitStation = (a?: UnitStation, b?: UnitStation): boolean =>
+  a?.status === b?.status && a?.from === b?.from && a?.at === b?.at
+
 export interface StorePort {
   // Throws RunConflict when the target already has a live Run (invariant 1).
   createRun(run: NewRun): Promise<Run>
@@ -112,15 +126,15 @@ export interface StorePort {
   // Every save of that document, newest first.
   settingsHistory(doc: SettingsDoc): Promise<SettingsVersion[]>
 
-  // Which station each item is in where several share its tracker status (D104); an item
-  // with no entry is in the first of them. Only refs that have one come back.
-  itemStatuses(refs: readonly Ref[]): Promise<Record<Ref, string>>
-  // Compare-and-set on the entry, undefined meaning none: false, writing nothing, when the
-  // entry is not expected. status undefined clears it.
-  setItemStatus(
+  // Which status each item or task is in where several share its tracker status (D104); a
+  // unit with no entry is in the first of them. Only refs that have one come back.
+  unitStatuses(refs: readonly Ref[]): Promise<Record<Ref, UnitStation>>
+  // Compare-and-set on the whole entry, undefined meaning none: false, writing nothing, when
+  // the entry is not expected. next undefined clears it.
+  setUnitStatus(
     ref: Ref,
-    expected: string | undefined,
-    status: string | undefined,
+    expected: UnitStation | undefined,
+    next: UnitStation | undefined,
   ): Promise<boolean>
 
   // Throws InvalidInput when the userId, the username or the externalId is taken.

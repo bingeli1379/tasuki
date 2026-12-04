@@ -184,8 +184,16 @@ export function describeTrackerContract(name: string, setup: () => Promise<Track
         status: 'refining',
       })
       const moved = await fixture.tracker.transition(item.ref, 'refining', 'ready-to-split')
-      expect(moved).toEqual({ ...item, status: 'ready-to-split', version: moved.version })
+      // A tracker that keeps when a unit changed moves that on too (D140).
+      expect(moved).toEqual({
+        ...item,
+        status: 'ready-to-split',
+        version: moved.version,
+        ...(moved.updatedAt === undefined ? {} : { updatedAt: moved.updatedAt }),
+      })
       expect(moved.version).not.toBe(item.version)
+      if (item.updatedAt !== undefined)
+        expect(Date.parse(moved.updatedAt ?? '')).toBeGreaterThanOrEqual(Date.parse(item.updatedAt))
       expect(await fixture.tracker.get(item.ref)).toEqual(moved)
     })
 

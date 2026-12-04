@@ -2,6 +2,7 @@ import {
   InvalidInput,
   NotFound,
   RunConflict,
+  sameUnitStation,
   SettingsConflict,
   type Access,
   type Account,
@@ -13,6 +14,7 @@ import {
   type Run,
   type SettingsVersion,
   type StorePort,
+  type UnitStation,
   type Verdict,
 } from '@tasuki/core'
 import { randomUUID } from 'node:crypto'
@@ -22,6 +24,16 @@ type Row = Record<string, unknown>
 
 const optional = <K extends string>(key: K, value: unknown): Partial<Record<K, string>> =>
   typeof value === 'string' ? ({ [key]: value } as Record<K, string>) : {}
+
+function toUnitStation(row: Row): UnitStation {
+  const from = row['moving_from']
+  const at = row['recorded_at']
+  return {
+    status: String(row['status']),
+    ...(typeof from === 'string' ? { from } : {}),
+    ...(typeof at === 'string' ? { at } : {}),
+  }
+}
 
 function toSettings(row: Row): SettingsVersion {
   return {
@@ -256,21 +268,28 @@ export function createSqliteStore(db: DatabaseSync, clock: Clock): StorePort {
         .all(doc)
         .map(toSettings)
     },
-    async itemStatuses(refs) {
+    async unitStatuses(refs) {
       if (refs.length === 0) return {}
       const rows = db
-        .prepare(`SELECT ref, status FROM item_status WHERE ref IN (${refs.map(() => '?').join()})`)
+        .prepare(
+          `SELECT ref, status, moving_from, recorded_at FROM unit_status WHERE ref IN (${refs.map(() => '?').join()})`,
+        )
         .all(...refs)
-      return Object.fromEntries(rows.map((r) => [String(r['ref']), String(r['status'])]))
+      return Object.fromEntries(rows.map((r) => [String(r['ref']), toUnitStation(r)]))
     },
-    async setItemStatus(ref, expected, status) {
-      const row = db.prepare('SELECT status FROM item_status WHERE ref = ?').get(ref)
-      if ((row === undefined ? undefined : String(row['status'])) !== expected) return false
-      if (status === undefined) db.prepare('DELETE FROM item_status WHERE ref = ?').run(ref)
+    async setUnitStatus(ref, expected, next) {
+      const row = db
+        .prepare('SELECT status, moving_from, recorded_at FROM unit_status WHERE ref = ?')
+        .get(ref)
+      if (!sameUnitStation(row === undefined ? undefined : toUnitStation(row), expected))
+        return false
+      if (next === undefined) db.prepare('DELETE FROM unit_status WHERE ref = ?').run(ref)
       else
         db.prepare(
-          'INSERT INTO item_status VALUES (?, ?) ON CONFLICT(ref) DO UPDATE SET status = excluded.status',
-        ).run(ref, status)
+          `INSERT INTO unit_status (ref, status, moving_from, recorded_at) VALUES (?, ?, ?, ?)
+           ON CONFLICT(ref) DO UPDATE SET status = excluded.status, moving_from = excluded.moving_from,
+           recorded_at = excluded.recorded_at`,
+        ).run(ref, next.status, next.from ?? null, next.at ?? null)
       return true
     },
     async createAccount(a) {
