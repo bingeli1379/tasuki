@@ -101,6 +101,25 @@ describe('items on the board', () => {
     ])
   })
 
+  it('narrows the board to the people picked in the query (D144)', async () => {
+    const app = appWith()
+    await app.request('/api/items', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: 'Nobody’s', body: '' }),
+    })
+    const titles = async (query: string) =>
+      (
+        (await (await app.request(`/api/board${query}`)).json()) as {
+          columns: { items: { title: string }[] }[]
+        }
+      ).columns.flatMap((c) => c.items.map((i) => i.title))
+    expect(await titles('')).toEqual(['Nobody’s'])
+    expect(await titles('?unassigned=1')).toEqual(['Nobody’s'])
+    expect(await titles('?person=amy')).toEqual([])
+    expect(await titles('?person=amy&unassigned=1')).toEqual(['Nobody’s'])
+  })
+
   it('a blank title is a 400 with the reason', async () => {
     const res = await appWith().request('/api/items', {
       method: 'POST',
@@ -492,6 +511,20 @@ describe("MCP for the user's AI client", () => {
       status: 'refining',
       items: [{ title: 'From Claude' }],
     })
+  })
+
+  it('narrows the board to the people picked, as the board page does (D57, D144)', async () => {
+    const client = await connect()
+    await client.callTool({ name: 'create_item', arguments: { title: 'Nobody’s', body: '' } })
+    const titles = async (args: Record<string, unknown>) =>
+      (
+        JSON.parse(text(await client.callTool({ name: 'list_board', arguments: args }))) as {
+          columns: { items: { title: string }[] }[]
+        }
+      ).columns.flatMap((c) => c.items.map((i) => i.title))
+    expect(await titles({})).toEqual(['Nobody’s'])
+    expect(await titles({ unassigned: true })).toEqual(['Nobody’s'])
+    expect(await titles({ people: ['amy'] })).toEqual([])
   })
 
   it('a blank title comes back as a tool error with the reason', async () => {

@@ -54,10 +54,53 @@ const waitingOn = (ref: string): Approval[] => approvals.value.filter((a) => a.i
 const loaded = ref(false)
 const holdLabel = ref('hold')
 const paused = ref(false)
-// Set when the engine takes only this person's items; the board then hides everyone else's
-// unless asked (D133).
+// Set when the engine takes only this person's items (D133): their cards carry no name tag.
 const assignee = ref<string>()
-const everyone = ref(false)
+// Whose cards this viewer sees (D144), kept in the browser: picked people's, and UNASSIGNED for
+// the ones nobody has. None picked: everyone's. Only the engine's own setting decides what it
+// takes. People are read on entering and after a tracker save, not with every board reload.
+const PEOPLE_KEY = 'tasuki-board-people'
+const UNASSIGNED = '_unassigned'
+const people = ref<{ id: string; name: string }[]>([])
+const picked = ref<string[]>(
+  (() => {
+    try {
+      const saved: unknown = JSON.parse(localStorage.getItem(PEOPLE_KEY) ?? '[]')
+      return Array.isArray(saved) ? saved.filter((v): v is string => typeof v === 'string') : []
+    } catch {
+      return []
+    }
+  })(),
+)
+const pickable = computed(() => [
+  { label: 'Unassigned', value: UNASSIGNED },
+  ...people.value.map((p) => ({ label: p.name, value: p.id })),
+])
+// One picked who is no longer on the tracker would hide cards nobody can unpick.
+const shownFor = computed(() =>
+  people.value.length === 0
+    ? []
+    : picked.value.filter((v) => v === UNASSIGNED || people.value.some((p) => p.id === v)),
+)
+const boardUrl = computed(() => {
+  if (shownFor.value.length === 0) return '/api/board'
+  const query = new URLSearchParams()
+  for (const v of shownFor.value)
+    if (v === UNASSIGNED) query.set('unassigned', '1')
+    else query.append('person', v)
+  return `/api/board?${query.toString()}`
+})
+async function loadPeople(): Promise<void> {
+  people.value = await call<typeof people.value>('/api/people').catch(() => [])
+}
+watch(picked, (now) => {
+  try {
+    localStorage.setItem(PEOPLE_KEY, JSON.stringify(now))
+  } catch {
+    // Blocked storage: it lasts until the page reloads.
+  }
+  void load()
+})
 // Agents whose last check found an error: their rules start nothing (D119).
 const blockedAgents = ref<string[]>([])
 // Statuses keyed to something the tracker lacks: the engine starts nothing until they are
@@ -306,7 +349,7 @@ async function load(): Promise<void> {
       approvals: Approval[]
       blockedAgents: string[]
       assignee?: string
-    }>(everyone.value ? '/api/board?everyone=1' : '/api/board')
+    }>(boardUrl.value)
     const before = columnOf(columns.value)
     notifyChanges(before, board.columns, board.approvals)
     const after = columnOf(board.columns)
@@ -573,12 +616,13 @@ async function start(): Promise<void> {
     error.value = messageOf(e)
     auth.value = { mode: 'none', needsSetup: false }
   }
-  if (signedIn.value) await load()
+  if (signedIn.value) await Promise.all([load(), loadPeople()])
 }
 
 function enter(me: Account): void {
   if (auth.value) auth.value = { ...auth.value, needsSetup: false, me }
   void load()
+  void loadPeople()
 }
 
 onMounted(start)
@@ -602,12 +646,16 @@ onMounted(start)
             <span class="sr-only sm:not-sr-only">Tasuki</span>
           </h1>
           <span class="flex items-center gap-2">
-            <USwitch
-              v-if="assignee !== undefined"
-              v-model="everyone"
-              label="Everyone's"
-              size="sm"
-              @update:model-value="load"
+            <USelectMenu
+              v-if="people.length > 0"
+              v-model="picked"
+              :items="pickable"
+              value-key="value"
+              multiple
+              icon="i-lucide-users"
+              placeholder="Everyone"
+              :search-input="false"
+              class="w-44"
             />
             <UButton
               v-if="paused"
@@ -721,7 +769,16 @@ onMounted(start)
               />
             </UDropdownMenu>
             <Settings v-if="editsFlow" v-model:open="settingsOpen" @saved="load" />
-            <Tracker v-if="isAdmin" v-model:open="trackerOpen" @saved="load" />
+            <Tracker
+              v-if="isAdmin"
+              v-model:open="trackerOpen"
+              @saved="
+                () => {
+                  void load()
+                  void loadPeople()
+                }
+              "
+            />
             <Store v-if="isAdmin" v-model:open="storeOpen" />
             <Agents v-if="isAdmin" v-model:open="agentsOpen" />
             <Repositories v-if="isAdmin" v-model:open="reposOpen" />

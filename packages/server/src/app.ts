@@ -593,7 +593,10 @@ export function createApp({
       flow.statuses.mapped('task'),
       rules,
       holdLabel,
-      c.req.query('everyone') === '1',
+      // ?person=<id> for each person picked, ?unassigned=1 for the ones nobody has (D144).
+      c.req.query('person') === undefined && c.req.query('unassigned') === undefined
+        ? undefined
+        : { people: c.req.queries('person') ?? [], unassigned: c.req.query('unassigned') === '1' },
     )
     return c.json({
       ...board,

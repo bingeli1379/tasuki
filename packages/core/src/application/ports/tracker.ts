@@ -149,8 +149,8 @@ export interface TrackerPort {
   // workflow allows, in logical statuses; one keyed to a status it lacks is left to
   // listStatuses. Left out by a tracker that allows any move.
   doctor?(transitions: readonly Transition[]): Promise<DoctorFinding[]>
-  // Whose items the engine takes: an assignee id. Unset: everyone's. The board shows the
-  // unassigned ones too, so a person can assign them (D133).
+  // Whose items the engine takes: an assignee id. Unset: everyone's (D133). Whose cards the
+  // board shows is the viewer's own filter (D144).
   readonly assignee?: string
   // Left out, with people, by a tracker with no assignees. undefined unassigns. Does not
   // touch the version. Throws NotFound when ref is not an item.

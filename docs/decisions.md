@@ -1526,7 +1526,7 @@
 
 - 背景：作者 2026-12-03 想在金店的 Jira project 上用 tasuki 跑自己的卡，別人照原本的方式工作。Jira tracker 讀整個 project，別人在 In Progress 的卡會被 execute 認領。作者有兩種用法：一個 tasuki 大家一起用（不篩），或只有自己用 tasuki（只接自己的）。
 - 決定（修改 D66 的「一個 project 只有一個心跳」）：
-  - TrackerPort 多一個選用的 `assignee`。設了之後 engine 認領、接回、dispatch 讀 item 時只看指派給他的；看板列他的與沒指派的，切「Everyone's」看全部。task 不篩，跟著它的 item 走。沒設跟原本一樣。
+  - TrackerPort 多一個選用的 `assignee`。設了之後 engine 認領、接回、dispatch 讀 item 時只看指派給他的；看板列他的與沒指派的，切「Everyone's」看全部。看板這一半已被 D144 推翻。task 不篩，跟著它的 item 走。沒設跟原本一樣。
   - 新建的 item 不指派。要讓 engine 接，就在詳情頁或使用者 MCP（`assign_item`、`list_people`）指派給那個人。tracker 有 `assign` 與 `people` 才有這個功能，sqlite 與 postgres 沒有。
   - Run 跑到一半，item 被改指派給別人或沒人，跟被移走一樣是 soft cancel，原因記成 `moved`，不自動接回。
   - 心跳帶它接誰的 item，每個 assignee 寫在自己的地方（Jira 是 `tasuki.heartbeat.<accountId>`，沒設的是 `tasuki.heartbeat`）。兩個 engine 會搶同一批 item 才擋：其中一個沒設，或兩個設同一個人。判斷在 core，tracker 只負責讀寫。
@@ -1666,4 +1666,17 @@
   - 防回歸：jira-cloud 多一組假 Jira 的測試，照啟動的順序呼叫 `listStatuses('item')`、`listStatuses('task')`、`doctor`，斷言沒有任何一支請求打兩次，再斷言過 10 秒會重讀。專案 CLAUDE.md 的慣例多一條：啟動路上的新讀取要接到共用的那份上，並加進這組測試。
 - 實測：作者的 `~/.tasuki`（KAN）跑 `doctor` 兩次，14 支變 7 支，約 4.4 秒變 1.8～2.0 秒，結果一樣是 0 error 0 warning。假 Jira 的測試在舊的 `tracker.ts` 上會紅，列出重複的 statuses、看板列表、看板設定；新的上面兩條都過。jira-cloud 其他測試照舊，只有打真 KAN 的 doctor 那條紅，main 上一樣（D142）。`start` 本身沒量：作者的 engine 沒在跑，起一顆會照他的規則認領 KAN 的卡。
 - 重新檢視：10 秒讓人看到舊的結果時；第一輪 poll 本身變成啟動最慢的一段時。
+
+## D144 看板列誰的卡由看的人選，跟 engine 接誰的卡分開
+
+- 背景：2026-12-04 作者問「Only items assigned to」要不要多選、能不能放到外面。問清楚之後，他要的是在看板上篩人，不是常換 engine 幫誰做事。D133 把兩件事綁在同一格：engine 只接某人的卡時，看板也預設只列他的與沒指派的，另外給一個「Everyone's」開關。
+- 決定：
+  - 兩件事拆開。Tracker 頁的 `assignee` 只決定 engine 認領、接回誰的卡，不再影響看板。
+  - 看板上方多一個選人的下拉，tracker 有人可以指派時才出現。選項是 Unassigned 與 tracker 上的每個人，可以多選；什麼都沒選就是全部，這也是預設。「Everyone's」開關拿掉。
+  - 選擇存在瀏覽器的 localStorage（`tasuki-board-people`），每個人、每台瀏覽器各自的。存的人已經不在 tracker 上時當作沒選，免得卡片被一個點不掉的選項藏起來。
+  - 人員清單只在進看板與 Tracker 頁存檔後讀，不跟著每 5 秒的看板重讀（D143 同一類的坑）。
+  - core 的 `listBoard` 收 `BoardFilter`（`people`、`unassigned`），沒給就全部。REST 是 `GET /api/board?person=<id>&person=<id>&unassigned=1`，使用者 MCP 的 `list_board` 換成 `people` 與 `unassigned` 兩個參數，同一個 use case（D57）。`Board.assignee` 留著，看板用它決定哪些卡要標名字。
+- 理由：engine 的範圍改了會影響誰的卡被 agent 拿去做，看板想看誰只是畫面。綁在一起時，人只想看一眼別人的卡，也得動到 engine 的設定。
+- 實測：`pnpm check` 0 error；core 的看板那條改成驗「engine 只接 eli 時看板照樣列全部」與四種篩法；server 多 2 條（REST 的 query、MCP 的參數各自篩出一樣的結果）。sqlite 沒有人可以指派，下拉不會出現，所以沒有 E2E，跟 D133 一樣；Jira 上的畫面還沒在瀏覽器試。
+- 重新檢視：要把篩選跟著網址分享給別人時；有人要「只看指派給我的」而 tracker 認不出登入的是誰時。
 
