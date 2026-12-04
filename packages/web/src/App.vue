@@ -105,11 +105,10 @@ const shownFor = computed(() =>
     ? []
     : picked.value.filter((v) => v === UNASSIGNED || people.value.some((p) => p.id === v)),
 )
-// What the picker wears in front: the one picked, else the crowd for none or several.
-const pickedFace = computed(() =>
-  shownFor.value.length === 1
-    ? pickable.value.find((p) => p.value === shownFor.value[0])
-    : undefined,
+// What the picker wears in front once someone is picked: their faces stacked, as Jira does,
+// the names only for a screen reader.
+const pickedFaces = computed(() =>
+  shownFor.value.flatMap((v) => pickable.value.find((p) => p.value === v) ?? []),
 )
 const boardUrl = computed(() => {
   if (shownFor.value.length === 0) return '/api/board'
@@ -705,25 +704,25 @@ onMounted(start)
               :content="{ align: 'end' }"
               :variant="shownFor.length > 0 ? 'soft' : 'outline'"
               :ui="{
-                base: [
-                  'max-sm:px-0',
-                  shownFor.length > 0 && 'bg-primary/10 hover:bg-primary/15 focus:bg-primary/15',
-                ],
+                base:
+                  shownFor.length > 0
+                    ? 'py-1 max-sm:pe-1 bg-primary/10 hover:bg-primary/15 focus:bg-primary/15'
+                    : 'max-sm:px-0',
                 leading: 'max-sm:ps-1.5',
-                value: 'max-sm:sr-only',
                 placeholder: 'max-sm:sr-only',
                 trailing: 'max-sm:hidden',
                 content: 'min-w-48',
               }"
-              class="w-44 max-sm:size-8"
+              :class="shownFor.length > 0 ? '' : 'w-44 max-sm:size-8'"
             >
-              <template #leading>
-                <UAvatar v-if="pickedFace" v-bind="pickedFace.avatar" size="2xs" />
-                <UIcon
-                  v-else
-                  name="i-lucide-users"
-                  :class="['size-5 shrink-0', shownFor.length > 0 ? 'text-primary' : 'text-dimmed']"
-                />
+              <template v-if="shownFor.length === 0" #leading>
+                <UIcon name="i-lucide-users" class="size-5 shrink-0 text-dimmed" />
+              </template>
+              <template v-if="shownFor.length > 0" #default>
+                <span class="sr-only">{{ pickedFaces.map((p) => p.label).join(', ') }}</span>
+                <UAvatarGroup :max="3" size="xs" :ui="{ base: '-me-2' }">
+                  <UAvatar v-for="p in pickedFaces" :key="p.value" v-bind="p.avatar" />
+                </UAvatarGroup>
               </template>
             </USelectMenu>
             <UButton
