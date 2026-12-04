@@ -268,6 +268,8 @@ const config: PlaywrightTestConfig = defineConfig({
         command: `node ${join(repoRoot, 'packages/cli/dist/index.mjs')} start --config ${engine(t.name, t.api, t.config)}`,
         url: `http://127.0.0.1:${t.api}/api/health`,
         cwd: repoRoot,
+        // A stand-in claude first on PATH: the Agents page checks the CLI on every save.
+        env: { PATH: `${join(import.meta.dirname, 'e2e/bin')}:${process.env['PATH'] ?? ''}` },
       },
       {
         command: `pnpm exec vp dev --port ${t.web} --strictPort`,
