@@ -1816,3 +1816,34 @@
 - 真的 Jira 上實測（2026-12-05，KAN，team-managed、simple board）：暫時開 sprint 功能，一張卡放進進行中的 sprint、一張留在 backlog，agile issue API 回的 `sprint` 分別是 `{ id: 1, state: "active", … }` 與 `null`，`inScope` 分別是 true 與 false；把 sprint 關掉、沒有下一個時兩張都是 true。不存在的 key 是 `NotFound`、`foreign` false，別的 project 的卡是 `foreign` true。sub-task 停在 task 沒對照的 Blocked（10011）時，`get` 帶 `status: "10011"`、`statusName: "Blocked"`。team-managed 加的 Paragraph 欄位在 `/field` 是 `schema.custom: customfieldtypes:textarea`、帶 project scope，Tracker 頁的選項列得出它；內容是 ADF，`get` 讀成 `sections: [{ name, body }]`，粗體與清單轉成 markdown，空的那張不列。`pnpm test:jira` 77 條過，doctor 那條紅，見下一點。
 - 驗證的副作用：在 team-managed 的 simple board 用 agile API 開關 `jsw.agility.backlog` 與 `jsw.agility.sprints` 之後，KAN board 的欄只剩「To Do」（10003），其他 13 個 status 沒有欄，doctor 那條契約測試因此變紅。public API 改不了 team-managed board 的欄，要在 Jira 的看板設定補回去。重新檢視的條件：下次要在真的 Jira 驗 sprint，開一個用完即丟的 project，不要動 KAN。
 - 重新檢視：Paragraph 欄位要能在 tasuki 編輯時；task 也要有 `unmapped` 時；清理真的誤刪過東西時。
+
+## D154 GitHub、GitLab Issues 是 issue 來源，不是 tracker：卡片放在本地，issue 只進出兩次
+
+- 背景：2026-12-05 PL2 動工前查 GitHub 的 API（待釐清 17）。sub-issue 與 issue dependencies 都有正式的 REST，status 可以對 Projects 的 Status 欄位；但附件沒有公開的上傳 API，Projects 的排序 REST 改不了，寫入不吃 `If-Match`，也沒有放心跳的地方。作者看完說他的情境不一樣：GitHub、GitLab 上沒有團隊要看站，只有他一個人用 tasuki，一台機器（筆電或 VM 二選一）接一個 repo；每張卡開跑時要讀到整張 issue 與底下的留言，做完確定沒問題才把 issue 關掉。
+- 決定（作者 2026-12-05）：
+  - 新的 plugin 角色 `source`，跟 tracker、store、runner、auth 並列，契約只有：列出符合條件的 open issue、讀一張 issue 與它的留言（不見了回 `undefined`）、留言、關閉、重開。GitHub（`@tasuki/github`）與 GitLab（`@tasuki/gitlab`）是官方 plugin，各自只實作這一層。
+  - Tracker 頁選到帶 `source` 的 plugin 時，卡片放在本地：用 store 那個 plugin 的 tracker 角色，options 全部留空（postgres 這類留空時用 store 的連線，D130）；store 的 plugin 沒有 tracker 角色時用內建的 sqlite。core 在它外面包一層同步，跟 D104 的站一樣，engine、REST、使用者 MCP 拿到的都是包過的那個。
+  - 拉進來：每輪 poll 列一次 open issue，沒有對應卡片的建一張，落在 `entry` 那站，title 照抄 issue，body 留空給人寫筆記。要拉誰的由 plugin 的 `assignee` 決定（`narrows`，空著是全部，同 D133）。被人在 tasuki 刪掉的卡不再拉回來。
+  - 讀卡：對應到 issue 的卡，`get` 時現場讀 issue，issue 內文與每則留言各變成一段 `sections`（D153），agent 的 `get_item` 原樣拿到。`list` 不讀，看板不會每輪多打 GitHub。
+  - 收尾：卡片進到 `done` 角色那站，留一則摘要再關 issue。摘要是這張卡每個成功的 Run 回報的 summary，依時間排。
+  - issue 那邊先動的：在 GitHub 上被關掉（例如 PR 寫了 `Closes #12`，merge 時 GitHub 自己關），卡片移到 `done` 那站，算人動的，跑著的 Run 照 D153 收掉；這張卡有成功過的 Run 才補摘要，一次都沒有的（手動 close not planned）安靜收掉。在 GitHub 重開，卡片回到 `entry`。人在 tasuki 把卡從 `done` 移走，issue 跟著重開。
+  - 分辨哪一邊先動，靠 store 記的上次同步結果：每張 issue 一筆 `{ issue, ref, closed }`。issue 的狀態跟上次不同就是 issue 那邊動的，以它為準；不然看卡片在不在 `done`。兩邊同一輪都動了，issue 那邊贏。
+  - 不寫心跳、不寫 issue 上的「誰接走了」：一個 repo 只會有一台在接（作者 2026-12-05）。
+- 理由：照 tracker 做，站要同步到 Projects，附件、排序、心跳三個洞都要填，還要叫使用者多建一個 Project；這些換到的是團隊在 GitHub 上看得到進度，而作者的情境沒有團隊。只讓 issue 進出兩次，平台那層小到 GitLab 幾乎是照抄，本地那層只寫一份。放在 core 而不是 plugin 裡，因為只有 core 知道哪站是 `done`、Run 有沒有成功過，plugin 拿到的 `ctx` 只有 status 對照（D44 不讓 plugin 偷用 core 沒公開的東西）。
+- 推翻：D146 說 PL2 先做 GitHub，是要拿最不像 Jira 的 tracker 驗 TrackerPort。GitHub 不再實作 TrackerPort，這個理由不成立。驗 port 的工作已經由 postgres、MySQL、SQL Server、MongoDB 四個 tracker 分掉。
+- 沒選的做法：status 對 Projects 的 Status 欄位、task 用 sub-issue、依賴用 issue dependencies（2026-12-05 查過都做得到，留給有團隊要在 GitHub 上看進度的那天）。本地那層放 plugin 自己開的 sqlite：作者要它跟著 Store 頁選的走。用 label 記 issue 編號：分不出上次同步是開是關。
+- 代價：plugin 多一個角色；StorePort 多一組讀寫，五個 store 都要實作；卡片的資料在本地，換 store 就留在舊的那邊（P4 的「換過去就是那個 store 自己的世界」），下一輪會把還 open 的 issue 重新拉一次。之後做多版子時，兩個版子都用 store 的 tracker 會共用同一組表，要另外分開（D155）。
+- 重新檢視：有人要讓團隊在 GitHub、GitLab 上看站時；要兩台機器接同一個 repo 時。
+
+## D155 一台 engine 帶多個版子
+
+- 背景：2026-12-05 作者想同時接 Jira、GitHub、GitLab，又不想卡片混在一起。今天開好幾個家目錄（D112）也做得到，代價是帳號、Agents、Repositories、`plugin add` 都要各做一次，limits 各算各的，三套加起來會一起搶這台機器。
+- 決定（作者 2026-12-05）：
+  - 一台 engine 帶多個版子，header 切換。所有版子同時跑規則。
+  - 跟著版子走的：tracker 或 source 與它的連線、流程（站、角色、規則、prompt、hold label）、status 對照、看板文件（D150）、站的紀錄（D104）、assignee。
+  - 整台共用的：帳號、登入、access、Agents、Repositories、Store、poll、limits。limits 共用，因為吃的是同一台機器。
+  - 快速同步是「從別的版子套用」：列出差異，人勾要哪些，確認才寫入。不做繼承（base 加覆寫）：差一點的那一點記在哪一層會一直說不清，base 一改好幾個版子一起變，W4b 的歷史也難讀。status 對照不同步，不同 tracker 的 status 不是同一個東西，各版子用 T7 自己補站。
+  - 同一個 tracker project 照舊只能被一個版子接，心跳照擋（D66 改寫成「一個 tracker project 一個版子」）。
+  - 排在 S14 之前：store 每份文件都多一層版子，beta 使用者升版要整個重來，趁還沒人用時做。
+- 待定：access 要不要細到版子（某人只看得到某個版子）。動工前問作者。
+- 重新檢視：要多台 engine 分工時（D66）。

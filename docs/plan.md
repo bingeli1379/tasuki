@@ -7,7 +7,7 @@
 這份 plan 描述整個產品，不分版本。實作的順序只看下面的切片清單。
 
 - engine：Poller、規則比對、Run 管理（lease、取消、復原）、結果驗證與轉移。
-- plugin：tracker、store、runner、auth 四個角色都可以由第三方套件擴充。內建的 sqlite、Jira Cloud、claude-cli、codex-cli 走同一條路（D44，見 plugins.md）。
+- plugin：tracker、store、runner、auth、source 五個角色都可以由第三方套件擴充。內建的 sqlite、Jira Cloud、claude-cli、codex-cli 走同一條路（D44，見 plugins.md）。
 - MCP facade（http）。
 - REST API、auth（不登入、`auth-builtin`、`auth-http`）與 access（`admin`、`maintainer`、`member`）。
 - 前端：kanban（讀取與拖拉移動）、item 詳情（task、comment、Run）、Run log、Stop 按鈕。
@@ -17,7 +17,7 @@
 
 ## 刻意不做
 
-- engine 內建任何 git、GitHub、GitLab 功能，包含自動開 MR（見 workspace-and-git.md）。GitHub Issues、GitLab Issues 的 tracker plugin 不算：它們只讀寫 issue，不碰 repo 與 MR（D146）。
+- engine 內建任何 git、GitHub、GitLab 功能，包含自動開 MR（見 workspace-and-git.md）。GitHub Issues、GitLab Issues 的 source plugin 不算：它們只讀 issue、留言、開關 issue，不碰 repo 與 MR（D146、D154）。
 - sqlite tracker 的看板不往完整的 tracker 長。它是不用 Jira 也能試用的入口，也是開發時的場地，做到能走完整條流程就停（D146）。
 
 ## 還沒決定要不要做
@@ -88,11 +88,12 @@
 | T8 | 把站推到 Jira：team-managed 的 project 照 tasuki 的站補上 status 與轉移，先預覽要人確認，看板欄位用內部 API 排成站的順序、排完重讀確認，排不好就列出順序請人自己拖；沒有站用到的 status 只列出來，Jira 的公開 API 刪不掉（已完成，D135） | tasuki 多一站 AI Review，按一下 Jira 多一個 status，看板順序跟 tasuki 一樣，卡片拖得過去 |
 | T9 | 看板依人篩選：看板上方選要看誰的卡，可多選，含 Unassigned，預設全部，選擇存在瀏覽器；跟 engine 接誰的卡分開；使用者 MCP 的 `list_board` 一樣能篩（已完成，D144） | Tracker 頁設了 assignee，看板照樣列全部；只選 Unassigned 時只剩沒指派的；重新整理之後選擇還在 |
 | PL1 | 官方 plugin 要用再裝：CLI 只帶 `sqlite`、`jira-cloud`、`claude-cli`、`codex-cli`、`auth-builtin`、`auth-http`，`postgres` 與之後的官方 plugin 移出 CLI 的依賴；所有 plugin 的 `@tasuki/core` 改成 `peerDependencies`（D96 對第三方的同一條，class 才對得上 `instanceof`）；新指令 `tasuki plugin add <套件>`，裝進這台 instance 的家目錄（跟其他指令找 config 的規則一樣：`--config` 的資料夾，沒帶就是 `TASUKI_DATA_DIR` 或 `~/.tasuki`，D112），沒有 `package.json` 就建；Store、Tracker 頁列出沒裝的官方 plugin，選了給安裝指令，跟 Agents 頁偵測 CLI 一樣；plugins.md、architecture.md 的內建清單一起改（已完成，D146） | 乾淨安裝的 CLI 沒有 `pg`；`tasuki plugin add @tasuki/postgres` 之後 Store 頁換得到 Postgres；同一台機器兩個家目錄，裝在其中一個，另一個的 Store 頁顯示沒裝 |
-| PL2 | GitHub Issues tracker（官方 plugin）：跟 Jira 最不像的 tracker，用來驗 TrackerPort 有沒有偷藏 Jira 的假設，上線前改 port 還不用顧兼容；status、task、依賴怎麼對見待釐清 17（D146） | Tracker 頁接上一個 GitHub repo，建卡、拖卡、split 拆出 task，GitHub 上看得到；通過 tracker 契約 |
-| PL3 | GitLab Issues tracker（官方 plugin）（D146） | 同 PL2，對 GitLab project |
+| PL2 | GitHub Issues 來源（官方 plugin `@tasuki/github`）：新的 plugin 角色 `source`，卡片放在 store 那個 plugin 的 tracker（沒有就 sqlite），core 包一層同步：open issue 拉進 `entry`、`get` 現場讀 issue 與留言當 `sections`、進 `done` 留摘要再關、issue 那邊關或重開跟著動；StorePort 多一組同步紀錄；testkit 多 source 契約（D154） | Tracker 頁選 GitHub、填 repo 與 token，指派給自己的 open issue 出現在 To Do；拖到 Ready to Split 開跑，agent 讀得到 issue 底下的留言；走到 Done 後 GitHub 上多一則摘要、issue 關掉；在 GitHub 上關掉另一張，卡片跑到 Done |
+| PL3 | GitLab Issues 來源（官方 plugin `@tasuki/gitlab`），同步那層與 PL2 共用（D154） | 同 PL2，對 GitLab project |
 | PL4 | MySQL tracker 與 store（官方 plugin），跟 postgres 一樣兩個角色，通過 tracker 與 store 契約（已完成），讀到 `MYSQL_URL` 才跑契約測試（同 D130）（D146） | Store 頁換成 MySQL，帳號與設定存在 MySQL；Tracker 頁選 MySQL，新增的卡重新整理後還在 |
 | PL5 | SQL Server tracker 與 store（官方 plugin），兩個角色（已完成），讀到 `MSSQL_URL` 才跑契約測試（D146） | Store 頁換成 SQL Server，帳號與設定存在 SQL Server；Tracker 頁選 SQL Server，新增的卡重新整理後還在 |
 | PL6 | MongoDB tracker 與 store（官方 plugin），兩個角色（已完成），讀到 `MONGODB_URL` 才跑契約測試；lease 與 D104 的 compare-and-set 用單一文件的原子操作，跨文件的 transaction 要 replica set，連單機時 Store 頁存檔先連一次就要講清楚（D146） | Store 頁換成 MongoDB，帳號與設定存在 MongoDB；Tracker 頁選 MongoDB，新增的卡重新整理後還在；連到沒開 replica set 的 MongoDB 時看得到原因 |
+| B1 | 多版子：一台 engine 帶多個版子、header 切換、全部同時跑；tracker、流程、對照、看板文件跟著版子，帳號、Agents、Repositories、Store、poll、limits 整台共用；「從別的版子套用」先列差異再寫入；D66 改成一個 tracker project 一個版子（D155） | 一台 tasuki 同時開 Jira 與 GitHub 兩個版子，切換時各看各的卡、兩邊都在跑；從 Jira 版子把規則套到 GitHub 版子，先看到差異再存 |
 | S14 | 對外發佈：每個 AGPL 套件的 tarball 帶上 `LICENSE`、README 加授權段落（D138）、套件名稱查撞名（D23）、版本號與依賴範圍（D62、D96）、`npm publish`（core、testkit、內建與官方 plugin、CLI）、container image 推到 registry、給使用者看的 README（含訂閱帳號與 API key 的條款）（D97）。版本：所有套件從 `0.0.0` 一起改成 `1.0.0`，彼此的依賴與 peer 範圍跟著改；先發 beta（`1.0.0-beta.N`，npm 的 dist-tag `beta`，image 的 tag 也是 beta，`latest` 不動），作者用過、沒問題才發 `1.0.0` 到 `latest`（D147） | 在一台乾淨的機器上從 npm（`@beta`）與 registry 裝起來，照 README 跑得起來，`tasuki plugin add` 裝得到同一版的官方 plugin；`npm i -g` 不帶 tag 時還裝不到 beta |
 
 S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整。調整照 S7e 的方式插成切片，全部定了才進 S14（D97）。所有對外發佈的事只放在 S14，前面的切片做到本機裝得起來為止。
@@ -137,9 +138,10 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 15. （已定，D150）看板大量 item 的效能：Done 欄有一顆清空，清掉的卡記在 store 的 `board` 文件，看板不列，按 Show 全部回來。不限張數，也不做虛擬滾動：慢的是每次重讀把 Done 的卡從 tracker 撈回來，不是畫卡片；一欄真的有幾百張、拖拉跟著卡時再看。Jira 看板有 sprint 時，sprint 結束的卡本來就不會出現（D140）。
 
 16. （已定，D146）MySQL、SQL Server、MongoDB 跟 postgres 一樣，tracker 與 store 兩個角色都提供，不接 Jira 時看板的資料也能放在那裡。
-17. GitHub Issues 本身沒有 workflow status：站要對到 Projects 的 Status 欄位還是 label、task 用 sub-issue、依賴用 issue dependencies，API 都還沒查（D146）。GitLab 的 scoped label 與 board 一樣待查。 作者還沒想過，PL2 動工前再定。
+17. （已定，D154）GitHub、GitLab 不當 tracker，當 issue 來源：卡片放在本地，issue 只在拉進來與做完時進出。Projects 的 Status、sub-issue、issue dependencies 2026-12-05 查過都有 API，留給要讓團隊在 GitHub 上看站的那天。
 18. （已定，D146）container 部署帶非內建的 plugin：使用者自己 `FROM` tasuki 的 image，再 `tasuki plugin add`。
 19. （已定，D147）beta 不算「已經上線」：beta 期間 config、DB schema、API、MCP tool 照舊直接改，不寫轉換，beta 的使用者升版自己重來。
+20. 多版子的 access 要不要細到版子（某人只看得到某個版子）。B1 動工前問作者（D155）。
 
 ## 待驗證（動手前對現行文件確認）
 
