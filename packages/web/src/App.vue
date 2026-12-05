@@ -2,15 +2,20 @@
 import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
+  boardLink,
   call,
+  currentBoard,
   messageOf,
   sendJson,
+  showBoard,
   type Account,
   type Approval,
   type AuthState,
+  type Board,
   type Item,
 } from './api'
 import AccountMenu from './components/AccountMenu.vue'
+import Boards from './components/Boards.vue'
 import Accounts from './components/Accounts.vue'
 import Agents from './components/Agents.vue'
 import General from './components/General.vue'
@@ -136,6 +141,17 @@ const blockedAgents = ref<string[]>([])
 const unmatched = ref<string[]>([])
 const settingsOpen = ref(false)
 const generalOpen = ref(false)
+const boardsOpen = ref(false)
+// The boards this person sees (D155), and the one the page shows.
+const boards = ref<Board[]>([])
+const shownBoard = computed(() => boards.value.find((b) => b.id === currentBoard()))
+const boardItems = computed(() =>
+  boards.value.map((b) => ({
+    label: b.name,
+    icon: b.id === currentBoard() ? 'i-lucide-check' : undefined,
+    onSelect: () => location.assign(boardLink(b.id)),
+  })),
+)
 const reposOpen = ref(false)
 const trackerOpen = ref(false)
 const storeOpen = ref(false)
@@ -178,7 +194,10 @@ const settingsItems = computed(() =>
     {
       label: 'Engine',
       items: isAdmin.value
-        ? [{ label: 'General', onSelect: () => (generalOpen.value = true) }]
+        ? [
+            { label: 'Boards', onSelect: () => (boardsOpen.value = true) },
+            { label: 'General', onSelect: () => (generalOpen.value = true) },
+          ]
         : [],
     },
     {
@@ -236,7 +255,7 @@ const detailSeen = computed(() => {
   const i = detailItem.value
   const r = detailRef.value
   return i
-    ? `${i.status}|${i.version}|${i.labels.join()}|${running.value.includes(r)}|${stopping.value.includes(r)}|${waitingOn(r).length}`
+    ? `${i.status}|${i.version}|${i.labels.join()}|${i.assignee ?? ''}|${running.value.includes(r)}|${stopping.value.includes(r)}|${waitingOn(r).length}`
     : ''
 })
 
@@ -663,13 +682,29 @@ async function start(): Promise<void> {
     error.value = messageOf(e)
     auth.value = { mode: 'none', needsSetup: false }
   }
-  if (signedIn.value) await Promise.all([load(), loadPeople()])
+  if (signedIn.value) await openBoard()
+}
+
+// The board in the address when this person sees it, else their first (D155).
+async function openBoard(): Promise<void> {
+  try {
+    boards.value = (await call<{ boards: Board[] }>('/api/boards')).boards
+  } catch (e) {
+    error.value = messageOf(e)
+    return
+  }
+  const first = boards.value[0]
+  if (first === undefined) {
+    error.value = 'There is no board you can see: ask an admin to add you to one.'
+    return
+  }
+  showBoard(boards.value.some((b) => b.id === currentBoard()) ? currentBoard() : first.id)
+  await Promise.all([load(), loadPeople()])
 }
 
 function enter(me: Account): void {
   if (auth.value) auth.value = { ...auth.value, needsSetup: false, me }
-  void load()
-  void loadPeople()
+  void openBoard()
 }
 
 onMounted(start)
@@ -691,6 +726,20 @@ onMounted(start)
             />
             <!-- On a phone the sash alone, so the buttons fit on one line. -->
             <span class="sr-only sm:not-sr-only">Tasuki</span>
+            <UDropdownMenu
+              v-if="boards.length > 1 && shownBoard"
+              :items="boardItems"
+              :content="{ align: 'end' }"
+            >
+              <UButton
+                :label="shownBoard.name"
+                aria-label="Board"
+                color="neutral"
+                variant="ghost"
+                trailing-icon="i-lucide-chevrons-up-down"
+                class="text-base font-semibold"
+              />
+            </UDropdownMenu>
           </h1>
           <span class="flex items-center gap-2">
             <USelectMenu
@@ -855,6 +904,12 @@ onMounted(start)
             <Agents v-if="isAdmin" v-model:open="agentsOpen" />
             <Repositories v-if="isAdmin" v-model:open="reposOpen" />
             <General v-if="isAdmin" v-model:open="generalOpen" />
+            <Boards
+              v-if="isAdmin"
+              v-model:open="boardsOpen"
+              :signs-in="auth.mode !== 'none'"
+              @saved="openBoard"
+            />
             <Accounts
               v-if="isAdmin && auth.me"
               v-model:open="accountsOpen"

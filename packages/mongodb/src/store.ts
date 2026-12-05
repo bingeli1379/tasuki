@@ -123,6 +123,7 @@ export function createMongoStore(mongo: Mongo, clock: Clock): StorePort {
   const sessions = db.collection<ByString>('sessions')
   const tokens = db.collection<ByString>('api_tokens')
   const statuses = db.collection<ByString>('unit_status')
+  const links = db.collection<ByString>('source_links')
   const settings = db.collection<Document>('settings')
   const later = (seconds: number): string =>
     new Date(clock.now().getTime() + seconds * 1000).toISOString()
@@ -323,6 +324,20 @@ export function createMongoStore(mongo: Mongo, clock: Clock): StorePort {
             ...(typeof d['at'] === 'string' ? { at: d['at'] } : {}),
           },
         ]),
+      )
+    },
+    async sourceLinks() {
+      return (await links.find({}).toArray()).map((d) => ({
+        issue: String(d['_id']),
+        ref: String(d['ref']),
+        closed: d['closed'] === true,
+      }))
+    },
+    async saveSourceLink(link) {
+      await links.updateOne(
+        { _id: link.issue },
+        { $set: { ref: link.ref, closed: link.closed } },
+        { upsert: true },
       )
     },
     // Each case is one write, so two engines setting the same ref cannot both win.

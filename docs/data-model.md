@@ -22,7 +22,9 @@ interface WorkUnit {
   parent?: Ref                          // task -> item, one level only
   title: string
   body: string                          // markdown
+  sections?: { name: string; body: string }[]  // read-only text beside the body, e.g. Jira paragraph fields (D153)
   status: string                        // logical name, validated per kind by config
+  statusName?: string                   // the tracker's own name, only when status is its raw key (D153)
   assignee?: string                     // the tracker's id of who it is assigned to (D133)
   assigneeName?: string                 // their name, for the board
   labels: string[]                      // 'hold' lives here
@@ -109,6 +111,8 @@ type Outcome =
 | assignee | 沒有人可以指派，一律空（postgres 一樣） | assignee 的 `accountId` 與 `displayName`。改指派不動 version（D133） |
 | comment 的 author / kind | 欄位 | agent 與 engine 的 comment 帶 comment property `tasuki`（`{ author, kind }`），內文第一行是看得見的「tasuki · agent」之類的標記；人按按鈕留的 `system` 紀錄也帶 property，但沒有標記（D74）；登入的人寫的 comment 帶 property，`name` 是他的顯示名（D89）；沒有 property 的是人寫的 note（D61） |
 | body | markdown | ADF，adapter 負責 markdown 與 ADF 互轉（D61） |
+| sections | 沒有 | Tracker 頁勾的 Paragraph 欄位（`paragraphFields`，欄位 id），各自轉成 markdown，名字讀 Jira 的欄位清單。唯讀，不進 version（D153） |
+| 沒對到的 status | 收任何 key，沒有這種 unit | item 讀成 `unmapped` 那站（D134）；task 的 status 是 Jira 的 id，`statusName` 帶 Jira 的名字（D153） |
 | Attachment | `attachment` 表，內容是 BLOB | issue 的附件 |
 | body 裡的圖 | `![x](attachment:<id>)` 原樣存 | ADF 的 media 節點，用附件的 media id（D61） |
 | version | 欄位，每次改 title、body、status 加一 | title、description、status 的 hash |
@@ -185,7 +189,7 @@ SQL Server 的 tracker 也是同一個形狀（`packages/mssql/src/tracker-migra
 
 MongoDB 的 tracker 是同一組欄位放在 collection 裡：`work_units`（`_id` 是 ref）、`comments` 與 `attachments`（`_id` 是計數器發的數字，跟 SQL 那幾家的 bigint id 一樣是數字字串）、`dependencies`、`tracker_heartbeat`。號碼都從 `counters` 用 `$inc` 拿；改一個 label 是一句 pipeline update，跟 postgres 一樣是原子的；刪 item 連 task 一起是一個 transaction（D146）。
 
-store（S4 建了 `run` 表、只建了用到的欄位，S5 加了 `produced_questions`、`produced_tasks`，S7c 加了 cancel 的三欄，S7d 建了 `engine_state` 並重建 `run` 讓 `cancel_requested_by` 多收 `pause`，S8 加了 `session_id`，D82 加了 `from_status`、`to_status`，W3 拿掉 `log_path`（log 由 engine 命名，D88），S13 加了 `item`（D102），W5 建了 `item_status`（D104），D139 改名 `unit_status` 並加 `moving_from`，D140 加 `recorded_at`，見 `packages/sqlite/src/store-migrations.ts`；usage 的欄位等用到的切片再加）：
+store（S4 建了 `run` 表、只建了用到的欄位，S5 加了 `produced_questions`、`produced_tasks`，S7c 加了 cancel 的三欄，S7d 建了 `engine_state` 並重建 `run` 讓 `cancel_requested_by` 多收 `pause`，S8 加了 `session_id`，D82 加了 `from_status`、`to_status`，W3 拿掉 `log_path`（log 由 engine 命名，D88），S13 加了 `item`（D102），W5 建了 `item_status`（D104），D139 改名 `unit_status` 並加 `moving_from`，D140 加 `recorded_at`，設定文件多了整台的 `boards`（版子清單與誰看得到），每個版子的 `flow`、`tracker`、`board` 存成 `<文件>@<版子 id>`；`run`、`unit_status`、`source_link` 裡的 ref 都帶 `<版子 id>/` 前綴，表不用多欄位（D155），D154 建了 `source_link`（`issue` 是 source 給的 key、`ref` 是拉進來變成的 item、`closed` 是上次同步時 issue 是不是關的），見 `packages/sqlite/src/store-migrations.ts`；usage 的欄位等用到的切片再加）：
 
 postgres 的 store 是同一個形狀，一支 migration 建好，時間一樣存 ISO 字串，多一欄 `seq` 代替 sqlite 的 `rowid` 排同一毫秒寫進的列，見 `packages/postgres/src/store-migrations.ts`（D130）。
 
@@ -193,7 +197,7 @@ MySQL 的 store 也是同一個形狀（`packages/mysql/src/store-migrations.ts`
 
 SQL Server 的 store 也是同一個形狀（`packages/mssql/src/store-migrations.ts`），不變量 1 跟 postgres 一樣用 filtered unique index。差別：每個文字欄位都標 `Latin1_General_100_BIN2`，理由跟 MySQL 一樣是預設的 collation 不分大小寫；`external_id` 的 unique 也要用 filtered index（`WHERE external_id IS NOT NULL`），因為 SQL Server 的 unique constraint 只放一個 NULL 過去；dbo 帳號不吃 default schema，所以每一句都寫明 schema（D146）。
 
-MongoDB 的 store 也是同一組欄位，collection 是 `runs`、`engine_state`、`accounts`、`sessions`、`api_tokens`、`unit_status`、`settings`，沒設的欄位存成 null，compare-and-set 的條件寫 null 才對得上。不變量 1 用 partial unique index（`state: 'running'`）；`seq` 從 `counters` 拿；字串比對本來就分大小寫。沒有 migration，開的時候把要的 index 建好，已經有就不動。一定要 replica set（單節點也行），因為刪帳號連 session 是 transaction；連到單機的 mongod 時開 store 就失敗，訊息講怎麼開（D146）。
+MongoDB 的 store 也是同一組欄位，collection 是 `runs`、`engine_state`、`accounts`、`sessions`、`api_tokens`、`unit_status`、`settings`、`source_links`，沒設的欄位存成 null，compare-and-set 的條件寫 null 才對得上。不變量 1 用 partial unique index（`state: 'running'`）；`seq` 從 `counters` 拿；字串比對本來就分大小寫。沒有 migration，開的時候把要的 index 建好，已經有就不動。一定要 replica set（單節點也行），因為刪帳號連 session 是 transaction；連到單機的 mongod 時開 store 就失敗，訊息講怎麼開（D146）。
 
 ```sql
 CREATE TABLE run (

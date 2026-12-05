@@ -82,4 +82,10 @@ export const STORE_MIGRATIONS: readonly string[] = [
   ALTER TABLE unit_status ADD COLUMN moving_from text;`,
   // D140: the tracker's time of the unit when its entry was written.
   `ALTER TABLE unit_status ADD COLUMN recorded_at text;`,
+  // D154: the issues a source brought in, the item each became, and whether it was closed.
+  `CREATE TABLE source_link (
+    issue  text PRIMARY KEY,
+    ref    text NOT NULL,
+    closed boolean NOT NULL
+  );`,
 ]

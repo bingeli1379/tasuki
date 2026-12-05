@@ -435,7 +435,7 @@ test('a rule added from a template is an ordinary rule, and runs', async ({ page
   await dialog.getByRole('button', { name: 'Save' }).click()
   await expect(dialog).toBeHidden()
 
-  const { flow } = (await (await request.get('/api/flow')).json()) as {
+  const { flow } = (await (await request.get('/api/boards/main/flow')).json()) as {
     flow: {
       rules: Record<string, unknown>[]
       workflow: { statuses: { id: string; name: string }[] }
@@ -445,19 +445,93 @@ test('a rule added from a template is an ordinary rule, and runs', async ({ page
   expect(saved).not.toHaveProperty('mode')
   expect(saved?.['prompt']).toMatch(/^Your job: split the item/)
   const watch = flow.workflow.statuses.find((s) => s.name === station)?.id
-  const created = await request.post('/api/items', { data: { title: `e2e ${id}`, body: '' } })
+  const created = await request.post('/api/boards/main/items', {
+    data: { title: `e2e ${id}`, body: '' },
+  })
   const { ref } = (await created.json()) as { ref: string }
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: watch },
   })
   expect(moved.ok()).toBe(true)
   await expect(
     page.getByRole('region', { name: /^Split Review/ }).getByRole('article', { name: `e2e ${id}` }),
   ).toBeVisible({ timeout: 60_000 })
-  const detail = (await (await request.get(`/api/items/${ref}`)).json()) as {
+  const detail = (await (await request.get(`/api/boards/main/items/${ref}`)).json()) as {
     tasks: unknown[]
     runs: { rule: string; outcome?: string }[]
   }
   expect(detail.tasks).toHaveLength(2)
   expect(detail.runs[0]).toMatchObject({ rule: id, outcome: 'succeeded' })
+})
+
+// B1 (D155): a board added on the Boards page has cards of its own, switched to from the
+// header. Taken off again at the end, so the other tests see one board.
+test('a board added on the Boards page has its own cards, and the header switches to it', async ({
+  page,
+  request,
+}) => {
+  const name = `Second ${Date.now()}`
+  const title = `e2e on the second board ${Date.now()}`
+  await page.goto('/')
+  await expect(page.getByRole('region', { name: /^To Do/ })).toBeVisible()
+  // One board: nothing to switch between.
+  await expect(page.getByRole('button', { name: 'Board', exact: true })).toHaveCount(0)
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Boards' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Boards' })
+  await dialog.getByRole('button', { name: 'Add board' }).click()
+  await dialog.getByRole('group', { name: 'Board 2' }).getByLabel('Name').fill(name)
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toBeHidden()
+
+  try {
+    const switcher = page.getByRole('button', { name: 'Board', exact: true })
+    await expect(switcher).toHaveText('Main')
+    await switcher.click()
+    await page.getByRole('menuitem', { name }).click()
+    await expect(page).toHaveURL(/[?&]board=second-/)
+    await expect(page.getByRole('button', { name: 'Board', exact: true })).toHaveText(name)
+
+    // A board starts on the default flow, its own tracker and no cards.
+    const toDo = page.getByRole('region', { name: /^To Do/ })
+    await expect(toDo.getByRole('article')).toHaveCount(0)
+    await page.getByRole('button', { name: 'New item' }).click()
+    const create = page.getByRole('dialog', { name: 'New item' })
+    await create.getByLabel('Title').fill(title)
+    await create.getByRole('button', { name: 'Create' }).click()
+    await expect(toDo.getByRole('article', { name: title })).toBeVisible()
+
+    // Main's workflow has a Triage status this one lacks: taken alone, it is a column here.
+    await expect(page.getByRole('region', { name: /^Triage/ })).toHaveCount(0)
+    await page.getByRole('button', { name: 'Settings' }).click()
+    await page.getByRole('menuitem', { name: 'Workflow' }).click()
+    const workflow = page.getByRole('dialog', { name: 'Workflow' })
+    await workflow.getByRole('button', { name: 'From another board' }).click()
+    await workflow.getByRole('button', { name: 'Main' }).click()
+    const parts = workflow.getByRole('group', { name: 'What to take from Main' })
+    await expect(parts.getByRole('checkbox', { name: /^Add the status triage/ })).toBeChecked()
+    for (const box of await parts.getByRole('checkbox').all()) await box.uncheck()
+    await parts.getByRole('checkbox', { name: /^Add the status triage/ }).check()
+    await workflow.getByRole('button', { name: 'Put in the form' }).click()
+    await expect(workflow.getByText('Parts of Main are in the form')).toBeVisible()
+    await workflow.getByRole('button', { name: 'Save' }).click()
+    await expect(workflow).toBeHidden()
+    await expect(page.getByRole('region', { name: /^Triage/ })).toBeVisible()
+
+    await page.getByRole('button', { name: 'Board', exact: true }).click()
+    await page.getByRole('menuitem', { name: 'Main' }).click()
+    await expect(page.getByRole('button', { name: 'Board', exact: true })).toHaveText('Main')
+    await expect(page.getByRole('region', { name: /^To Do/ })).toBeVisible()
+    await expect(page.getByRole('article', { name: title })).toHaveCount(0)
+  } finally {
+    const { version, boards } = (await (await request.get('/api/boards')).json()) as {
+      version: number
+      boards: { id: string; name: string }[]
+    }
+    const kept = await request.put('/api/boards', {
+      data: { version, boards: boards.filter((b) => b.name !== name) },
+    })
+    expect(kept.ok(), await kept.text()).toBe(true)
+  }
 })

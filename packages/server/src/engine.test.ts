@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import {
   createStatusMap,
   isRunnable,
+  NotFound,
   DEFAULT_WORKFLOW,
   itemStatusNames,
   TASK_STATUS_DISPLAY,
@@ -41,6 +42,7 @@ import { createApp } from './app'
 import { createEngine, type EngineDeps } from './engine'
 import { createLiveFlow, type Flow } from './flow'
 import { createRunTokens } from './run-tokens'
+import { oneBoard } from './testing/one-board'
 
 const named = itemStatusNames(DEFAULT_WORKFLOW)
 const mapping = {
@@ -199,11 +201,14 @@ function setup(
   const tokens = createRunTokens()
   const approvals = createApprovals(clock, async () => {})
   const app = createApp({
-    tracker,
+    boards: oneBoard({
+      tracker: tracker,
+      store: store,
+      flow: liveFlow([split, execute, review, executeOrDesign]),
+      trackerSettings: PINNED,
+    }),
     store,
-    flow: liveFlow([split, execute, review, executeOrDesign]),
     instance: createLiveInstance({ pollSeconds: 5 }),
-    trackerSettings: PINNED,
     storeSettings: STORE_PAGE,
     agentSettings: AGENTS,
     approvals,
@@ -275,6 +280,7 @@ function setup(
       tokens,
       mcpUrl: 'http://localhost/agent-mcp',
       engineId: 'test-engine',
+      board: 'main',
       log: (m) => logs.push(m),
     })
   const readyItem = async (title = 'Login page'): Promise<WorkUnit> => {
@@ -341,7 +347,9 @@ describe('rule split on a fake agent', () => {
     const [run] = await t.store.runsFor(item.ref)
     expect(run).toMatchObject({ rule: 'split', attempt: 1, state: 'running' })
     expect(t.started).toMatchObject([{ target: item.ref }])
-    const board = (await (await t.app.request('/api/board')).json()) as { running: string[] }
+    const board = (await (await t.app.request('/api/boards/main/board')).json()) as {
+      running: string[]
+    }
     expect(board.running).toEqual([item.ref])
   })
 
@@ -401,8 +409,11 @@ describe('rule split on a fake agent', () => {
     }
     // The board marks them while they stay where the failure put them.
     const failedOn = async () =>
-      ((await (await t.app.request('/api/board')).json()) as { failed: Record<string, unknown> })
-        .failed
+      (
+        (await (await t.app.request('/api/boards/main/board')).json()) as {
+          failed: Record<string, unknown>
+        }
+      ).failed
     expect(await failedOn()).toEqual({
       [silent.ref]: { outcome: 'failed', rule: 'split', attempts: 1 },
       [crashed.ref]: { outcome: 'failed', rule: 'split', attempts: 1 },
@@ -827,7 +838,7 @@ describe('rule dispatch: one Run per task (D102)', () => {
     expect(await statusOf(t, item)).toBe('blocked')
     expect((await t.store.runsFor(ref(item)))[0]?.outcome).toBe('blocked_manual')
 
-    const done = await t.app.request(`/api/tasks/${ref(schema)}/transition`, {
+    const done = await t.app.request(`/api/boards/main/tasks/${ref(schema)}/transition`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: 'manual', to: 'done' }),
@@ -866,7 +877,9 @@ describe('rule dispatch: one Run per task (D102)', () => {
     const [item, schema, docs] = await dispatchItem(t, ['Schema', []], ['Docs', []])
     const engine = t.engine([dispatch])
     await engine.tick()
-    const stopped = await t.app.request(`/api/tasks/${ref(schema)}/stop`, { method: 'POST' })
+    const stopped = await t.app.request(`/api/boards/main/tasks/${ref(schema)}/stop`, {
+      method: 'POST',
+    })
     expect(await stopped.json()).toMatchObject({ ref: ref(schema), status: 'manual' })
     await engine.enforce()
     await engine.settled()
@@ -888,9 +901,9 @@ describe('rule dispatch: one Run per task (D102)', () => {
         'Rule `dispatch`, attempt 1: `cancelled`, a person pressed Stop. The engine moved nothing.',
       ],
     ])
-    expect((await t.app.request(`/api/tasks/${ref(docs)}/stop`, { method: 'POST' })).status).toBe(
-      400,
-    )
+    expect(
+      (await t.app.request(`/api/boards/main/tasks/${ref(docs)}/stop`, { method: 'POST' })).status,
+    ).toBe(400)
   })
 
   it('a person moving a task or its item winds those agents down, and no other rule takes the item meanwhile', async () => {
@@ -916,15 +929,17 @@ describe('rule dispatch: one Run per task (D102)', () => {
     t.scripts.push(hang, hang)
     const [item, schema, docs] = await dispatchItem(t, ['Schema', []], ['Docs', []])
     await t.engine([dispatch]).tick()
-    expect((await t.app.request(`/api/items/${ref(item)}/hold`, { method: 'PUT' })).status).toBe(
-      200,
-    )
+    expect(
+      (await t.app.request(`/api/boards/main/items/${ref(item)}/hold`, { method: 'PUT' })).status,
+    ).toBe(200)
     for (const task of [schema, docs])
       expect((await t.store.runsFor(ref(task)))[0]).toMatchObject({
         cancelMode: 'soft',
         cancelRequestedBy: 'hold',
       })
-    const board = (await (await t.app.request('/api/board')).json()) as { running: string[] }
+    const board = (await (await t.app.request('/api/boards/main/board')).json()) as {
+      running: string[]
+    }
     expect(board.running).toEqual([ref(item)])
   })
 
@@ -993,12 +1008,12 @@ describe('rule dispatch: one Run per task (D102)', () => {
     await t.tracker.transition(ref(schema), 'to-do', 'done')
     await t.tracker.transition(ref(item), 'in-progress', 'in-review')
     if (note !== undefined)
-      await t.app.request(`/api/items/${ref(item)}/comments`, {
+      await t.app.request(`/api/boards/main/items/${ref(item)}/comments`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ body: note }),
       })
-    await t.app.request(`/api/items/${ref(item)}/transition`, {
+    await t.app.request(`/api/boards/main/items/${ref(item)}/transition`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ from: 'in-review', to: 'in-progress' }),
@@ -1288,7 +1303,9 @@ describe('lease expiry (stop-and-recovery.md, D38)', () => {
       'Moved **Ready to Split** → **Blocked**: `split` gave up after 2 attempts that never finished.',
     )
     const board = async () =>
-      (await (await t.app.request('/api/board')).json()) as { failed: Record<string, unknown> }
+      (await (await t.app.request('/api/boards/main/board')).json()) as {
+        failed: Record<string, unknown>
+      }
     expect((await board()).failed).toEqual({
       [item.ref]: { outcome: 'max_attempts', rule: 'split', attempts: 2 },
     })
@@ -1323,9 +1340,9 @@ describe('lease expiry (stop-and-recovery.md, D38)', () => {
 
 describe('stopping a run (stop-and-recovery.md)', () => {
   const stop = (t: ReturnType<typeof setup>, ref: string) =>
-    t.app.request(`/api/items/${ref}/stop`, { method: 'POST' })
+    t.app.request(`/api/boards/main/items/${ref}/stop`, { method: 'POST' })
   const hold = (t: ReturnType<typeof setup>, ref: string, method: 'PUT' | 'DELETE') =>
-    t.app.request(`/api/items/${ref}/hold`, { method })
+    t.app.request(`/api/boards/main/items/${ref}/hold`, { method })
   // Waits for the go, tries to write, reports, then never exits on its own.
   const lateWriter = () => {
     let go: () => void = () => {}
@@ -1485,6 +1502,24 @@ describe('stopping a run (stop-and-recovery.md)', () => {
     expect((await t.tracker.get(held?.ref ?? '')).status).toBe('in-progress')
   })
 
+  it('an item deleted in the tracker while its agent works is stopped at once, and the Run ends cancelled (D153)', async () => {
+    const t = setup()
+    t.scripts.push(hang)
+    const item = await t.readyItem()
+    const engine = t.engine()
+    await engine.tick()
+    await t.tracker.deleteItem(item.ref)
+    await engine.tick()
+    await engine.enforce()
+    await engine.settled()
+    expect(t.signals).toEqual(['SIGTERM'])
+    expect((await t.store.runsFor(item.ref))[0]).toMatchObject({
+      outcome: 'cancelled',
+      cancelMode: 'hard',
+      cancelRequestedBy: 'moved',
+    })
+  })
+
   it('leaves an item on hold alone until it is released', async () => {
     const t = setup()
     const item = await t.readyItem()
@@ -1504,14 +1539,14 @@ describe('stopping a run (stop-and-recovery.md)', () => {
     const [item, task] = await t.approvedItem()
     const engine = t.engine([execute])
     await engine.tick()
-    const del = () => t.app.request(`/api/items/${item?.ref}`, { method: 'DELETE' })
+    const del = () => t.app.request(`/api/boards/main/items/${item?.ref}`, { method: 'DELETE' })
     expect((await del()).status).toBe(400)
     await stop(t, item?.ref ?? '')
     await engine.enforce()
     await engine.settled()
     expect((await del()).status).toBe(200)
     for (const ref of [item?.ref, task?.ref])
-      expect((await t.app.request(`/api/items/${ref}`)).status).toBe(404)
+      expect((await t.app.request(`/api/boards/main/items/${ref}`)).status).toBe(404)
   })
 
   it('only an item goes on hold', async () => {
@@ -1533,7 +1568,9 @@ describe('global pause (stop-and-recovery.md)', () => {
     expect((await pause(t)).status).toBe(200)
     await t.engine().tick()
     expect(t.started).toHaveLength(0)
-    expect(await (await t.app.request('/api/board')).json()).toMatchObject({ paused: true })
+    expect(await (await t.app.request('/api/boards/main/board')).json()).toMatchObject({
+      paused: true,
+    })
 
     const again = setup(t.storeDb, t.trackerDb, t.now)
     const engine = again.engine()
@@ -1629,7 +1666,7 @@ describe('asking a person before a call (D107)', () => {
     }
   const waiting = async (t: ReturnType<typeof setup>) => {
     for (let i = 0; i < 200; i++) {
-      const { approvals } = (await (await t.app.request('/api/board')).json()) as {
+      const { approvals } = (await (await t.app.request('/api/boards/main/board')).json()) as {
         approvals: { id: string }[]
       }
       if (approvals.length > 0) return approvals
@@ -1792,7 +1829,7 @@ describe('the MCP facade for agents', () => {
     await engine.tick()
     await engine.settled()
 
-    const detail = (await (await t.app.request(`/api/items/${item.ref}`)).json()) as {
+    const detail = (await (await t.app.request(`/api/boards/main/items/${item.ref}`)).json()) as {
       tasks: { ref: string; title: string; status: string; origin: string; blockedBy: string[] }[]
     }
     expect(detail.tasks.map((x) => [x.title, x.status, x.origin, x.blockedBy])).toEqual([
@@ -1801,7 +1838,7 @@ describe('the MCP facade for agents', () => {
       ['Page', 'to-do', 'splitter', [detail.tasks[1]?.ref]],
     ])
     expect((await t.store.runsFor(item.ref))[0]?.produced).toEqual({ questions: 0, tasks: 3 })
-    const board = (await (await t.app.request('/api/board')).json()) as {
+    const board = (await (await t.app.request('/api/boards/main/board')).json()) as {
       tasks: Record<string, unknown>
     }
     expect(board.tasks).toEqual({ [item.ref]: { done: 0, total: 3 } })
@@ -2006,6 +2043,31 @@ describe('what the engine hands a runner (S8)', () => {
     expect(released.sort()).toEqual(
       [finished.ref, deleted.ref].map((r) => join(t.workspaceRoot, r)).sort(),
     )
+  })
+
+  it('keeps the workspaces when every item asked about is gone at once, or is no longer ours (D153)', async () => {
+    const t = setup()
+    for (const ref of ['X-98', 'X-99']) mkdirSync(join(t.workspaceRoot, ref), { recursive: true })
+    // Two never in the tracker: looks like the tracker lost sight of them, not two deletions.
+    await t.engine().tick()
+    expect(existsSync(join(t.workspaceRoot, 'X-98'))).toBe(true)
+    expect(existsSync(join(t.workspaceRoot, 'X-99'))).toBe(true)
+    expect(t.logs.at(-1)).toContain('left 2 workspaces')
+
+    // One the tracker has as another project's or type's now stays; the gone one beside it,
+    // with a third item still there, goes.
+    const u = setup()
+    const retyped = await u.tracker.createItem({ title: 'Retyped', body: '', status: 'to-do' })
+    const there = await u.tracker.createItem({ title: 'There', body: '', status: 'to-do' })
+    const get = u.tracker.get.bind(u.tracker)
+    u.tracker.get = (ref) =>
+      ref === retyped.ref ? Promise.reject(new NotFound(ref, { foreign: true })) : get(ref)
+    for (const ref of [retyped.ref, there.ref, 'X-99'])
+      mkdirSync(join(u.workspaceRoot, ref), { recursive: true })
+    await u.engine().tick()
+    expect(existsSync(join(u.workspaceRoot, retyped.ref))).toBe(true)
+    expect(existsSync(join(u.workspaceRoot, there.ref))).toBe(true)
+    expect(existsSync(join(u.workspaceRoot, 'X-99'))).toBe(false)
   })
 
   it('per-item resumes the session this agent last had on the item; fresh never does', async () => {

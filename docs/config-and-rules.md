@@ -135,7 +135,7 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
 - config 檔是選用的（D105）。用 `--config <path>` 指定時一定要存在，找不到就報錯；沒給就找家目錄（`TASUKI_DATA_DIR`，沒設是 `~/.tasuki`）裡的 `tasuki.config.jsonc`，不看工作目錄，在哪個資料夾打指令都是同一台（D112）。家目錄也沒有 config 就全部用預設值與環境變數，`tasuki start` 照樣起得來。
 - `tasuki init` 先問家目錄（Enter 是 `TASUKI_DATA_DIR` 或 `~/.tasuki`），再問要不要登入、port 與預設規則用哪個 agent（claude 或 codex），把 config 寫進那裡，不寫 `dataDir`，資料跟 config 在同一個資料夾；store、tracker 與 agent 都在看板上設，store 一開始是 sqlite（D105、D132）。選的資料夾已經有 config 就先警告，再三選一，預設是取消：取消就原封不動結束；只改設定就照常問完、重寫 config，資料不動；清掉重來就照常問完，刪掉資料夾裡 `.env` 與 `secret.key` 以外的東西再寫新的（D112、D130）。選的資料夾不是其他指令找得到的那個，結束時印出要加進 shell 的 `export TASUKI_DATA_DIR=...`。新寫的 config 會順便把用選定 agent 的預設流程存成 store 的第一版（D114）。
 - config 裡所有相對路徑都相對於 config 檔所在的資料夾，不是 process 的工作目錄。
-- `dataDir` 預設是家目錄（D105、D112），寫在檔案裡的相對路徑相對於 config 所在的資料夾。tracker 是 sqlite 時，檔案固定在 `<dataDir>/tracker.db`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`，`workspace.root` 沒設時是 `<dataDir>/workspaces`。
+- `dataDir` 預設是家目錄（D105、D112），寫在檔案裡的相對路徑相對於 config 所在的資料夾。每個版子有自己的資料夾 `<dataDir>/boards/<版子 id>/`（D155）：tracker 是 sqlite 時檔案固定在裡面的 `tracker.db`，工作目錄在裡面的 `workspaces/`。store 是 sqlite 時在 `<dataDir>/store.db`，Run log 不管 store 是哪個都在 `<dataDir>/logs/`。
 - 啟動時印出解析後的絕對路徑。
 - 環境變數蓋過檔案：`TASUKI_DATA_DIR`（相對於工作目錄）、`TASUKI_HOST`、`TASUKI_PORT`、`TASUKI_PUBLIC_URL`。`auth`、`store` 的 options 形狀比較複雜，只能寫在檔案裡。`.env` 讀 config 所在資料夾的那份，沒有 config 時是家目錄的。
 
@@ -146,13 +146,14 @@ config 檔旁邊有 `.env` 的話，啟動時先讀進環境變數（Node 內建
   tasuki.config.jsonc      tasuki init 寫的，選用
   .env                     選用，放 token
   secret.key               第一次存 secret 時建立
-  tracker.db               tracker 是 sqlite 時才有
   store.db                 Run 與 lease，store 是 sqlite 時才有
   logs/
-  workspaces/              每張 item 一個工作目錄
+  boards/<版子 id>/        每個版子一個（D155）
+    tracker.db             這個版子的 tracker 是 sqlite 時才有
+    workspaces/            每張 item 一個工作目錄
 ```
 
-一台機器要跑第二個 instance，就給它另一個家目錄，跑它的每個指令都帶 `TASUKI_DATA_DIR`。`--config <路徑>` 照樣能指定別處的檔案，這時資料放哪看檔案裡的 `dataDir`，沒寫就是家目錄。container 裡用 `--config` 指到掛進去的檔案，`dataDir` 設成 `/data` 再掛 volume。
+要同時接好幾個 tracker，在同一個 instance 加版子就好（D155）。一台機器要跑第二個 instance，就給它另一個家目錄，跑它的每個指令都帶 `TASUKI_DATA_DIR`。`--config <路徑>` 照樣能指定別處的檔案，這時資料放哪看檔案裡的 `dataDir`，沒寫就是家目錄。container 裡用 `--config` 指到掛進去的檔案，`dataDir` 設成 `/data` 再掛 volume。
 
 範例見根目錄的 `tasuki.config.example.jsonc`，範例寫了登入的寫法。
 

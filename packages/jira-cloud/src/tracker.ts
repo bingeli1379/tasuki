@@ -76,7 +76,7 @@ interface Issue {
   fields: {
     summary: string
     description: AdfDoc | null
-    status: { id: string }
+    status: { id: string; name?: string }
     updated?: string
     labels: string[]
     issuetype: { id: string; subtask?: boolean }
@@ -93,6 +93,9 @@ interface Issue {
   renderedFields?: { description?: string | null }
   properties?: Record<string, unknown>
 }
+
+// The paragraph fields picked on the tracker page (D153), read off the issue by id.
+type WithParagraphs = Issue & { fields: Record<string, unknown> }
 
 interface JiraComment {
   id: string
@@ -154,11 +157,38 @@ export function createJiraTracker(
   jira: JiraRequest,
   jiraFetch: JiraFetch,
 ): TrackerPort {
+  const paragraphs = options.paragraphFields ?? []
+  const readFields = [...FIELDS, ...paragraphs]
   const getIssue = (key: string, rendered = false): Promise<Issue> =>
     jira(
       'GET',
-      `/issue/${key}?fields=${FIELDS.join(',')}&properties=${PROPERTY}${rendered ? '&expand=renderedFields' : ''}`,
+      `/issue/${key}?fields=${readFields.join(',')}&properties=${PROPERTY}${rendered ? '&expand=renderedFields' : ''}`,
     )
+
+  // A field's name changes rarely and only shows in Jira's field list, read once per tracker:
+  // saving the tracker page makes a new one, which reads it again.
+  let fieldNames: Promise<Map<string, string>> | undefined
+  function namesOfFields(): Promise<Map<string, string>> {
+    if (fieldNames !== undefined) return fieldNames
+    const read = jira<{ id: string; name: string }[]>('GET', '/field').then(
+      (all) => new Map(all.map((f) => [f.id, f.name])),
+    )
+    fieldNames = read
+    read.catch(() => {
+      if (fieldNames === read) fieldNames = undefined
+    })
+    return read
+  }
+
+  async function sectionsOf(issue: Issue): Promise<{ name: string; body: string }[]> {
+    if (paragraphs.length === 0) return []
+    const names = await namesOfFields()
+    return paragraphs.flatMap((id) => {
+      const doc = (issue as WithParagraphs).fields[id] as AdfDoc | null | undefined
+      const body = adfToMarkdown(doc)
+      return body === '' ? [] : [{ name: names.get(id) ?? id, body }]
+    })
+  }
 
   const kindOf = (issue: Issue): Kind | undefined =>
     options.issueTypes.items.includes(issue.fields.issuetype.id)
@@ -186,7 +216,9 @@ export function createJiraTracker(
       throw e
     }
     if (issue.fields.project.key !== options.project || kindOf(issue) === undefined)
-      throw new NotFound(`${key} is not a tasuki item or task in ${options.project}`)
+      throw new NotFound(`${key} is not a tasuki item or task in ${options.project}`, {
+        foreign: true,
+      })
     return issue
   }
 
@@ -202,7 +234,7 @@ export function createJiraTracker(
     do {
       const page = await jira<{ issues: Issue[]; nextPageToken?: string }>('POST', '/search/jql', {
         jql,
-        fields: FIELDS,
+        fields: readFields,
         properties: [PROPERTY],
         maxResults: 100,
         ...(nextPageToken === undefined ? {} : { nextPageToken }),
@@ -221,7 +253,7 @@ export function createJiraTracker(
     for (let i = 0; i < keys.length; i += 100) {
       const page = await jira<{ issues: Issue[] }>('POST', '/issue/bulkfetch', {
         issueIdsOrKeys: keys.slice(i, i + 100),
-        fields: FIELDS,
+        fields: readFields,
         properties: [PROPERTY],
       })
       issues.push(...page.issues)
@@ -245,6 +277,8 @@ export function createJiraTracker(
     const kind = kindOf(issue) ?? 'item'
     // A sub-task made in Jira by hand carries no property: a person's.
     const origin = (issue.properties?.[PROPERTY] as { origin?: Origin } | undefined)?.origin
+    const status = ctx.statuses.fromTracker(kind, key)
+    const sections = await sectionsOf(issue)
     return {
       ref: issue.key,
       kind,
@@ -252,7 +286,11 @@ export function createJiraTracker(
       ...(kind === 'task' && issue.fields.parent ? { parent: issue.fields.parent.key } : {}),
       title: issue.fields.summary,
       body: adfToMarkdown(description, mediaMap),
-      status: ctx.statuses.fromTracker(kind, key) ?? key,
+      ...(sections.length === 0 ? {} : { sections }),
+      status: status ?? key,
+      ...(status === undefined && issue.fields.status.name !== undefined
+        ? { statusName: issue.fields.status.name }
+        : {}),
       labels: issue.fields.labels,
       ...(issue.fields.assignee
         ? {
@@ -548,6 +586,18 @@ export function createJiraTracker(
 
     async get(ref) {
       return toWorkUnit(await getUnit(ref))
+    },
+
+    // The agile view of the issue names the sprint it is in now; a search would lag behind an
+    // item made a moment ago (D54).
+    async inScope(item) {
+      const ids = await activeSprints()
+      if (ids === undefined || ids.length === 0) return true
+      const { fields } = await jira<{ fields: { sprint?: { id: number } | null } }>(
+        'GET',
+        `/rest/agile/1.0/issue/${item}?fields=sprint`,
+      )
+      return fields.sprint != null && ids.includes(fields.sprint.id)
     },
 
     // Jira has no conditional transition, so this re-reads right before moving and accepts

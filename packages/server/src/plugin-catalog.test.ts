@@ -35,6 +35,8 @@ describe('the official plugins a settings page offers (D146)', () => {
       '@tasuki/mssql',
       '@tasuki/mongodb',
       '@tasuki/jira-cloud',
+      '@tasuki/github',
+      '@tasuki/gitlab',
     ])
   })
 

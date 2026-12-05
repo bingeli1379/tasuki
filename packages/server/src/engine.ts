@@ -62,6 +62,9 @@ export interface EngineDeps {
   runners: () => Readonly<Record<string, RunnerPort>>
   // Agents whose last check found an error: their rules start nothing (D119).
   blockedAgents?: () => ReadonlySet<string>
+  // Brings a source's issues onto the board and closes the finished ones, first thing each
+  // round (D154).
+  syncSource?: () => Promise<void>
   tokens: RunTokens
   // What its agents wait on a person for; denied once their Run is over (D107).
   approvals: Approvals
@@ -69,6 +72,10 @@ export interface EngineDeps {
   mcpUrl: string
   // What its heartbeat on the tracker says it is (D66).
   engineId: string
+  // The board it works (D155), named on each Run's token.
+  board: string
+  // Runs going on the engine's other boards: the limit is the whole machine's (D155).
+  othersLive?: () => Promise<number>
   log?: (message: string) => void
 }
 
@@ -108,14 +115,25 @@ export function createEngine(deps: EngineDeps): Engine {
     )
     const busy = new Set((await store.liveRuns()).map((r) => r.item))
     const gone: string[] = []
+    let asked = 0
+    const missing: string[] = []
     for (const ref of folders.filter((f) => !busy.has(f))) {
-      if (finished.has(ref)) gone.push(ref)
-      // Only a tracker saying it is not there: a failed request is not a deleted item.
-      else
-        await tracker.get(ref).catch((e: unknown) => {
-          if (e instanceof NotFound) gone.push(ref)
-        })
+      if (finished.has(ref)) {
+        gone.push(ref)
+        continue
+      }
+      asked++
+      // Only a tracker saying it is not there: a failed request is not a deleted item, and one
+      // that is another project's or type's now may be changed back (D153).
+      await tracker.get(ref).catch((e: unknown) => {
+        if (e instanceof NotFound && !e.foreign) missing.push(ref)
+      })
     }
+    // Every item asked about gone at once looks like the tracker lost sight of them, as Jira
+    // answers 404 to a token that can no longer browse the project, not like people deleting
+    // them all between two sweeps (D153).
+    if (asked < 2 || missing.length < asked) gone.push(...missing)
+    else log(`left ${missing.length} workspaces: the tracker says none of their items exist`)
     if (gone.length === 0) return
     const dirs = gone.map((ref) => join(deps.workspaceRoot, ref))
     await deps.repos?.release(dirs)
@@ -136,7 +154,7 @@ export function createEngine(deps: EngineDeps): Engine {
     named: ReturnType<typeof itemStatusNames>,
   ): Promise<{ done: Promise<void> }> {
     const runner = deps.runners()[rule.agent]
-    const token = tokens.issue(run.id, rule)
+    const token = tokens.issue(run.id, rule, deps.board)
     // The interval is read again each time: a fixed one outlives a shorter lease saved on the
     // General page, and the Run expires while its agent is still alive.
     let renew: NodeJS.Timeout
@@ -232,6 +250,12 @@ export function createEngine(deps: EngineDeps): Engine {
         // A station keyed to a status the tracker lacks would fail at the first move, so
         // nothing runs until the settings page maps it (D91).
         if (deps.flow.unmatched.length > 0) return
+        // A source that cannot be reached leaves the board as it is; the round goes on.
+        await deps
+          .syncSource?.()
+          .catch((e: unknown) =>
+            log(`syncing issues: ${e instanceof Error ? e.message : String(e)}`),
+          )
         const { workflow, rules, holdLabel } = deps.flow.current()
         const named = itemStatusNames(workflow)
         await recoverRuns({ tracker, store, clock, named }, rules)
@@ -253,7 +277,7 @@ export function createEngine(deps: EngineDeps): Engine {
         const blocked = deps.blockedAgents?.() ?? new Set<string>()
         const ready = rules.filter((r) => !blocked.has(r.agent))
         const claimed = await claimItems({ tracker: mine, store, named }, ready, {
-          maxConcurrentRuns: limits().maxConcurrentRuns,
+          maxConcurrentRuns: limits().maxConcurrentRuns - ((await deps.othersLive?.()) ?? 0),
           leaseSeconds: limits().leaseSeconds,
           workspaceRoot: deps.workspaceRoot,
           holdLabel,

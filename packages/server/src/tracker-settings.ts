@@ -3,6 +3,9 @@ import {
   clearHeartbeat,
   InvalidInput,
   saveInstance,
+  syncSource,
+  withSourcedItems,
+  itemStatusNames,
   unmatchedStatuses,
   withRanking,
   withSharedStatuses,
@@ -13,13 +16,19 @@ import {
   type OptionField,
   type OptionsForm,
   type PluginContext,
+  type SourcePort,
   type StorePort,
   type TrackerPort,
 } from '@tasuki/core'
 import type { LiveFlow } from './flow'
-import { pollDefaultFor, type LiveInstance } from './instance'
 import { offeredPlugins, type OfferedPlugin } from './plugin-catalog'
-import { loadTracker, loadTrackerForm, providesTracker } from './plugin-loader'
+import {
+  loadSource,
+  loadTracker,
+  loadTrackerForm,
+  providesSource,
+  providesTracker,
+} from './plugin-loader'
 import {
   checkRequired,
   getPath,
@@ -60,6 +69,9 @@ export interface LiveTracker {
   view(): Promise<TrackerView>
   // The official tracker plugins, installed or not (D146).
   plugins(): OfferedPlugin[]
+  // One round of bringing a source's issues in and closing the finished ones (D154); nothing
+  // when the board is on a tracker of its own.
+  sync(): Promise<void>
   // The form of any tracker plugin, for switching to it on the page.
   form(plugin: string): Promise<{ fields: OptionField[]; lookup: boolean }>
   choices(actor: Account, plugin: string, options: unknown): Promise<Record<string, OptionChoice[]>>
@@ -74,10 +86,13 @@ export interface LiveTracker {
 export interface TrackerDeps {
   store: StorePort
   flow: LiveFlow
-  instance: LiveInstance
   secrets: Secrets
   ctx: Omit<PluginContext, 'statuses'>
+  // The store's plugin, whose tracker holds the board when a source is picked (D154).
+  storePlugin: string
   engineId: string
+  // Told once the board moved to another tracker, whose poll default may differ.
+  switched?: () => void
   // An error message when another engine already runs the rules on this tracker (D66).
   otherEngine(tracker: TrackerPort): Promise<string | undefined>
 }
@@ -108,29 +123,54 @@ export async function readTrackerSettings(
   }
 }
 
+// What a saved choice runs on: the plugin's own tracker, or, for a source, the store plugin's
+// tracker with its options left blank (the built-in sqlite when the store has none) and the
+// issue read into each item brought in (D154).
+export async function openTracker(
+  settings: TrackerSettings,
+  deps: { configDir: string; ctx: PluginContext; store: StorePort; storePlugin: string },
+): Promise<{ tracker: TrackerPort; source?: SourcePort }> {
+  const { configDir, ctx, store, storePlugin } = deps
+  if (!(await providesSource(settings.plugin, configDir)))
+    return { tracker: await loadTracker(settings.plugin, settings.options, configDir, ctx) }
+  const source = await loadSource(settings.plugin, settings.options, configDir, ctx)
+  const local = (await providesTracker(storePlugin, configDir)) ? storePlugin : '@tasuki/sqlite'
+  const tracker = await loadTracker(local, {}, configDir, ctx)
+  return { tracker: withSourcedItems(tracker, source, store), source }
+}
+
 export async function createLiveTracker(
   deps: TrackerDeps,
   initial: { settings: TrackerSettings; version?: number },
 ): Promise<LiveTracker> {
-  const { store, flow, instance, secrets, ctx } = deps
-  const build = async (settings: TrackerSettings): Promise<TrackerPort> =>
-    withRanking(
-      withSharedStatuses(
-        withUnkeyedItems(
-          await loadTracker(settings.plugin, settings.options, ctx.configDir, {
-            ...ctx,
-            statuses: flow.statuses,
-          }),
+  const { store, flow, secrets, ctx } = deps
+  const build = async (
+    settings: TrackerSettings,
+  ): Promise<{ tracker: TrackerPort; source?: SourcePort }> => {
+    const opened = await openTracker(settings, {
+      configDir: ctx.configDir,
+      ctx: { ...ctx, statuses: flow.statuses },
+      store,
+      storePlugin: deps.storePlugin,
+    })
+    return {
+      ...opened,
+      tracker: withRanking(
+        withSharedStatuses(
+          withUnkeyedItems(opened.tracker, flow.statuses, () =>
+            unkeyedStation(flow.current().workflow.roles),
+          ),
+          store,
           flow.statuses,
-          () => unkeyedStation(flow.current().workflow.roles),
         ),
-        store,
-        flow.statuses,
       ),
-    )
+    }
+  }
   let settings = initial.settings
   let version = initial.version
-  let target = await build(settings)
+  const first = await build(settings)
+  let target = first.tracker
+  let source = first.source
   const port = new Proxy({} as TrackerPort, {
     get: (_, key) => {
       const v = target[key as keyof TrackerPort]
@@ -168,6 +208,15 @@ export async function createLiveTracker(
       }
     },
     plugins: () => offeredPlugins('tracker', ctx.configDir),
+    async sync() {
+      if (source === undefined) return
+      const { workflow } = flow.current()
+      await syncSource(
+        { tracker: port, store, source, named: itemStatusNames(workflow) },
+        workflow.roles,
+        workflow.statuses.map((s) => s.id).filter((id) => !flow.unmatched.includes(id)),
+      )
+    },
     async form(plugin) {
       const form = await formOf(plugin)
       return { fields: form?.fields ?? [], lookup: form?.choices !== undefined }
@@ -247,14 +296,14 @@ export async function createLiveTracker(
               : `empty the board before switching trackers; its items do not move over: ${refs}`,
           )
       }
-      let built: TrackerPort
+      let built: { tracker: TrackerPort; source?: SourcePort }
       try {
         built = await build(next)
       } catch (e) {
         throw new InvalidInput(e instanceof Error ? e.message : String(e))
       }
       if (retargets) {
-        const other = await deps.otherEngine(built)
+        const other = await deps.otherEngine(built.tracker)
         if (other !== undefined) throw new InvalidInput(other)
       }
       const saved = await saveInstance(store, 'tracker', actor, expected, {
@@ -262,13 +311,12 @@ export async function createLiveTracker(
         options: mapSecrets(next.options, secret, (v) => secrets.seal(v)),
       })
       const before = target
-      target = built
+      target = built.tracker
+      source = built.source
       settings = next
       version = saved.version
       if (retargets) await clearHeartbeat(before, deps.engineId).catch(() => {})
-      if (moves) {
-        instance.rebase(pollDefaultFor(next.plugin))
-      }
+      if (moves) deps.switched?.()
       flow.unmatched = await unmatchedStatuses(port, flow.current().statuses)
       return saved.version
     },

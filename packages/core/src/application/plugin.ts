@@ -1,6 +1,7 @@
 import type { AuthPort } from './ports/auth'
 import type { Clock } from './ports/clock'
 import type { RunnerPort } from './ports/runner'
+import type { SourcePort } from './ports/source'
 import type { StorePort } from './ports/store'
 import type { TrackerPort } from './ports/tracker'
 import type { StatusMap } from './status-map'
@@ -12,6 +13,10 @@ export interface PluginContext {
   // The folder the config file is in; relative paths in plugin options resolve against it.
   configDir: string
   dataDir: string
+  // The board a tracker or a source serves (D155). A tracker that keeps its own items keeps
+  // each board's apart: sqlite already does, its dataDir being the board's folder; one that
+  // borrows the store's database puts its tables beside the store's under a name of its own.
+  board?: string
   statuses: StatusMap
   // How git reaches a url that falls under an entry with an SSH key on the Repositories page
   // (D120): that entry's url, and the ssh command offering its key. Undefined, or no answer,
@@ -25,6 +30,12 @@ export type TrackerFactory = (
 ) => TrackerPort | Promise<TrackerPort>
 
 export type StoreFactory = (ctx: PluginContext, options: unknown) => StorePort | Promise<StorePort>
+
+// An issue source (D154): the board lives on the store's tracker, the issues come from here.
+export type SourceFactory = (
+  ctx: PluginContext,
+  options: unknown,
+) => SourcePort | Promise<SourcePort>
 
 export type RunnerFactory = (
   ctx: PluginContext,
@@ -105,8 +116,10 @@ export interface Plugin {
   store?: StoreFactory
   runner?: RunnerFactory
   auth?: AuthFactory
-  // How the settings page asks for each role's options; a role without one gets no form.
-  forms?: { tracker?: OptionsForm; runner?: OptionsForm; store?: OptionsForm }
+  source?: SourceFactory
+  // How the settings page asks for each role's options; a role without one gets no form. A
+  // source's is drawn on the Tracker page, where it is picked in a tracker's place.
+  forms?: { tracker?: OptionsForm; runner?: OptionsForm; store?: OptionsForm; source?: OptionsForm }
 }
 
 export function definePlugin(plugin: Plugin): Plugin {

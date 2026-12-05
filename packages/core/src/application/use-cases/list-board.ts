@@ -15,7 +15,7 @@ export interface BoardColumn {
   items: WorkUnit[]
 }
 
-export interface Board {
+export interface BoardView {
   columns: BoardColumn[]
   // Items an agent is working on right now.
   running: Ref[]
@@ -55,7 +55,7 @@ export async function listBoard(
   rules: readonly Rule[],
   holdLabel: string,
   filter?: BoardFilter,
-): Promise<Board> {
+): Promise<BoardView> {
   const { assignee } = tracker
   const [all, tasks] = await Promise.all([
     tracker.list(
@@ -94,7 +94,7 @@ export async function listBoard(
     outcomes: station.outcomes,
     items: items.filter((i) => i.status === station.id && !hidden(i)),
   }))
-  const counts: Board['tasks'] = {}
+  const counts: BoardView['tasks'] = {}
   for (const t of tasks) {
     if (t.parent === undefined) continue
     const count = (counts[t.parent] ??= { done: 0, total: 0 })
@@ -111,7 +111,7 @@ export async function listBoard(
     const at = statusOf.get(r.item)
     return rule === undefined || at === rule.watch || at === runningStatus(rule)
   })
-  const failed: Board['failed'] = {}
+  const failed: BoardView['failed'] = {}
   // A person moving it on, or the next Run, puts it behind them.
   for (const run of [...failedRuns, ...gaveUp])
     if (run.to !== undefined && statusOf.get(run.target) === run.to)

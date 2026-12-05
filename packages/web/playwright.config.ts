@@ -1,6 +1,6 @@
 import { defineConfig, type PlaywrightTestConfig } from '@playwright/test'
 import { DEFAULT_WORKFLOW } from '@tasuki/core'
-import { existsSync, mkdtempSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, symlinkSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 
@@ -21,6 +21,16 @@ const jiraVars = [
 ]
 // Only from `pnpm e2e:jira` (D145): the jira project empties the Jira test project first.
 const withJira = process.env['TASUKI_TEST_JIRA'] === '1' && jiraVars.every((v) => process.env[v])
+
+// Only from `pnpm e2e:github` and `pnpm e2e:gitlab` (D154): each project closes every open
+// issue in its test repo or project first, as the jira one empties its project.
+const withGitHub =
+  process.env['TASUKI_TEST_GITHUB'] === '1' &&
+  ['GITHUB_TOKEN', 'GITHUB_TEST_REPO'].every((v) => process.env[v])
+const withGitLab =
+  process.env['TASUKI_TEST_GITLAB'] === '1' &&
+  ['GITLAB_TOKEN', 'GITLAB_TEST_PROJECT'].every((v) => process.env[v])
+const gitlabUrl = process.env['GITLAB_URL'] ?? 'https://gitlab.com'
 
 // Workers load this file again; reuse the folder the main process made.
 process.env['TASUKI_E2E_DIR'] ??= mkdtempSync(join(tmpdir(), 'tasuki-e2e-'))
@@ -74,6 +84,75 @@ if (
   await emptyJiraProject()
 }
 
+// Every open issue in the test repo comes onto the board, so a run starts with none.
+async function closeGitHubIssues(): Promise<void> {
+  const headers = {
+    Authorization: `Bearer ${process.env['GITHUB_TOKEN']}`,
+    Accept: 'application/vnd.github+json',
+  }
+  const repo = process.env['GITHUB_TEST_REPO']
+  for (;;) {
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues?state=open&per_page=100`, {
+      headers,
+    })
+    if (!res.ok) throw new Error(`closing the GitHub test issues: list ${res.status}`)
+    const open = ((await res.json()) as { number: number; pull_request?: unknown }[]).filter(
+      (i) => i.pull_request === undefined,
+    )
+    if (open.length === 0) return
+    for (const i of open) {
+      const closed = await fetch(`https://api.github.com/repos/${repo}/issues/${i.number}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ state: 'closed', state_reason: 'not_planned' }),
+      })
+      if (!closed.ok)
+        throw new Error(`closing the GitHub test issues: #${i.number} ${closed.status}`)
+    }
+    // The list lags the closes by a few seconds (D154).
+    await new Promise((r) => setTimeout(r, 6000))
+  }
+}
+if (
+  withGitHub &&
+  (picked.length === 0 || picked.includes('github')) &&
+  process.env['TASUKI_E2E_GITHUB_CLOSED'] === undefined
+) {
+  process.env['TASUKI_E2E_GITHUB_CLOSED'] = '1'
+  await closeGitHubIssues()
+}
+
+async function closeGitLabIssues(): Promise<void> {
+  const at = `${gitlabUrl}/api/v4/projects/${encodeURIComponent(String(process.env['GITLAB_TEST_PROJECT']))}/issues`
+  const headers = {
+    Authorization: `Bearer ${process.env['GITLAB_TOKEN']}`,
+    'Content-Type': 'application/json',
+  }
+  for (;;) {
+    const res = await fetch(`${at}?state=opened&per_page=100`, { headers })
+    if (!res.ok) throw new Error(`closing the GitLab test issues: list ${res.status}`)
+    const open = (await res.json()) as { iid: number }[]
+    if (open.length === 0) return
+    for (const i of open) {
+      const closed = await fetch(`${at}/${i.iid}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ state_event: 'close' }),
+      })
+      if (!closed.ok) throw new Error(`closing the GitLab test issues: #${i.iid} ${closed.status}`)
+    }
+    await new Promise((r) => setTimeout(r, 6000))
+  }
+}
+if (
+  withGitLab &&
+  (picked.length === 0 || picked.includes('gitlab')) &&
+  process.env['TASUKI_E2E_GITLAB_CLOSED'] === undefined
+) {
+  process.env['TASUKI_E2E_GITLAB_CLOSED'] = '1'
+  await closeGitLabIssues()
+}
+
 // The poll interval and the agents are instance settings, saved by flow.setup.ts (D105,
 // D107). The fake runner is on no page's list, so it is saved through the API.
 const agents = { fake: { plugin: '@tasuki/fake-runner', options: { seconds: 10 } } }
@@ -107,7 +186,7 @@ const rules = [
     outcomes: { succeeded: 'in-review', changes: 'in-progress' },
   },
   // M2 (S13): the engine runs each task on its own, at a station of its own so execute keeps
-  // in-progress. KAN has no such status, so the Jira flow leaves it out.
+  // in-progress. KAN has a Parallel status for it (D102).
   {
     id: 'dispatch',
     watch: 'parallel',
@@ -191,12 +270,66 @@ const trackers = [
           },
           flow: {
             workflow: jiraWorkflow(),
-            rules: rules.filter((r) => r.dispatch !== true),
+            rules,
           },
         },
       ]
     : []),
 ]
+
+// Issues from GitHub and GitLab (D154): an engine and a spec of their own, the board tests
+// make cards of their own.
+const sourceFlow = {
+  workflow: { statuses: DEFAULT_WORKFLOW.statuses, roles: DEFAULT_WORKFLOW.roles },
+  rules: rules.filter((r) => r.id === 'split'),
+}
+const sources = [
+  ...(withGitHub
+    ? [
+        {
+          name: 'github',
+          api: 8793,
+          web: 5184,
+          config: {},
+          testMatch: 'issues.spec.ts',
+          tracker: {
+            plugin: '@tasuki/github',
+            options: { repo: process.env['GITHUB_TEST_REPO'], token: process.env['GITHUB_TOKEN'] },
+          },
+          flow: sourceFlow,
+        },
+      ]
+    : []),
+  ...(withGitLab
+    ? [
+        {
+          name: 'gitlab',
+          api: 8794,
+          web: 5185,
+          config: {},
+          testMatch: 'issues.spec.ts',
+          tracker: {
+            plugin: '@tasuki/gitlab',
+            options: {
+              baseUrl: gitlabUrl,
+              project: process.env['GITLAB_TEST_PROJECT'],
+              token: process.env['GITLAB_TOKEN'],
+            },
+          },
+          flow: sourceFlow,
+        },
+      ]
+    : []),
+]
+
+// Official plugins are not CLI dependencies (D146): installed next to the configs, where
+// `tasuki plugin add` would put them.
+for (const { name } of sources) {
+  const at = join(dir, 'node_modules/@tasuki', name)
+  if (existsSync(at)) continue
+  mkdirSync(join(dir, 'node_modules/@tasuki'), { recursive: true })
+  symlinkSync(join(repoRoot, 'packages', name), at)
+}
 
 // Signing in on its own engine (S9, D89): the board tests run with nobody signing in. It
 // starts from an empty store, so the setup token is in its data folder.
@@ -225,9 +358,10 @@ const signInHttp = {
 }
 process.env['TASUKI_E2E_AUTH_HTTP_DATA'] = join(dir, signInHttp.name)
 
-const SIGN_IN_SPECS = ['sign-in.spec.ts', 'sign-in-http.spec.ts']
+const SIGN_IN_SPECS = ['sign-in.spec.ts', 'sign-in-http.spec.ts', 'issues.spec.ts']
 const engines = [
   ...trackers.map((t) => ({ ...t, testIgnore: SIGN_IN_SPECS })),
+  ...sources,
   ...[signIn, signInHttp].filter((e) => picked.length === 0 || picked.includes(e.name)),
 ]
 const services =
@@ -247,7 +381,7 @@ const config: PlaywrightTestConfig = defineConfig({
   reporter: process.env['CI'] ? 'github' : 'list',
   projects: [
     // Each tracker's engine starts on the default flow; this saves the one its tests need.
-    ...trackers.map((t) => ({
+    ...[...trackers, ...sources].map((t) => ({
       name: `${t.name}-flow`,
       testMatch: 'flow.setup.ts',
       use: { baseURL: `http://localhost:${t.web}` },
@@ -259,6 +393,12 @@ const config: PlaywrightTestConfig = defineConfig({
       ...('testMatch' in t
         ? { testMatch: t.testMatch }
         : { testIgnore: SIGN_IN_SPECS, dependencies: [`${t.name}-flow`] }),
+    })),
+    ...sources.map((t) => ({
+      name: t.name,
+      use: { baseURL: `http://localhost:${t.web}`, browserName: 'chromium' as const },
+      testMatch: t.testMatch,
+      dependencies: [`${t.name}-flow`],
     })),
   ],
   webServer: [

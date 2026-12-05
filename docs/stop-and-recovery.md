@@ -25,9 +25,13 @@
 
 - item 帶有 `hold`，或
 - item 目前的 status 不是這個 Run 預期的（有 claim status 時是 claim status，沒有時是 watch status）
-- `dispatch` 的 task Run：那張 task 已經不是 `in-progress`，或它的 item 符合上面兩條
+- item 被改指派給 engine 接的人以外的人（D133）
+- item 不在 tracker 看得到的範圍裡了，例如 Jira 被移出進行中的 sprint。沒有 sprint 在跑的時候不算：sprint 剛結束、下一個還沒開始，不是人把卡拿掉（D153）
+- `dispatch` 的 task Run：那張 task 已經不是 `in-progress`，或它的 item 符合上面幾條
 
-符合任一個就 `requestCancel(soft, by)`，`by` 是 `hold` 或 `moved`。Stop 是 `requestCancel(hard, by = 'stop')`。一個 Run 只記第一次的時間。之後的 hard 會把 soft 升級，原因也換成 hard 的那個，因為是它把 Run 停掉的；反過來不會（D73）。
+符合任一個就 `requestCancel(soft, by)`，`by` 是 `hold` 或 `moved`。
+
+item 或 task 在 tracker 上不見了（刪掉、改成不收的類型、搬到別的 project，tracker 回 `NotFound`）就 `requestCancel(hard, 'moved')`。agent 之後每次寫入都會失敗，而它活著的時候 lease 會一直續，等不到復原。結束時的 system comment 寫不進去就不寫（D153）。Stop 是 `requestCancel(hard, by = 'stop')`。一個 Run 只記第一次的時間。之後的 hard 會把 soft 升級，原因也換成 hard 的那個，因為是它把 Run 停掉的；反過來不會（D73）。
 
 另外有一個全域的 pause，見下。
 

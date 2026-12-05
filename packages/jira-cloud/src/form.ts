@@ -42,6 +42,14 @@ async function lookUp(options: unknown): Promise<Record<string, OptionChoice[]>>
       await get(`/user/assignable/search?project=${encodeURIComponent(project)}&maxResults=1000`)
     ).json()) as { accountId: string; displayName: string; accountType: string }[]
   ).filter((u) => u.accountType === 'atlassian')
+  // Paragraph fields: rich text, as Description is, so they read back the same way (D153).
+  const paragraphs = (
+    (await (await get('/field')).json()) as {
+      id: string
+      name: string
+      schema?: { custom?: string }
+    }[]
+  ).filter((f) => f.schema?.custom === 'com.atlassian.jira.plugin.system.customfieldtypes:textarea')
   // A site that has Blocks means it; only one that renamed it picks among the rest (D129).
   const blocks = links.filter((l) => l.name === 'Blocks')
   return {
@@ -52,6 +60,7 @@ async function lookUp(options: unknown): Promise<Record<string, OptionChoice[]>>
     'issueTypes.task': types.filter((t) => t.subtask).map(choice),
     dependencyLinkType: (blocks.length > 0 ? blocks : links).map(choice),
     assignee: people.map((u) => ({ value: u.accountId, label: u.displayName })),
+    paragraphFields: paragraphs.map(choice),
   }
 }
 
@@ -96,6 +105,13 @@ export const JIRA_FORM: OptionsForm = {
       placeholder: "Everyone's items",
       description:
         'The engine takes only their items. Whose cards the board shows is picked on the board.',
+    },
+    {
+      key: 'paragraphFields',
+      label: 'More text fields to read',
+      type: 'select',
+      multiple: true,
+      description: 'Shown under the description and handed to agents with it. Edited in Jira only.',
     },
   ],
   choices: lookUp,

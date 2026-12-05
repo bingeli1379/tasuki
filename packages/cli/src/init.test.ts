@@ -106,7 +106,7 @@ describe('tasuki init', () => {
     scripted([home, 'none', '8787', 'codex'])
     await init()
     const db = new DatabaseSync(join(home, 'store.db'))
-    const row = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").get() as {
+    const row = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow@main'").get() as {
       value: string
     }
     const flow = JSON.parse(row.value) as { rules: { id: string; agent: string }[] }
@@ -140,7 +140,7 @@ describe('tasuki init', () => {
     expect(readFileSync(join(home, '.env'), 'utf8')).toBe('X=1\n')
     expect(readFileSync(join(home, 'secret.key'), 'utf8')).toBe('k')
     const db = new DatabaseSync(join(home, 'store.db'))
-    const rows = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").all() as {
+    const rows = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow@main'").all() as {
       value: string
     }[]
     db.close()
@@ -176,7 +176,7 @@ describe('tasuki init', () => {
     expect(readFileSync(configFileIn(home), 'utf8')).toContain('"port": 9000')
     expect(existsSync(join(home, 'repos', 'web.git'))).toBe(true)
     const db = new DatabaseSync(join(home, 'store.db'))
-    const rows = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow'").all() as {
+    const rows = db.prepare("SELECT value FROM settings_version WHERE doc = 'flow@main'").all() as {
       value: string
     }[]
     db.close()

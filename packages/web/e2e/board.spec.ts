@@ -6,21 +6,27 @@ const created: string[] = []
 // for the board request itself: on Jira it takes about a second, one search per column.
 const reloadUntilVisible = async (page: Page, card: Locator): Promise<void> => {
   await expect(async () => {
-    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    await Promise.all([page.waitForResponse('**/api/boards/*/board'), page.reload()])
     await expect(card).toBeVisible({ timeout: 1_000 })
   }).toPass({ timeout: 20_000 })
 }
 
+// A whole run leaves some thirty items on KAN, the dispatch one with its tasks: one at a time
+// they took longer than the hook's 30 seconds, so they go a few at once, with time to spare.
 test.afterAll(async () => {
   if (test.info().project.name !== 'jira') return
+  test.setTimeout(120_000)
   const { JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN } = process.env
   const auth = Buffer.from(`${JIRA_EMAIL}:${JIRA_API_TOKEN}`).toString('base64')
-  for (const ref of created) {
-    await fetch(`${JIRA_BASE_URL}/rest/api/3/issue/${ref}?deleteSubtasks=true`, {
-      method: 'DELETE',
-      headers: { Authorization: `Basic ${auth}` },
-    })
+  const left = [...created]
+  const remove = async (): Promise<void> => {
+    for (let ref = left.shift(); ref !== undefined; ref = left.shift())
+      await fetch(`${JIRA_BASE_URL}/rest/api/3/issue/${ref}?deleteSubtasks=true`, {
+        method: 'DELETE',
+        headers: { Authorization: `Basic ${auth}` },
+      })
   }
+  await Promise.all([remove(), remove(), remove(), remove()])
 })
 
 // A test that times out has lost its own request context by the time its finally runs, and
@@ -64,7 +70,7 @@ test('a new item shows up in To Do and is still there after a reload', async ({
   const ref = (await card.getByText(/^[A-Z][A-Z0-9]*-\d+$/).textContent()) ?? ''
   expect(ref).not.toBe('')
   created.push(ref)
-  const stored = (await (await request.get(`/api/items/${ref}`)).json()) as {
+  const stored = (await (await request.get(`/api/boards/main/items/${ref}`)).json()) as {
     item: { body: string }
   }
   expect(stored.item.body).toBe('first line\nsecond line **loud**')
@@ -73,7 +79,7 @@ test('a new item shows up in To Do and is still there after a reload', async ({
 })
 
 const createThroughApi = async (request: APIRequestContext, title: string): Promise<string> => {
-  const res = await request.post('/api/items', { data: { title, body: '' } })
+  const res = await request.post('/api/boards/main/items', { data: { title, body: '' } })
   expect(res.ok()).toBe(true)
   const { ref } = (await res.json()) as { ref: string }
   created.push(ref)
@@ -111,7 +117,7 @@ test('a card moved to a column goes to its bottom, and a drag inside one reorder
   for (const title of [x, y, z]) refs[title] = await createThroughApi(request, title)
   // Created x, y, z: moved y, then x, then z, they line up in the order they arrived.
   for (const title of [y, x, z]) {
-    const res = await request.post(`/api/items/${refs[title]}/transition`, {
+    const res = await request.post(`/api/boards/main/items/${refs[title]}/transition`, {
       data: { from: 'to-do', to: 'refining' },
     })
     expect(res.ok()).toBe(true)
@@ -125,7 +131,7 @@ test('a card moved to a column goes to its bottom, and a drag inside one reorder
         .evaluateAll((cards) => cards.map((c) => c.getAttribute('aria-label') ?? ''))
     ).filter((t) => [x, y, z].includes(t))
   await expect(async () => {
-    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    await Promise.all([page.waitForResponse('**/api/boards/*/board'), page.reload()])
     expect(await order()).toEqual([y, x, z])
   }).toPass({ timeout: 20_000 })
 
@@ -135,7 +141,7 @@ test('a card moved to a column goes to its bottom, and a drag inside one reorder
     .dragTo(refining.getByRole('article', { name: y }), { targetPosition: { x: 40, y: 8 } })
   await expect.poll(order).toEqual([z, y, x])
   await expect(async () => {
-    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    await Promise.all([page.waitForResponse('**/api/boards/*/board'), page.reload()])
     expect(await order()).toEqual([z, y, x])
   }).toPass({ timeout: 20_000 })
 })
@@ -143,7 +149,7 @@ test('a card moved to a column goes to its bottom, and a drag inside one reorder
 test('a code block in a body copies with one click', async ({ page, request, context }) => {
   await context.grantPermissions(['clipboard-read', 'clipboard-write'])
   const title = `e2e copy ${Date.now()}`
-  const res = await request.post('/api/items', {
+  const res = await request.post('/api/boards/main/items', {
     data: { title, body: 'Run this:\n\n```sh\npnpm dev --filter web\n```' },
   })
   const { ref } = (await res.json()) as { ref: string }
@@ -219,7 +225,7 @@ test('moving an item someone else already moved says where it went', async ({ pa
   await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 
   // Someone else moves it while this page still shows it in To Do.
-  const behind = await request.post(`/api/items/${ref}/transition`, {
+  const behind = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'needs-answers' },
   })
   expect(behind.ok()).toBe(true)
@@ -251,7 +257,7 @@ test('a status added in the config is a column, marked by who handles it, with i
 }) => {
   const title = `e2e triage ${Date.now()}`
   const ref = await createThroughApi(request, title)
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'triage' },
   })
   expect(moved.ok()).toBe(true)
@@ -271,7 +277,7 @@ test('a status added in the config is a column, marked by who handles it, with i
   await detail.getByRole('button', { name: '→ Ready to Split' }).click()
   await expect(detail).toBeHidden()
   // The split rule picks it up from there.
-  const stored = (await (await request.get(`/api/items/${ref}`)).json()) as {
+  const stored = (await (await request.get(`/api/boards/main/items/${ref}`)).json()) as {
     item: { status: string }
   }
   expect(['ready-to-split', 'splitting', 'split-review']).toContain(stored.item.status)
@@ -298,7 +304,7 @@ test('a card moved behind an open dialog does not fly over it', async ({ page, r
   await toDo.getByRole('button', { name: open, exact: true }).click()
   await expect(page.getByRole('dialog')).toBeVisible()
 
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'triage' },
   })
   expect(moved.ok()).toBe(true)
@@ -320,7 +326,7 @@ test('an AI review station sends the item where the outcome the agent picked goe
   const changes = `${approved} [fake:changes]`
   const refs = [await createThroughApi(request, approved), await createThroughApi(request, changes)]
   for (const ref of refs) {
-    const moved = await request.post(`/api/items/${ref}/transition`, {
+    const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
       data: { from: 'to-do', to: 'ai-review' },
     })
     expect(moved.ok()).toBe(true)
@@ -351,7 +357,7 @@ test('an AI review station sends the item where the outcome the agent picked goe
   // The other one went the other way. Rule execute picks it up from there and sends it on,
   // so the Run is what says where it went.
   await expect(async () => {
-    const detail = (await (await request.get(`/api/items/${refs[1]}`)).json()) as {
+    const detail = (await (await request.get(`/api/boards/main/items/${refs[1]}`)).json()) as {
       runs: { rule: string; outcome?: string; from?: string; to?: string }[]
     }
     expect(detail.runs.find((r) => r.rule === 'ai-review')).toMatchObject({
@@ -571,7 +577,7 @@ test('tasks are fixed by hand in split review, and a task done by hand counts', 
   test.setTimeout(180_000)
   const title = `e2e fix tasks ${Date.now()}`
   const ref = await createThroughApi(request, title)
-  const move = await request.post(`/api/items/${ref}/transition`, {
+  const move = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(move.ok()).toBe(true)
@@ -636,7 +642,7 @@ test('a blocked item carries on once its manual task is done, and finished work 
   test.setTimeout(300_000)
   const title = `e2e rework ${Date.now()} [fake:manual]`
   const ref = await createThroughApi(request, title)
-  const move = await request.post(`/api/items/${ref}/transition`, {
+  const move = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(move.ok()).toBe(true)
@@ -694,11 +700,10 @@ test('a dispatch rule runs each task on its own, and Stop on a task ends only th
   page,
   request,
 }) => {
-  test.skip(test.info().project.name === 'jira', 'KAN has no status for the dispatch station')
   test.setTimeout(180_000)
   const title = `e2e dispatch ${Date.now()}`
   const ref = await createThroughApi(request, title)
-  const split = await request.post(`/api/items/${ref}/transition`, {
+  const split = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(split.ok()).toBe(true)
@@ -724,7 +729,7 @@ test('a dispatch rule runs each task on its own, and Stop on a task ends only th
   await dialog.getByRole('button', { name: 'Close' }).click()
   await expect(dialog).toBeHidden()
 
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'split-review', to: 'parallel' },
   })
   expect(moved.ok()).toBe(true)
@@ -766,7 +771,7 @@ test('Stop ends a running agent and holds the item; released, it starts over', a
   test.setTimeout(180_000)
   const title = `e2e stop ${Date.now()} [fake:hang]`
   const ref = await createThroughApi(request, title)
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(moved.ok()).toBe(true)
@@ -806,7 +811,7 @@ test('Stop ends a running agent and holds the item; released, it starts over', a
   await expect(card.getByText('Running')).toBeVisible({ timeout: 60_000 })
 
   // Leaves no hanging agent behind for the tests after this one.
-  expect((await request.post(`/api/items/${ref}/stop`)).ok()).toBe(true)
+  expect((await request.post(`/api/boards/main/items/${ref}/stop`)).ok()).toBe(true)
 })
 
 // Last: the pause holds back every test on this engine.
@@ -823,7 +828,7 @@ test('a paused engine starts nothing; resumed, it picks the waiting item up', as
 
   const title = `e2e pause ${Date.now()}`
   const ref = await createThroughApi(request, title)
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(moved.ok()).toBe(true)
@@ -851,7 +856,7 @@ test('an item a failed Run moved is marked until a person moves it on', async ({
   test.setTimeout(180_000)
   const title = `e2e fails [fake:failed] ${Date.now()}`
   const ref = await createThroughApi(request, title)
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(moved.ok()).toBe(true)
@@ -888,7 +893,7 @@ test('an agent that asked carries on once a person answers on the item (D122)', 
   test.setTimeout(180_000)
   const title = `e2e asks [fake:needs_input] ${Date.now()}`
   const ref = await createThroughApi(request, title)
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'ready-to-split' },
   })
   expect(moved.ok()).toBe(true)
@@ -928,7 +933,7 @@ test('a call the agent asks about lights the card, and Approve or Deny on the it
   const denied = `e2e deny ${Date.now()} [fake:ask]`
   for (const title of [approved, denied]) {
     const ref = await createThroughApi(request, title)
-    const moved = await request.post(`/api/items/${ref}/transition`, {
+    const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
       data: { from: 'to-do', to: 'ready-to-split' },
     })
     expect(moved.ok()).toBe(true)
@@ -974,7 +979,7 @@ test('clearing Done takes its cards off the board, and Show brings them back (D1
 }) => {
   const title = `e2e clear ${Date.now()}`
   const ref = await createThroughApi(request, title)
-  const moved = await request.post(`/api/items/${ref}/transition`, {
+  const moved = await request.post(`/api/boards/main/items/${ref}/transition`, {
     data: { from: 'to-do', to: 'done' },
   })
   expect(moved.ok()).toBe(true)
@@ -987,13 +992,13 @@ test('clearing Done takes its cards off the board, and Show brings them back (D1
     await expect(done.getByRole('article', { name: title })).toHaveCount(0)
     await expect(done.getByText(/\d+ cleared/)).toBeVisible()
     // Cleared for everyone, so it stays off after a reload.
-    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    await Promise.all([page.waitForResponse('**/api/boards/*/board'), page.reload()])
     await expect(done.getByRole('article', { name: title })).toHaveCount(0)
 
     await done.getByRole('button', { name: 'Show' }).click()
     await expect(done.getByRole('article', { name: title })).toBeVisible()
     await expect(done.getByText(/\d+ cleared/)).toHaveCount(0)
   } finally {
-    await request.post('/api/board/clear-done', { data: { show: true } })
+    await request.post('/api/boards/main/board/clear-done', { data: { show: true } })
   }
 })

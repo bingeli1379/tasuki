@@ -195,7 +195,10 @@ export async function finishTaskRun(
     ]
     for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
     if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
-    await engineSays(tracker, run.target, lines.join('\n'))
+    // Stopped because the task or its item is gone: there is nothing left to write on (D153).
+    await engineSays(tracker, run.target, lines.join('\n')).catch((e: unknown) => {
+      if (!(e instanceof NotFound)) throw e
+    })
     return 'cancelled'
   }
   const { outcome, reason } = outcomeOf(run.verdict, exit)

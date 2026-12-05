@@ -96,8 +96,14 @@ export interface TrackerPort {
   // Every unit in any of the statuses, in one query: Jira rate-limits per call. Items come in
   // rank order, a new one last (D115).
   list(kind: Kind, statuses: readonly string[]): Promise<WorkUnit[]>
-  // Throws NotFound when the tracker has no such unit.
+  // Throws NotFound when the tracker has no such unit, with `foreign` set when it has one that
+  // is not tasuki's (another project, a type tasuki does not take).
   get(ref: Ref): Promise<WorkUnit>
+  // Whether the item is among those list would show, for a tracker that shows only part of
+  // what get reaches, as Jira only the sprints under way (D140). While no part is under way,
+  // every item counts: a sprint just ended is not a person taking the item off. Left out by a
+  // tracker whose list shows everything get reaches.
+  inScope?(item: Ref): Promise<boolean>
   // The item's tasks, oldest first. Unlike list, sees a task the moment it is created: a
   // verdict is checked against it right after the agent made it.
   children(item: Ref): Promise<WorkUnit[]>

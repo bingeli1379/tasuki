@@ -8,7 +8,7 @@ import {
   TASK_STATUSES,
 } from '@tasuki/core'
 import { computed, ref, watch } from 'vue'
-import { ApiError, call, messageOf, sendJson } from '../api'
+import { ApiError, call, currentBoard, messageOf, sendJson, type Board } from '../api'
 import PromptInput from './PromptInput.vue'
 
 const open = defineModel<boolean>('open', { required: true })
@@ -140,7 +140,19 @@ const rules = ref<RuleDraft[]>([])
 const newOutcome = ref<Record<number, string>>({})
 const toast = useToast()
 // W4b: the saves so far, newest first, shown instead of the form while looked at.
-const view = ref<'form' | 'history'>('form')
+const view = ref<'form' | 'history' | 'apply'>('form')
+// D155: the other boards this person sees, and what differs from the one picked.
+interface FlowPick {
+  id: string
+  text: string
+  details: { text: string }[]
+}
+const otherBoards = ref<Board[]>([])
+const from = ref<Board>()
+const picks = ref<FlowPick[]>()
+const chosen = ref<string[]>([])
+// The board whose parts are in the form, until it is saved or the form reloaded.
+const takenFrom = ref<string>()
 const history = ref<SavedVersion[]>()
 // The version put back in the form, until it is saved or the form reloaded.
 const restored = ref<number>()
@@ -237,6 +249,10 @@ async function load(): Promise<void> {
     loaded.value = res
     fromFlow(res)
     restored.value = undefined
+    takenFrom.value = undefined
+    otherBoards.value = (await call<{ boards: Board[] }>('/api/boards')).boards.filter(
+      (b) => b.id !== currentBoard(),
+    )
     error.value = ''
   } catch (e) {
     error.value = messageOf(e)
@@ -269,6 +285,39 @@ async function showHistory(): Promise<void> {
     history.value = (await call<{ versions: SavedVersion[] }>('/api/flow/history')).versions
   } catch (e) {
     view.value = 'form'
+    toast.add({ title: messageOf(e), color: 'error' })
+  }
+}
+
+// Against what is in the form now, so a part already taken shows as no difference.
+async function compare(board: Board): Promise<void> {
+  from.value = board
+  picks.value = undefined
+  try {
+    picks.value = (
+      await call<{ picks: FlowPick[] }>(
+        '/api/flow/compare',
+        sendJson('POST', { from: board.id, flow: toFlow() }),
+      )
+    ).picks
+    chosen.value = picks.value.map((p) => p.id)
+  } catch (e) {
+    toast.add({ title: messageOf(e), color: 'error' })
+  }
+}
+
+// Into the form only, as a restored version is: saving it is an ordinary save.
+async function take(): Promise<void> {
+  if (!loaded.value || from.value === undefined) return
+  try {
+    const res = await call<{ flow: FlowResponse['flow'] }>(
+      '/api/flow/apply',
+      sendJson('POST', { from: from.value.id, flow: toFlow(), picks: chosen.value }),
+    )
+    fromFlow({ ...loaded.value, flow: res.flow })
+    takenFrom.value = from.value.name
+    view.value = 'form'
+  } catch (e) {
     toast.add({ title: messageOf(e), color: 'error' })
   }
 }
@@ -614,7 +663,61 @@ function dropOutcome(rule: RuleDraft, name: string): void {
           </li>
         </ul>
       </section>
+      <section
+        v-else-if="view === 'apply'"
+        aria-label="From another board"
+        class="flex flex-col gap-3"
+      >
+        <p class="text-sm text-muted">
+          Take parts of another board's workflow into the form. Tracker statuses stay this board's
+          own; a status new here is mapped to none until you pick one.
+        </p>
+        <span class="flex flex-wrap gap-2">
+          <UButton
+            v-for="b in otherBoards"
+            :key="b.id"
+            :label="b.name"
+            :variant="from?.id === b.id ? 'solid' : 'outline'"
+            color="neutral"
+            @click="compare(b)"
+          />
+        </span>
+        <p v-if="from && !picks" class="flex items-center gap-2 text-sm text-muted">
+          <UIcon name="i-lucide-loader-circle" class="size-4 animate-spin" />
+          Comparing with {{ from.name }}…
+        </p>
+        <p v-else-if="picks && picks.length === 0" class="text-sm text-muted">
+          Nothing differs from {{ from?.name }}.
+        </p>
+        <UCheckboxGroup
+          v-else-if="picks"
+          v-model="chosen"
+          :items="
+            picks.map((p) => ({
+              value: p.id,
+              label: p.text,
+              description: p.details.map((d) => d.text).join(' · '),
+            }))
+          "
+          :legend="`What to take from ${from?.name}`"
+        />
+        <UButton
+          v-if="picks && picks.length > 0"
+          label="Put in the form"
+          class="self-start"
+          :disabled="chosen.length === 0"
+          @click="take"
+        />
+      </section>
       <div v-else-if="loaded" class="flex flex-col gap-8">
+        <UAlert
+          v-if="takenFrom !== undefined"
+          color="info"
+          variant="subtle"
+          icon="i-lucide-copy"
+          :title="`Parts of ${takenFrom} are in the form`"
+          description="Save to use them on this board."
+        />
         <UAlert
           v-if="restored !== undefined"
           color="info"
@@ -1019,6 +1122,15 @@ function dropOutcome(rule: RuleDraft, name: string): void {
           @click="showHistory"
         />
         <UButton
+          v-if="view === 'form' && otherBoards.length > 0"
+          label="From another board"
+          icon="i-lucide-copy"
+          color="neutral"
+          variant="ghost"
+          :disabled="!loaded"
+          @click="((view = 'apply'), (from = undefined), (picks = undefined))"
+        />
+        <UButton
           v-else
           label="Back to the form"
           icon="i-lucide-arrow-left"
@@ -1031,7 +1143,7 @@ function dropOutcome(rule: RuleDraft, name: string): void {
           <UButton
             label="Save"
             :loading="saving"
-            :disabled="!loaded || clashes || view === 'history'"
+            :disabled="!loaded || clashes || view !== 'form'"
             @click="save"
           />
         </span>

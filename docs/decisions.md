@@ -507,6 +507,7 @@
 - 現在的狀態：S10 之前沒有任何偵測。同時開 `pnpm dev` 跟 Jira E2E 就會撞到，跑 Jira E2E 前要先關掉 dev。
 - 重新檢視：engine 自己掛掉的停機時間變得不能接受時（目前靠 lease 復原，重開就接回去）；有人需要多個 engine 分工時。
 
+- 2026-12-05 補記（D155）：一個 engine 帶好幾個版子之後，擋的單位是版子：同一個 tracker project 只能被一個版子接。心跳的 engineId 是「主機名:data dir#版子 id」，同一個 engine 的兩個版子接同一個 project 也會互擋。
 ## D67 engine 與它派出的 agent 移動東西都要留原因
 - 決定：
   - 非人的移動，也就是 engine 與 engine 派出的 agent 造成的 item 或 task status 改變，一律在被移動的那張留一則 `system` comment 寫原因。人移動的不用，透過使用者 MCP 叫 AI 移動也算人（D57），`move_item` 不加 reason。
@@ -1032,6 +1033,11 @@
   - 讀檔時 `dispatch` 規則不收 `claim` 與自己宣告的結果，設定頁選 Dispatch 時也不顯示這兩樣。doctor 第 8 條多列 dispatch 會走的 task 轉移。
   - fake runner 在 dispatch 時從 task 自己的標題讀 `[fake:...]`，只回報，不碰 task。
 - 實測：`pnpm test` 490 條、`pnpm check` 沒有錯誤。engine 的整合測試多 8 條：沒有互相等待的 task 一起跑、其餘照順序、全 done 送 `in-review`；`needs_input` 轉 manual、item 進 `blocked`、人做完後接回；失敗兩次後第三輪轉 manual；Stop 只停那一張；人移走 task 或 item 時 soft cancel，而且 split 規則在 task 的 agent 還在時不認領；hold 停掉所有 task 的 agent；lease 過期送回 `to-do` 再跑 attempt 2；worker 只有讀與留言的 tool。E2E 的 sqlite 18 條過，多的一條是 `parallel` 站：在 split-review 把一張 task 改名成 `[fake:hang]`、送到 `parallel`、在 task 詳情按 Stop、標成 done，另一張由自己的 agent 做完，item 到 `In Review` 顯示 2/2。Jira 沒有跑：KAN 沒有 `parallel` 這個 status，E2E 的 Jira 流程把 dispatch 規則拿掉；Jira 的 task workflow 允不允許 `in-progress → done` 這類轉移，要用 doctor 對 KAN 查。
+- 2026-12-05 補記，Jira 上驗過：
+  - doctor 對一條 dispatch 規則（盯 `parallel`、結果 `in-review` 與 `blocked`）算出的轉移查 KAN：task 的 `to-do → in-progress`、`in-progress → done`、`in-progress → manual`、`in-progress → to-do`、`to-do → manual` 都准，沒有任何一條轉移的 finding。
+  - KAN 用 T8 的 `pushStatuses` 補了 `Parallel`（10037），根目錄 `.env` 的 `JIRA_TEST_ITEM_STATUSES` 多 `parallel`。E2E 的 Jira 流程不再拿掉 dispatch 規則，dispatch 那條也不再跳過 jira：`pnpm e2e:jira -g dispatch` 過（task 各自開跑、對一張 task 按 Stop 只停那一張，1.4 分鐘）。
+  - 整套 `pnpm e2e:jira`（11.3 分鐘）：30 條過、1 條 skip、1 條掛。掛的是「agent 問的指令讓卡片亮燈、Approve 或 Deny」，單獨重跑過（43.7 秒），整套才會掛，沒有穩定重現。
+  - 順便看到：KAN 看板的欄從 D153 那次之後只剩 To Do，doctor 對每個 status 報一條「沒有欄」的 warning。`pushStatuses` 排的是已經存在的欄，補不回來，要在 Jira 的看板設定手動加；它在只剩一欄時照樣回 `ordered: true`。
 - 重新檢視：Channels 能在 headless 用、要給 `execute` 加快 soft stop 時（plan.md 待驗證）；要讓 AI 審單張 task 時（目前 dispatch 不走 `in-review`）；要限制單張 item 的平行數時。
 
 ## D103 agent 讀得到附件
@@ -1792,3 +1798,80 @@
 - 代價：「New item 建成第一個勾的類型」，順序跟查回來的順序一樣，要換建卡類型得先取消再重新勾。company-managed project 每種類型的 workflow 可以不同，push 在那裡本來就不做（只有 Jira admin 能改）。已經存的 `issueTypes.item` 讀不進去，engine 起不來，要手動改 store（還沒上線，D147）。
 - 重新檢視：有人要分開指定「建卡用哪一種」時；有人要 push 到好幾套 workflow 時。
 
+## D153 人在 Jira 上動卡：卡不見時直接停、出 sprint 算移走、清理不碰不是我們的、多讀 Paragraph 欄位
+
+- 背景：2026-12-05 作者問順向都同步了，反過來有人直接在 Jira 操作，tasuki 會不會出問題。大部分 D72、D104、D133、D134、D140 已經接住，翻 code 找到剩下的角落；作者另外問到 Jira 的 item 可以有好幾個大輸入框。
+- 查到的：
+  - 卡被移出進行中的 sprint：`list` 有 sprint 條件，卡從看板消失；`detectOverrides` 用的 `get` 不看 sprint，Run 照跑，看板上沒有地方按 Stop。
+  - 卡被刪、改成不收的 issue type、搬到別的 project：`get` 丟 `NotFound`，`detectOverrides` 直接跳過，註解說交給 lease 過期的復原。可是 agent 活著時 engine 每 1/3 個 lease 就續一次，lease 不會過期，要等 agent 自己撞到 `NotFound` 才停。
+  - 工作目錄清理（D120）只要 `get` 丟 `NotFound` 就刪資料夾、worktree 與本地 branch。手滑改一次 issue type，或 token 沒了 browse 權限（Jira 對看不到的 issue 一律回 404），沒 push 的東西就沒了。
+  - 詳情面板開著時，別人在 Jira 留言或改指派，面板不會重讀：`detailSeen` 只比對 status、version、labels 與 Run，留言與 assignee 不動 version。
+  - sub-task 被拖到 `taskStatuses` 沒對到的 status，畫面顯示 Jira 的 id（例如 `10015`）。`withUnkeyedItems` 只處理 item。
+  - Jira 的 team-managed project 可以在 Description 那區多放 Paragraph 欄位（custom field，內容也是 ADF）。`jira-cloud` 只讀 `description`，那些欄位在看板、詳情與 agent 讀到的 item 裡都沒有。在 tasuki 存檔只 PUT summary 與 description，不會洗掉它們。
+- 決定（作者逐條選過）：
+  - `NotFound` 多一個 `foreign`：tracker 上有這張，但不是 tasuki 的。jira-cloud 的 project 或類型不符時帶上，真的 404 不帶。
+  - `detectOverrides`：item 或 task `NotFound`（不分 foreign）就 `requestCancel(hard, 'moved')`。不用 soft：卡已經不是我們的，soft 只是讓 agent 再燒最多 `softGraceSeconds`。不另開一個原因，`moved` 的文字照舊。`finishRun` 與 `finishTaskRun` 被取消時寫 system comment 碰到 `NotFound` 就不寫。
+  - TrackerPort 多選用的 `inScope(item)`。有 sprint 在跑、卡卻不在裡面時回 false，`detectOverrides` 照「被移走」soft cancel。沒有 sprint 在跑時回 true：sprint 結束時 Jira 把沒做完的卡移到下一個還沒開始的 sprint，這不是人把卡拿掉，那段時間看板本來就是空的（D140）。jira-cloud 讀 `/rest/agile/1.0/issue/{key}?fields=sprint`，不用搜尋，因為搜尋會落後剛建的卡（D54）。dispatch 的 task Run 問它的 item。
+  - 清理：`foreign` 的不刪。一輪裡問了兩張以上、每張都說不存在時整輪不刪、只印一行，因為比較像 tracker 看不到了，不像人在十分鐘裡把它們全刪了。只問一張時照刪，分不出來。
+  - 詳情面板：`detailSeen` 加上 assignee；瀏覽器分頁重新顯示時重讀一次。不定時重讀，免得面板開著每輪多打 Jira。
+  - `WorkUnit` 多選填的 `statusName`：status 是 tracker 自己的 key 時（沒有站或 task status 對到它），帶 tracker 叫它的名字。jira-cloud 從 `status.name` 讀，畫面先顯示它。行為不變，dispatch 照舊不碰這種 task。
+  - `WorkUnit` 多選填的 `sections`（名字與 markdown）。jira-cloud 的 options 多選填的 `paragraphFields`（欄位 id），Tracker 頁是一個多選，選項是 Jira 欄位清單裡 `customfieldtypes:textarea` 的欄位。讀 issue 時一起撈，空的不列，名字從 `GET /field` 讀，每個 tracker 讀一次（Tracker 頁存檔會換一個新的）。唯讀：編輯只寫 body，`versionOf` 不算它們。詳情面板接在 body 下面，agent 的 `get_item` 原樣拿到，tool 說明請它當成 body 的一部分讀。裡面的圖不轉，顯示成嵌入塊。
+- 沒選的做法：清理加一段緩衝期（連續一天都說不存在才刪）要在 store 多記一筆，作者選了上面那兩條就夠。Paragraph 欄位自動全抓：公開 API 分不出哪些擺在 Description 那區，可能抓到不想要的。可以編輯：`WorkUnit`、`updateItem`、version 與使用者 MCP 都要跟著改，作者先要唯讀。
+- 代價：有 sprint 在跑時，每個存活的 Run 每輪多一支 Jira 請求。有勾 Paragraph 欄位時，tracker 第一次讀卡多一支 `GET /field`。TrackerPort 多一個選用方法，`NotFound` 多一個欄位，`WorkUnit` 多兩個選填欄位。
+- 實測：`pnpm check` 0 error（`repos.ts` 原本就有的 warning）；`pnpm test` 922 條過、1 條 skip。core 多 5 條（卡不見與不是我們的 hard、task 或它的 item 不見 hard、出範圍 soft 與沒有 `inScope` 照舊、task 問它的 item 而 hold 排在 moved 前面、被取消的 Run 在卡不見時照樣收尾）；jira-cloud 用假的 Jira 多 5 條（sprint 裡外、沒有 sprint 在跑時不問 issue、404 與不是我們的分開、沒對到的 status 帶名字、Paragraph 欄位照名字讀而且欄位清單只讀一次）；engine 多 2 條（卡被刪時當輪 SIGTERM、Run 是 `cancelled`/`hard`/`moved`；清理時兩張都不見整輪不刪、foreign 留著而旁邊真的不見的照刪）。
+- 真的 Jira 上實測（2026-12-05，KAN，team-managed、simple board）：暫時開 sprint 功能，一張卡放進進行中的 sprint、一張留在 backlog，agile issue API 回的 `sprint` 分別是 `{ id: 1, state: "active", … }` 與 `null`，`inScope` 分別是 true 與 false；把 sprint 關掉、沒有下一個時兩張都是 true。不存在的 key 是 `NotFound`、`foreign` false，別的 project 的卡是 `foreign` true。sub-task 停在 task 沒對照的 Blocked（10011）時，`get` 帶 `status: "10011"`、`statusName: "Blocked"`。team-managed 加的 Paragraph 欄位在 `/field` 是 `schema.custom: customfieldtypes:textarea`、帶 project scope，Tracker 頁的選項列得出它；內容是 ADF，`get` 讀成 `sections: [{ name, body }]`，粗體與清單轉成 markdown，空的那張不列。`pnpm test:jira` 77 條過，doctor 那條紅，見下一點。
+- 驗證的副作用：在 team-managed 的 simple board 用 agile API 開關 `jsw.agility.backlog` 與 `jsw.agility.sprints` 之後，KAN board 的欄只剩「To Do」（10003），其他 13 個 status 沒有欄，doctor 那條契約測試因此變紅。public API 改不了 team-managed board 的欄，要在 Jira 的看板設定補回去。重新檢視的條件：下次要在真的 Jira 驗 sprint，開一個用完即丟的 project，不要動 KAN。
+- 重新檢視：Paragraph 欄位要能在 tasuki 編輯時；task 也要有 `unmapped` 時；清理真的誤刪過東西時。
+
+## D154 GitHub、GitLab Issues 是 issue 來源，不是 tracker：卡片放在本地，issue 只進出兩次
+
+- 背景：2026-12-05 PL2 動工前查 GitHub 的 API（待釐清 17）。sub-issue 與 issue dependencies 都有正式的 REST，status 可以對 Projects 的 Status 欄位；但附件沒有公開的上傳 API，Projects 的排序 REST 改不了，寫入不吃 `If-Match`，也沒有放心跳的地方。作者看完說他的情境不一樣：GitHub、GitLab 上沒有團隊要看站，只有他一個人用 tasuki，一台機器（筆電或 VM 二選一）接一個 repo；每張卡開跑時要讀到整張 issue 與底下的留言，做完確定沒問題才把 issue 關掉。
+- 決定（作者 2026-12-05）：
+  - 新的 plugin 角色 `source`，跟 tracker、store、runner、auth 並列，契約只有：列出符合條件的 open issue、讀一張 issue 與它的留言（不見了回 `undefined`）、留言、關閉、重開。GitHub（`@tasuki/github`）與 GitLab（`@tasuki/gitlab`）是官方 plugin，各自只實作這一層。
+  - Tracker 頁選到帶 `source` 的 plugin 時，卡片放在本地：用 store 那個 plugin 的 tracker 角色，options 全部留空（postgres 這類留空時用 store 的連線，D130）；store 的 plugin 沒有 tracker 角色時用內建的 sqlite。core 在它外面包一層同步，跟 D104 的站一樣，engine、REST、使用者 MCP 拿到的都是包過的那個。
+  - 拉進來：每輪 poll 列一次 open issue，沒有對應卡片的建一張，落在 `entry` 那站，title 照抄 issue，body 留空給人寫筆記。要拉誰的由 plugin 的 `assignee` 決定（`narrows`，空著是全部，同 D133）。被人在 tasuki 刪掉的卡不再拉回來。
+  - 讀卡：對應到 issue 的卡，`get` 時現場讀 issue，issue 內文與每則留言各變成一段 `sections`（D153），agent 的 `get_item` 原樣拿到。`list` 不讀，看板不會每輪多打 GitHub。
+  - 收尾：卡片進到 `done` 角色那站，留一則摘要再關 issue。摘要是這張卡每個成功的 Run 回報的 summary，依時間排。
+  - issue 那邊先動的：在 GitHub 上被關掉（例如 PR 寫了 `Closes #12`，merge 時 GitHub 自己關），卡片移到 `done` 那站，算人動的，跑著的 Run 照 D153 收掉；這張卡有成功過的 Run 才補摘要，一次都沒有的（手動 close not planned）安靜收掉。在 GitHub 重開，卡片回到 `entry`。人在 tasuki 把卡從 `done` 移走，issue 跟著重開。
+  - 分辨哪一邊先動，靠 store 記的上次同步結果：每張 issue 一筆 `{ issue, ref, closed }`。issue 的狀態跟上次不同就是 issue 那邊動的，以它為準；不然看卡片在不在 `done`。兩邊同一輪都動了，issue 那邊贏。
+  - 不寫心跳、不寫 issue 上的「誰接走了」：一個 repo 只會有一台在接（作者 2026-12-05）。
+- 理由：照 tracker 做，站要同步到 Projects，附件、排序、心跳三個洞都要填，還要叫使用者多建一個 Project；這些換到的是團隊在 GitHub 上看得到進度，而作者的情境沒有團隊。只讓 issue 進出兩次，平台那層小到 GitLab 幾乎是照抄，本地那層只寫一份。放在 core 而不是 plugin 裡，因為只有 core 知道哪站是 `done`、Run 有沒有成功過，plugin 拿到的 `ctx` 只有 status 對照（D44 不讓 plugin 偷用 core 沒公開的東西）。
+- 推翻：D146 說 PL2 先做 GitHub，是要拿最不像 Jira 的 tracker 驗 TrackerPort。GitHub 不再實作 TrackerPort，這個理由不成立。驗 port 的工作已經由 postgres、MySQL、SQL Server、MongoDB 四個 tracker 分掉。
+- 沒選的做法：status 對 Projects 的 Status 欄位、task 用 sub-issue、依賴用 issue dependencies（2026-12-05 查過都做得到，留給有團隊要在 GitHub 上看進度的那天）。本地那層放 plugin 自己開的 sqlite：作者要它跟著 Store 頁選的走。用 label 記 issue 編號：分不出上次同步是開是關。
+- 代價：plugin 多一個角色；StorePort 多一組讀寫，五個 store 都要實作；卡片的資料在本地，換 store 就留在舊的那邊（P4 的「換過去就是那個 store 自己的世界」），下一輪會把還 open 的 issue 重新拉一次。之後做多版子時，兩個版子都用 store 的 tracker 會共用同一組表，要另外分開（D155）。
+- 做法（PL2，2026-12-05）：
+  - 本地那層一開始想在 plugin 的 `ctx` 塞一個借來的 tracker 與一塊 key-value；改成放在 core，因為移卡、判斷 `done`、找成功的 Run 都要 core 才有的東西，plugin 那層就只剩五支呼叫。server 的 `openTracker` 決定開哪個：選到的 plugin 只有 `source` 時，開 store 那個 plugin 的 tracker（沒有就 `@tasuki/sqlite`），包 `withSourcedItems`，`LiveTracker.sync()` 跑 `syncSource`，engine 每輪在流程對上之後呼叫一次，失敗只印一行、這輪照跑。doctor 走同一個 `openTracker`。
+  - issue 的 key 是它的網址，跨 repo 不會撞；GitHub 讀 issue 時照網址裡的 repo 去讀，Tracker 頁換過 repo，舊的連結照樣讀得到自己的 issue。
+  - 拉進來的卡 body 留空、title 照抄、留一行 system 留言「Brought in from #12.」；移卡也留一行，原因寫在冒號後面（`the issue was closed`、`the issue was reopened`）。摘要是英文（`Done in tasuki as TSK-3.`，接著每個成功 Run 一段 `**rule**: summary`），跟看板的其他字一樣。
+  - 「成功的 Run」：已結束、有 summary、outcome 不是 `needs_input`、`failed`、`max_attempts`、`cancelled`、`abandoned`。review 規則自訂的結果（例如 `changes`）算成功。
+  - GitHub 與 GitLab 的 poll 預設跟 Jira 一樣 30 秒，每輪都會打它們。
+  - `list` 會落後：GitHub 實測（2026-12-05，`bingeli1379/test-tasuki-sdd`）新開的 issue 約 5 秒才出現在 `GET /repos/{repo}/issues?state=open`，關掉的約 3 秒才消失，`GET` 單張是即時的。所以 `syncSource` 只在 `list` 與上次同步的結果不同時才 `get` 那張 issue，照 `get` 決定；沒這樣做的話，tasuki 剛關的 issue 下一輪還在 list 裡，會被當成在 GitHub 重開、把卡搬回 To Do。testkit 的 source 契約對 `list` 的斷言等最多 20 秒。
+- 實測：`pnpm test` 948 條（1 條 skip）、`pnpm check` 0 error；core 多 11 條（拉進來只一次、進 done 留摘要再關而且只關一次、沒有成功的 Run 只關不講話、GitHub 關掉移到 done 並照 Run 決定講不講、重開回 entry、移出 done 重開、兩邊同一輪都動時 issue 贏、刪掉的卡與不見的 issue 與只是 list 撈不到的都不動、移卡撞到 StatusConflict 下一輪再試、list 還列著剛關的 issue 時先讀 issue、拉進來的 item 帶 issue 與留言當 sections）；五個 store 的契約多一條（`sourceLinks`）；`github` 用假的 GitHub 跑 source 契約與三條自己的（濾掉 PR、只拿 assignee 的、翻頁；用網址讀別的 repo；options 的錯誤訊息）。`pnpm test:github` 對 `bingeli1379/test-tasuki-sdd` 15 條過。`pnpm e2e:github` 3 條過：issue 帶留言進 To Do，詳情看得到 issue 內文與留言，拖到 Ready to Split 跑完 split，移到 Done 後 GitHub 上多一則 `**split**: The fake runner reported succeeded.` 的摘要、issue 關掉；另一張在 GitHub 關掉後卡片自己到 Done、沒有留言。`pnpm e2e` 34 條過。
+- 做法（PL3，2026-12-05）：
+  - `@tasuki/gitlab` 跟 GitHub 同一個形狀，多一欄選填的 GitLab 網址（空著是 gitlab.com），自架的 GitLab 很常見。project 填路徑（`group/sub/name`），API 用 URL encode 過的路徑當 id。
+  - gitlab.com 現在給的 `web_url` 是 `/-/work_items/N`，不是 `/-/issues/N`（2026-12-05 在 `bingeli1379/test-tasuki-sdd` 看到，issue 改成 work item 之後的樣子）；REST 照樣在 `/projects/:id/issues/:iid` 讀得到。key 照它給的網址存，兩種網址都認。
+  - notes 裡 GitLab 自己寫的（`system: true`，例如「changed the description」）不算留言，不給 agent。
+  - 實測：`pnpm test` 957 條（1 條 skip）；`gitlab` 用假的 GitLab 跑 source 契約與三條自己的（只拿 assignee 的、翻頁、濾掉系統 note；用網址讀別的 project、兩種網址；options 的錯誤訊息與預設網址）。`pnpm test:gitlab` 對 `bingeli1379/test-tasuki-sdd`（private）15 條過。E2E 的 spec 跟 GitHub 共用一份（`issues.spec.ts`），`pnpm e2e:gitlab` 3 條過、`pnpm e2e:github` 再跑一次 3 條過；預設的 `pnpm e2e` 照舊 34 條，不含這份。
+- 重新檢視：有人要讓團隊在 GitHub、GitLab 上看站時；要兩台機器接同一個 repo 時。
+
+## D155 一台 engine 帶多個版子
+
+- 背景：2026-12-05 作者想同時接 Jira、GitHub、GitLab，又不想卡片混在一起。今天開好幾個家目錄（D112）也做得到，代價是帳號、Agents、Repositories、`plugin add` 都要各做一次，limits 各算各的，三套加起來會一起搶這台機器。
+- 決定（作者 2026-12-05）：
+  - 一台 engine 帶多個版子，header 切換。所有版子同時跑規則。
+  - 跟著版子走的：tracker 或 source 與它的連線、流程（站、角色、規則、prompt、hold label）、status 對照、看板文件（D150）、站的紀錄（D104）、assignee。
+  - 整台共用的：帳號、登入、access、Agents、Repositories、Store、poll、limits。limits 共用，因為吃的是同一台機器。
+  - 快速同步是「從別的版子套用」：列出差異，人勾要哪些，確認才寫入。不做繼承（base 加覆寫）：差一點的那一點記在哪一層會一直說不清，base 一改好幾個版子一起變，W4b 的歷史也難讀。status 對照不同步，不同 tracker 的 status 不是同一個東西，各版子用 T7 自己補站。
+  - 同一個 tracker project 照舊只能被一個版子接，心跳照擋（D66 改寫成「一個 tracker project 一個版子」）。
+  - 排在 S14 之前：store 每份文件都多一層版子，beta 使用者升版要整個重來，趁還沒人用時做。
+  - access（作者 2026-12-05 選的）：每個版子一份「誰看得到」（userId 清單，空著是每個人），admin 全部看得到；access 等級照舊整台一個。沒選每個版子各給等級：等於把整套 access 複製到每個版子，一個人用的情境換不到什麼。
+- 做法（B1，2026-12-05）：
+  - 版子清單是整台的設定文件 `boards`（`{ id, name, people? }`），從沒存過時是一個 `main`。id 從名字來（小寫、數字、`-`），存了就不變，網址與 store 都用它。
+  - 不改五個 store 的表：core 的 `scopedStore` 包在 store 外面，Run 的 target 與 item、`unit_status`、`source_link` 的 ref 加上 `<版子 id>/` 前綴，`flow`、`tracker`、`board` 三份文件存成 `<文件>@<版子 id>`，帳號、session、token、暫停、`instance`、`agents`、`repos`、`boards` 直接穿過去。兩個版子都有 `TSK-1` 也不會撞。
+  - 自己存卡片的 tracker：sqlite 的 `ctx.dataDir` 換成 `<dataDir>/boards/<id>`；postgres、MySQL、SQL Server、MongoDB 借 store 的連線時，schema 或 database 加上 `_<id>`（`ctx.board`），使用者自己填的不動。MySQL 因此要能建 database。工作目錄也在版子的資料夾裡。
+  - engine：每個版子一個 engine（`createEngine`），心跳的 engineId 加 `#<id>`，run token 記著版子，`/agent-mcp` 照它找回版子的 tracker 與 store。poll 是一個計時器，每輪依序跑每個版子；limits 整台算，認領時扣掉其他版子正在跑的 Run（`othersLive`）。poll 的預設看所有版子：有一個是 Jira、GitHub、GitLab 就是 30 秒。
+  - server：屬於版子的 REST（flow、tracker、board、items、tasks、people）搬到 `/api/boards/:board/`，middleware 照路徑找出版子、看不到的回 404，放進 AsyncLocalStorage，handler 裡的 `tracker`、`store`、`flow` 轉到那個版子，路由內容不用改。`GET`、`PUT /api/boards` 列與存版子清單。使用者 MCP 一個網址一個版子（`/mcp?board=<id>`），多一個 `list_boards`，28 個 tool 不用各加參數。agents 存檔時檢查與 rebase 所有版子的流程；General 頁改預設次數也是。doctor 每個版子查一次，在「哪裡」那欄寫 `on <版子名>`。
+  - 看板：網址的 `?board=<id>` 決定在哪個版子，沒有或看不到就是第一個。所有呼叫都走 `api.ts` 的 `call()`，在那裡把屬於版子的路徑改寫成 `/api/boards/<id>/...`。header 在版子超過一個時多一個選單，切換就是換網址重新載入。齒輪多一頁 Boards（admin）：改名、加、刪、選誰看得到；刪的版子要沒有 Run 在跑，它的資料留在 store 與資料夾裡。
+  - 從別的版子套用：Workflow 頁多一個「From another board」，拿表單裡現在這份跟來源版子存的那份比，每一站、每條規則、角色、站的順序、hold label 各一個勾選，說明沿用歷史頁的 `describeChanges`。站的 tracker status 不比、不帶過來，新的站要自己對。勾完放進表單，存檔是一般的存檔，驗證與歷史照舊。
+- 實測：`pnpm test` 963 條（1 條 skip）、`pnpm check` 0 error。新的：`scopedStore` 對真的 sqlite 3 條（兩個版子各自的 Run 與 `TSK-1`、各自的文件與共用的 `instance`、各自的站與 source link 與共用的暫停）；`flow-apply` 3 條（列差異而 tracker status 不算、只帶勾的而保留這邊的 tracker status、角色與 hold label 與順序）。E2E 多 2 條：Boards 頁加版子、header 切過去、建卡、從 Main 只拿 Triage 一站存檔後多一欄、切回 Main 看不到那張卡；有登入時只選 amy 的版子 amy 看得到、bo 的選單沒有它而 API 回 404。`pnpm e2e` 36 條過，`pnpm e2e:github`、`pnpm e2e:gitlab` 各 3 條過。整套 `pnpm e2e:jira` 跑了兩次：第一次 32 條的測試都過，掛在最後刪 KAN 卡片的 `afterAll` 超過 30 秒（S13 打開 dispatch 之後多了好幾張 task），改成四張一起刪、時限兩分鐘；第二次 30 條過、2 條掛（split 到 accepted 那條、Approve 或 Deny 那條，都是等到的時候 Run 還沒結束），單獨重跑兩條都過。Approve 那條在 S13 時也這樣掛過一次，整套跑時的不穩沒有穩定重現。
+- 重新檢視：要多台 engine 分工時（D66）；每個版子要不同的 poll 間隔時；有人要每個版子各自的 access 等級時。

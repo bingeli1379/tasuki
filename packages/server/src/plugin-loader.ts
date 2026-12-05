@@ -6,6 +6,7 @@ import {
   type Plugin,
   type PluginContext,
   type RunnerPort,
+  type SourcePort,
   type StatusMap,
   type StorePort,
   type TrackerPort,
@@ -79,7 +80,7 @@ async function loadPlugin(name: string, configDir: string): Promise<Plugin> {
   })
 }
 
-async function load<R extends 'tracker' | 'store' | 'runner' | 'auth'>(
+async function load<R extends 'tracker' | 'store' | 'runner' | 'auth' | 'source'>(
   name: string,
   configDir: string,
   role: R,
@@ -92,14 +93,23 @@ async function load<R extends 'tracker' | 'store' | 'runner' | 'auth'>(
   })
 }
 
-// The form the settings page draws for a tracker plugin's options; none when it gives none.
+// The form the settings page draws for a tracker plugin's options, or a source's, which is
+// picked on the same page (D154); none when it gives none.
 export async function loadTrackerForm(
   name: string,
   configDir: string,
 ): Promise<OptionsForm | undefined> {
   const p = await loadPlugin(name, configDir)
-  if (p.tracker === undefined) throw new Error(`plugin "${name}": does not provide a tracker`)
-  return p.forms?.tracker
+  if (p.tracker !== undefined) return p.forms?.tracker
+  if (p.source !== undefined) return p.forms?.source
+  throw new Error(`plugin "${name}": does not provide a tracker or a source`)
+}
+
+// Picked on the Tracker page, a plugin with a source and no tracker puts the board on the
+// store's tracker (D154).
+export async function providesSource(name: string, configDir: string): Promise<boolean> {
+  const p = await loadPlugin(name, configDir)
+  return p.tracker === undefined && p.source !== undefined
 }
 
 // The form the Store page asks a store plugin's options with (D131, D132); none when it
@@ -135,6 +145,16 @@ export async function loadTracker(
 ): Promise<TrackerPort> {
   const tracker = await load(name, configDir, 'tracker')
   return step(name, 'create tracker', () => tracker(ctx, options))
+}
+
+export async function loadSource(
+  name: string,
+  options: unknown,
+  configDir: string,
+  ctx: PluginContext,
+): Promise<SourcePort> {
+  const source = await load(name, configDir, 'source')
+  return step(name, 'create source', () => source(ctx, options))
 }
 
 export async function loadStore(

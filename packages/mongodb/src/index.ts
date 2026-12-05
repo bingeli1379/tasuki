@@ -16,6 +16,11 @@ const given = (options: unknown, key: string): string | undefined => {
 // tracker left without a url takes the store's, database and all, as postgres does (D130).
 let storeAt: { url: string; database: string } | undefined
 
+// The store's own name, made one board's: two boards borrowing the store's database must not
+// share its tables (D155).
+const borrowed = (name: string | undefined, board: string | undefined): string | undefined =>
+  name === undefined || board === undefined ? name : `${name}_${board.replace(/-/g, '_')}`
+
 const plugin: Plugin = definePlugin({
   name: '@tasuki/mongodb',
   apiVersion: API_VERSION,
@@ -40,7 +45,7 @@ const plugin: Plugin = definePlugin({
       throw new Error('options.url is needed: the store is not on mongodb to borrow it from')
     const database =
       given(options, 'database') ??
-      (own === undefined ? storeAt?.database : undefined) ??
+      (own === undefined ? borrowed(storeAt?.database, ctx.board) : undefined) ??
       DEFAULT_DATABASE
     const mongo = await openDatabase(url, database)
     await trackerIndexes(mongo)
@@ -82,7 +87,7 @@ const plugin: Plugin = definePlugin({
           type: 'text',
           placeholder: 'tasuki',
           description:
-            "Where its tables go, made if missing. Left blank with the connection, the store's.",
+            "Where its tables go, made if missing. Left blank with the connection, the store's with the board's name after it, e.g. tasuki_main.",
         },
         {
           key: 'refPrefix',

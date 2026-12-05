@@ -3,6 +3,8 @@ export interface Item {
   ref: string
   title: string
   body: string
+  // Read-only text the tracker keeps beside the body, as Jira's paragraph fields (D153).
+  sections?: { name: string; body: string }[]
   status: string
   labels: string[]
   version: string
@@ -86,13 +88,20 @@ export interface Task {
   ref: string
   title: string
   status: string
+  // What the tracker calls a status no task status is keyed to (D153).
+  statusName?: string
   origin?: 'refine' | 'splitter' | 'human'
   // Refs of tasks it waits for.
   blockedBy: string[]
 }
 
 export interface TaskDetail {
-  task: Task & { parent: string; body: string; version: string }
+  task: Task & {
+    parent: string
+    body: string
+    sections?: { name: string; body: string }[]
+    version: string
+  }
   // Oldest first; the engine's say why it or an agent moved the task.
   comments: Comment[]
   // Newest first: the Runs a dispatch rule started on it.
@@ -147,8 +156,41 @@ export class ApiError extends Error {
   }
 }
 
+// One of the boards an engine serves (D155).
+export interface Board {
+  id: string
+  name: string
+  // Who sees it besides the admins, by userId; unset: everyone.
+  people?: string[]
+}
+
+// The board the page shows, named in its address as ?board=id. Everything a board owns is
+// asked of it; a switch loads the page again on the other one.
+let board: string | undefined
+export const currentBoard = (): string =>
+  (board ??= new URLSearchParams(globalThis.location?.search ?? '').get('board') ?? '')
+export function showBoard(id: string): void {
+  board = id
+  const url = new URL(location.href)
+  if (url.searchParams.get('board') === id) return
+  url.searchParams.set('board', id)
+  history.replaceState(history.state, '', url)
+}
+export const boardLink = (id: string): string => {
+  const url = new URL(location.href)
+  url.searchParams.set('board', id)
+  return url.pathname + url.search
+}
+
+const OWNED = /^\/api\/(flow|tracker|board|items|tasks|people)(?=[/?]|$)/
+const onBoard = (path: string): string =>
+  path.replace(
+    OWNED,
+    (_, what: string) => `/api/boards/${encodeURIComponent(currentBoard())}/${what}`,
+  )
+
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init)
+  const res = await fetch(onBoard(path), init)
   const data: unknown = await res.json()
   // The session ended (its ttl, sign-out elsewhere, a disabled account): back to the sign-in
   // page. Not for signing in itself, whose 401 is a wrong password.
@@ -164,6 +206,6 @@ export const sendJson = (method: string, body: unknown): RequestInit => ({
 })
 
 export const attachmentUrl = (ref: string, id: string): string =>
-  `/api/items/${encodeURIComponent(ref)}/attachments/${encodeURIComponent(id)}`
+  onBoard(`/api/items/${encodeURIComponent(ref)}/attachments/${encodeURIComponent(id)}`)
 
 export const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))

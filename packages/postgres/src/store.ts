@@ -296,6 +296,20 @@ export function createPostgresStore(pool: pg.Pool, clock: Clock): StorePort {
         }),
       )
     },
+    async sourceLinks() {
+      return (await rows('SELECT issue, ref, closed FROM source_link', [])).map((r) => ({
+        issue: String(r['issue']),
+        ref: String(r['ref']),
+        closed: r['closed'] === true,
+      }))
+    },
+    async saveSourceLink(link) {
+      await rows(
+        `INSERT INTO source_link (issue, ref, closed) VALUES ($1, $2, $3)
+         ON CONFLICT (issue) DO UPDATE SET ref = excluded.ref, closed = excluded.closed`,
+        [link.issue, link.ref, link.closed],
+      )
+    },
     // Each case is one statement, so two engines setting the same ref cannot both win.
     async setUnitStatus(ref, expected, next) {
       if (expected === undefined && next === undefined)

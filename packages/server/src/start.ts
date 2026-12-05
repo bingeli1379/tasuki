@@ -2,7 +2,9 @@ import { serve } from '@hono/node-server'
 import {
   clearHeartbeat,
   needsSetup,
+  scopedStore,
   unmatchedStatuses,
+  type Board,
   type Clock,
   type TrackerPort,
 } from '@tasuki/core'
@@ -10,6 +12,7 @@ import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { createApp, type AppAuth } from './app'
+import { createLiveBoards, readBoards, type BoardRuntime, type LiveBoards } from './boards'
 import { isLoopback, loadConfig } from './config'
 import { createLiveAgents, readAgentSettings } from './agent-settings'
 import { createLiveRepos, readRepoSettings } from './repos'
@@ -64,16 +67,28 @@ async function boot(
 ): Promise<{ restarting: Promise<void> }> {
   const config = loadConfig(configPath)
   const base = { clock, configDir: config.configDir, dataDir: config.dataDir }
-  // The store holds the flow, and the flow says how the tracker keys its statuses, so the
-  // store comes first; the mapping it hands plugins follows every save (D91). A store sees
-  // none of it.
+  // The store holds the flows, and a flow says how its tracker keys its statuses, so the store
+  // comes first; the mapping it hands plugins follows every save (D91). A store sees none of it.
   const store = await loadStore(config.store.plugin, config.store.options, config.configDir, {
     ...base,
     statuses: NO_STATUSES,
   })
   const secrets = loadSecrets(config.dataDir)
-  const saved = await readTrackerSettings(store, secrets, config.configDir, config.store.plugin)
-  const instance = await loadInstance(store, pollDefaultFor(saved.settings.plugin))
+  const savedBoards = await readBoards(store)
+  const firstTracker = await Promise.all(
+    savedBoards.boards.map(
+      async (b) =>
+        (
+          await readTrackerSettings(
+            scopedStore(store, b.id),
+            secrets,
+            config.configDir,
+            config.store.plugin,
+          )
+        ).settings.plugin,
+    ),
+  )
+  const instance = await loadInstance(store, pollDefaultFor(firstTracker))
   const savedAgents = await readAgentSettings(store, secrets, config.configDir)
   const repos = createLiveRepos(
     { store, secrets, clock, dataDir: config.dataDir },
@@ -81,34 +96,24 @@ async function boot(
   )
   // Fetched behind the start: a Run waits for the one it needs anyway (D120).
   void repos.sync(0)
-  const flow = await loadFlow(store, {
-    agents: Object.keys(savedAgents.settings),
-    defaultMaxAttempts: instance.current().limits.defaultMaxAttempts,
-  })
   // A plugin fetching from git uses the keys on the Repositories page (D120).
-  const ctx = { ...base, statuses: flow.statuses, gitAccess: (url: string) => repos.access(url) }
+  const gitAccess = (url: string) => repos.access(url)
   const engineId = engineIdOf(config.dataDir)
-  const otherEngine = async (t: TrackerPort) =>
-    (await engineCheck(t, clock, engineId, instance.current().pollSeconds))[0]?.message
-  const live = await createLiveTracker(
-    { store, flow, instance, secrets, ctx: base, engineId, otherEngine },
-    saved,
+  // Set once every board is open; the agents only read it when one is saved.
+  let boards: LiveBoards | undefined
+  const agents = await createLiveAgents(
+    {
+      store,
+      flows: () => boards?.all().map((r) => r.flow) ?? [],
+      secrets,
+      ctx: { ...base, statuses: NO_STATUSES, gitAccess },
+    },
+    savedAgents,
   )
-  const tracker = live.port
-  const second = await otherEngine(tracker)
-  if (second !== undefined) throw new Error(second)
   // The engine before this one died with agents running: they write to workspaces and the
   // tracker unsupervised until ended (D137).
   for (const r of await endOrphans(store, clock))
     console.log(`ended the agent a previous engine left running: Run ${r.id} on ${r.target}`)
-  flow.unmatched = await unmatchedStatuses(tracker, flow.current().statuses)
-  const agents = await createLiveAgents({ store, flow, secrets, ctx }, savedAgents)
-  // All of it is put right on the settings pages, so it is only printed (D95): an agent with an
-  // error starts nothing until it is fixed, and the board and the Agents page say why (D119).
-  printFindings([
-    ...(await trackerChecks(tracker, live.current().plugin, flow)),
-    ...(await agents.check()),
-  ])
   let restart = (): void => {}
   const restarting = new Promise<void>((r) => {
     restart = r
@@ -129,11 +134,97 @@ async function boot(
   const approvals = createApprovals(clock, (actor, a) =>
     agents.allow(actor, a.agent, { tool: a.tool, input: a.input }),
   )
+  // Agents run on this machine: an engine bound to every address is reached on loopback, one
+  // bound to a single address only there.
+  const wildcard = config.host === '0.0.0.0' || config.host === '::'
+  const agentHost =
+    wildcard || isLoopback(config.host)
+      ? '127.0.0.1'
+      : config.host.includes(':')
+        ? `[${config.host}]`
+        : config.host
+
+  // Everything a board runs on (D155): its share of the store, its own folder for what a
+  // tracker keeps in files (sqlite's tracker.db) and for its workspaces, its own heartbeat.
+  const open = async (board: Board): Promise<BoardRuntime> => {
+    const boardStore = scopedStore(store, board.id)
+    const dataDir = join(config.dataDir, 'boards', board.id)
+    mkdirSync(dataDir, { recursive: true })
+    const id = `${engineId}#${board.id}`
+    const flow = await loadFlow(boardStore, {
+      agents: Object.keys(agents.current()),
+      defaultMaxAttempts: instance.current().limits.defaultMaxAttempts,
+    })
+    const otherEngine = async (t: TrackerPort) =>
+      (await engineCheck(t, clock, id, instance.current().pollSeconds))[0]?.message
+    const tracker = await createLiveTracker(
+      {
+        store: boardStore,
+        flow,
+        secrets,
+        ctx: { ...base, dataDir, board: board.id, gitAccess },
+        storePlugin: config.store.plugin,
+        engineId: id,
+        otherEngine,
+        switched: () =>
+          instance.rebase(
+            pollDefaultFor(boards?.all().map((r) => r.tracker.current().plugin) ?? []),
+          ),
+      },
+      await readTrackerSettings(boardStore, secrets, config.configDir, config.store.plugin),
+    )
+    const second = await otherEngine(tracker.port)
+    if (second !== undefined) throw new Error(`board ${board.name}: ${second}`)
+    flow.unmatched = await unmatchedStatuses(tracker.port, flow.current().statuses)
+    // All of it is put right on the settings pages, so it is only printed (D95).
+    printFindings(
+      (await trackerChecks(tracker.port, tracker.current().plugin, flow)).map((f) => ({
+        ...f,
+        where: `${f.where} on ${board.name}`,
+      })),
+    )
+    const engine = createEngine({
+      tracker: tracker.port,
+      store: boardStore,
+      clock,
+      flow,
+      limits: () => instance.current().limits,
+      workspaceRoot: join(dataDir, 'workspaces'),
+      repos,
+      logDir: join(config.dataDir, 'logs'),
+      runners: () => agents.runners(),
+      blockedAgents: () => agents.blocked(),
+      syncSource: () => tracker.sync(),
+      othersLive: async () =>
+        (await store.liveRuns()).length - (await boardStore.liveRuns()).length,
+      tokens,
+      approvals,
+      mcpUrl: `http://${agentHost}:${config.port}/agent-mcp`,
+      engineId: id,
+      board: board.id,
+    })
+    return { board, store: boardStore, flow, tracker, engine }
+  }
+  const live = await createLiveBoards(
+    {
+      store,
+      open,
+      async close(r) {
+        await r.engine.settled()
+        await clearHeartbeat(r.tracker.port, `${engineId}#${r.board.id}`).catch(() => {})
+      },
+    },
+    savedBoards,
+  )
+  boards = live
+  printFindings(await agents.check())
+
   let auth: AppAuth | undefined
   let setupToken: string | undefined
   if (config.auth !== undefined) {
     const port = await loadAuth(config.auth.plugin, config.auth.options, config.configDir, {
-      ...ctx,
+      ...base,
+      statuses: NO_STATUSES,
       store,
     })
     mkdirSync(config.dataDir, { recursive: true })
@@ -148,24 +239,13 @@ async function boot(
     }
   }
 
-  // Agents run on this machine: an engine bound to every address is reached on loopback, one
-  // bound to a single address only there.
-  const wildcard = config.host === '0.0.0.0' || config.host === '::'
-  const agentHost =
-    wildcard || isLoopback(config.host)
-      ? '127.0.0.1'
-      : config.host.includes(':')
-        ? `[${config.host}]`
-        : config.host
   const listening = `http://${config.host.includes(':') ? `[${config.host}]` : config.host}:${config.port}`
   const boardUrl = config.publicUrl ?? (options.webDir === undefined ? undefined : listening)
   const server = serve({
     fetch: createApp({
-      tracker,
-      trackerSettings: live,
-      storeSettings,
+      boards: live,
       store,
-      flow,
+      storeSettings,
       instance,
       agentSettings: agents,
       repos,
@@ -192,27 +272,13 @@ async function boot(
         : `tasuki is already running on ${config.dataDir} (pid ${pid}): open ${listening}, or tasuki stop first`,
     )
   }
-  const engine = createEngine({
-    tracker,
-    store,
-    clock,
-    flow,
-    limits: () => instance.current().limits,
-    workspaceRoot: join(config.dataDir, 'workspaces'),
-    repos,
-    logDir: join(config.dataDir, 'logs'),
-    runners: () => agents.runners(),
-    blockedAgents: () => agents.blocked(),
-    tokens,
-    approvals,
-    mcpUrl: `http://${agentHost}:${config.port}/agent-mcp`,
-    engineId,
-  })
-  // A clean stop frees the project at once instead of three poll rounds later.
-  const release = (): Promise<void> =>
-    clearHeartbeat(tracker, engineId).catch((e: unknown) =>
-      console.error(`clearing the heartbeat: ${String(e)}`),
-    )
+  // A clean stop frees each board's project at once instead of three poll rounds later.
+  const release = async (): Promise<void> => {
+    for (const r of live.all())
+      await clearHeartbeat(r.tracker.port, `${engineId}#${r.board.id}`).catch((e: unknown) =>
+        console.error(`clearing the heartbeat of ${r.board.name}: ${String(e)}`),
+      )
+  }
   if (stopping === undefined)
     for (const signal of ['SIGINT', 'SIGTERM'] as const)
       process.once(signal, () => {
@@ -220,23 +286,39 @@ async function boot(
         void stopping?.().finally(() => process.exit(0))
       })
   stopping = release
+  // One round goes through the boards one after another, so two never claim the same free slot
+  // under the machine's limit (D155).
+  const round = async (): Promise<void> => {
+    for (const r of live.all()) await r.engine.tick()
+  }
   // The first round runs at start, so Runs a crash left behind are recovered right away.
-  await engine.tick()
+  await round()
   let down = false
   let pollTimer: ReturnType<typeof setTimeout> | undefined
   // Each wait reads the interval again, so a save on the General page needs no restart.
   const poll = (): void => {
     if (down) return
-    pollTimer = setTimeout(
-      () => void engine.tick().finally(poll),
-      instance.current().pollSeconds * 1000,
-    )
+    pollTimer = setTimeout(() => void round().finally(poll), instance.current().pollSeconds * 1000)
   }
   poll()
   // Stop reaches the agent within a second, not a poll interval later.
-  const enforcer = setInterval(() => void engine.enforce(), 1000)
+  const enforcer = setInterval(() => {
+    for (const r of live.all()) void r.engine.enforce()
+  }, 1000)
   console.log(`data dir: ${config.dataDir}`)
-  console.log(`tracker: ${live.current().plugin}`)
+  for (const r of live.all())
+    console.log(
+      `board ${r.board.name}: tracker ${r.tracker.current().plugin}, flow ${
+        r.flow.saved().version === undefined
+          ? 'the default, never saved'
+          : `version ${r.flow.saved().version}`
+      }, rules ${
+        r.flow
+          .current()
+          .rules.map((rule) => rule.id)
+          .join(', ') || 'none'
+      }`,
+    )
   console.log(
     `store: ${config.store.plugin}${config.storeSource === 'board' ? ' (picked on the Store page)' : ''}`,
   )
@@ -248,17 +330,6 @@ async function boot(
     if (boardUrl !== undefined)
       console.log(`or open ${boardUrl}/?setup=${encodeURIComponent(setupToken)}`)
   }
-  console.log(
-    `flow: ${flow.saved().version === undefined ? 'the default, never saved' : `version ${flow.saved().version}`}`,
-  )
-  console.log(
-    `rules: ${
-      flow
-        .current()
-        .rules.map((r) => r.id)
-        .join(', ') || 'none'
-    }`,
-  )
   console.log(`tasuki listening on ${listening}`)
   if (config.publicUrl !== undefined) console.log(`public url: ${config.publicUrl}`)
   else if (boardUrl !== undefined) console.log(`board: ${boardUrl}`)

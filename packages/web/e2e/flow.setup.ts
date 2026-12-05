@@ -21,9 +21,9 @@ setup('save the settings the board tests need', async ({ request }, info) => {
   // board needs to read itself again and show it Running.
   await save(request, '/api/instance', { instance: { poll: { intervalSeconds: 2 } } })
   const tracker = info.project.metadata['tracker'] as object | undefined
-  if (tracker !== undefined) await save(request, '/api/tracker', tracker)
+  if (tracker !== undefined) await save(request, '/api/boards/main/tracker', tracker)
   await save(request, '/api/agents', { agents: info.project.metadata['agents'] })
-  await save(request, '/api/flow', { flow: info.project.metadata['flow'] })
+  await save(request, '/api/boards/main/flow', { flow: info.project.metadata['flow'] })
   // A new engine starts paused (D114); turned on once its rules are in, as a person would.
   expect((await request.post('/api/engine/resume')).ok()).toBe(true)
 })

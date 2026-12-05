@@ -1,4 +1,4 @@
-import { createStatusMap, type TrackerPort } from '@tasuki/core'
+import { createStatusMap, NotFound, type TrackerPort } from '@tasuki/core'
 import { describeTrackerContract } from '@tasuki/testkit'
 import { existsSync } from 'node:fs'
 import { describe, expect, it, vi } from 'vite-plus/test'
@@ -258,6 +258,112 @@ describe('jira-cloud on a board with sprints (D140)', () => {
     later(2_000)
     await tracker.list('item', ['todo'])
     expect(searched).toHaveLength(3)
+  })
+})
+
+describe('jira-cloud after people changed things in Jira (D153)', () => {
+  const adf = (text: string) => ({
+    type: 'doc',
+    version: 1,
+    content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+  })
+  // A fake Jira: one board with the sprints given, S-1 in sprint `sprintOf`, O-1 in another
+  // project, and nothing else.
+  const fake = (active: number[], sprintOf: number | null, paragraphFields?: string[]) => {
+    const asked: string[] = []
+    const issue = (key: string, project: string) => ({
+      key,
+      fields: {
+        summary: 's',
+        description: adf('body'),
+        status: { id: '9', name: '審核中' },
+        labels: [],
+        issuetype: { id: '10' },
+        project: { key: project },
+        customfield_1: adf('done when it ships'),
+        customfield_2: null,
+      },
+    })
+    const jira = (async (method: string, path: string) => {
+      asked.push(`${method} ${path}`)
+      if (path.startsWith('/rest/agile/1.0/board?')) return { values: [{ id: 7 }] }
+      if (path.startsWith('/rest/agile/1.0/board/7/sprint'))
+        return { values: active.map((id) => ({ id })) }
+      if (path.startsWith('/rest/agile/1.0/issue/S-1'))
+        return { fields: { sprint: sprintOf === null ? null : { id: sprintOf } } }
+      if (path === '/field')
+        return [
+          { id: 'customfield_1', name: 'Acceptance criteria' },
+          { id: 'customfield_2', name: 'Notes' },
+        ]
+      if (path.startsWith('/issue/S-1?')) return issue('S-1', 'S')
+      if (path.startsWith('/issue/O-1?')) return issue('O-1', 'O')
+      throw new JiraHttpError('Issue does not exist', 404)
+    }) as JiraRequest
+    const tracker = createJiraTracker(
+      {
+        clock: { now: () => new Date(0) },
+        configDir: '',
+        dataDir: '',
+        statuses: createStatusMap({ item: { todo: '1' }, task: { 'to-do': '2' } }),
+      },
+      parseOptions({
+        baseUrl: 'https://x.atlassian.net',
+        email: 'e',
+        apiToken: 't',
+        project: 'S',
+        issueTypes: { items: ['10'], task: '11' },
+        dependencyLinkType: '1',
+        ...(paragraphFields === undefined ? {} : { paragraphFields }),
+      }),
+      jira,
+      (() => Promise.reject(new Error('not used'))) as JiraFetch,
+    )
+    return { tracker, asked }
+  }
+
+  it('tells an item in a sprint under way from one taken out of it', async () => {
+    expect(await fake([41], 41).tracker.inScope?.('S-1')).toBe(true)
+    expect(await fake([41], null).tracker.inScope?.('S-1')).toBe(false)
+    expect(await fake([41], 42).tracker.inScope?.('S-1')).toBe(false)
+  })
+
+  it('counts every item while no sprint is under way, without asking about the item', async () => {
+    const { tracker, asked } = fake([], null)
+    expect(await tracker.inScope?.('S-1')).toBe(true)
+    expect(asked.some((a) => a.includes('/rest/agile/1.0/issue/'))).toBe(false)
+  })
+
+  it('tells an issue that is gone from one that is no longer tasuki’s', async () => {
+    const { tracker } = fake([], null)
+    const gone = await tracker.get('S-9').catch((e: unknown) => e)
+    expect(gone).toBeInstanceOf(NotFound)
+    expect((gone as NotFound).foreign).toBe(false)
+    const foreign = await tracker.get('O-1').catch((e: unknown) => e)
+    expect(foreign).toBeInstanceOf(NotFound)
+    expect((foreign as NotFound).foreign).toBe(true)
+  })
+
+  it('names a status no station is keyed to as Jira does', async () => {
+    const unit = await fake([], null).tracker.get('S-1')
+    expect(unit.status).toBe('9')
+    expect(unit.statusName).toBe('審核中')
+  })
+
+  it('reads the paragraph fields picked under their names, leaving empty ones out', async () => {
+    const { tracker, asked } = fake([], null, ['customfield_1', 'customfield_2'])
+    const unit = await tracker.get('S-1')
+    expect(unit.body).toBe('body')
+    expect(unit.sections).toEqual([{ name: 'Acceptance criteria', body: 'done when it ships' }])
+    expect(asked.find((a) => a.startsWith('GET /issue/S-1?'))).toContain(
+      'customfield_1,customfield_2',
+    )
+    await tracker.get('S-1')
+    expect(asked.filter((a) => a === 'GET /field')).toHaveLength(1)
+    // None picked: no field list asked for, no sections.
+    const plain = fake([], null)
+    expect((await plain.tracker.get('S-1')).sections).toBeUndefined()
+    expect(plain.asked).not.toContain('GET /field')
   })
 })
 

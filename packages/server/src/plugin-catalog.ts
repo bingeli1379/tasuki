@@ -35,6 +35,16 @@ const OFFICIAL: { package: string; label: string; store?: string; tracker?: stri
     tracker: "The store's database, or another",
   },
   { package: '@tasuki/jira-cloud', label: 'Jira', tracker: 'A Jira Cloud project' },
+  {
+    package: '@tasuki/github',
+    label: 'GitHub Issues',
+    tracker: "A repo's open issues, worked on a board kept in the store",
+  },
+  {
+    package: '@tasuki/gitlab',
+    label: 'GitLab Issues',
+    tracker: "A project's open issues, worked on a board kept in the store",
+  },
 ]
 
 export interface OfferedPlugin {

@@ -1,4 +1,4 @@
-import { Forbidden, InvalidInput, type Account, type StorePort } from '@tasuki/core'
+import { Forbidden, InvalidInput, scopedStore, type Account, type StorePort } from '@tasuki/core'
 import { createSqliteStore, migrate, openDatabase, STORE_MIGRATIONS } from '@tasuki/sqlite'
 import { mkdtempSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
@@ -118,7 +118,12 @@ describe('the Store page (D131)', () => {
 
   it('gives an empty store the default rules on the agent the rules here run on, and leaves a store that has a flow (D132)', async () => {
     const { store, settings } = setup()
-    await store.saveSettings('flow', undefined, defaultFlow('codex'), 'tasuki init')
+    await scopedStore(store, 'main').saveSettings(
+      'flow',
+      undefined,
+      defaultFlow('codex'),
+      'tasuki init',
+    )
     await settings().save(admin, './mem-store.mjs', { site: 'a', auth: { token: 'right' } })
     expect(memFlow()).toEqual({
       version: 1,

@@ -33,7 +33,8 @@ export default definePlugin({
 - `options` 是 config 原封不動交過來的（`${VAR}` 已經展開），engine 不驗。在工廠裡自己檢查，不對就丟 `Error`，訊息寫是哪個欄位，例如 `options.refPrefix must be ...`。engine 會在前面加上 plugin 名字，然後拒絕啟動。
 - tracker：port 進出的 status 一律是邏輯名（`refining`、`to-do`）。存進 tracker 之前用 `ctx.statuses.toTracker(kind, status)` 翻成自己的 key，讀回來用 `fromTracker` 翻回去。
 - 要讓 Tracker 頁畫得出表單，加上 `forms: { tracker: { fields, choices } }`（D111，欄位見 plugins.md）。標成 `secret` 的欄位、`secrets` 底下的每個值由 engine 加密，plugin 拿到的是明文。
-- 選用的方法沒有就不寫：`listStatuses`（tracker 有固定的 status 清單時）、`lastStatusChange`（unit 帶 `updatedAt` 時，讓共用 key 的紀錄認得出人把卡拖出去又拖回來，D140）、`doctor`（只有 plugin 查得到的問題）、`readHeartbeats` / `writeHeartbeat`（不只一個 process 能打開同一個 project 時，用來擋第二個 engine；有 assignee 的 tracker 每個人寫在不同的地方，D133）、`assign` / `people` 與 `assignee`（tracker 有指派人時，D133）、`listUnkeyed`（status 清單固定時，列出 status 沒對到任何一站的 item，D134）、`pushStatuses`（能從 tasuki 補 status 與排看板時，D135）。每個方法的細節看 `@tasuki/core` 的型別註解。
+- 選用的方法沒有就不寫：`listStatuses`（tracker 有固定的 status 清單時）、`lastStatusChange`（unit 帶 `updatedAt` 時，讓共用 key 的紀錄認得出人把卡拖出去又拖回來，D140）、`doctor`（只有 plugin 查得到的問題）、`readHeartbeats` / `writeHeartbeat`（不只一個 process 能打開同一個 project 時，用來擋第二個 engine；有 assignee 的 tracker 每個人寫在不同的地方，D133）、`assign` / `people` 與 `assignee`（tracker 有指派人時，D133）、`listUnkeyed`（status 清單固定時，列出 status 沒對到任何一站的 item，D134）、`pushStatuses`（能從 tasuki 補 status 與排看板時，D135）、`inScope`（`list` 只看得到 `get` 拿得到的一部分時，例如 Jira 只看進行中的 sprint，D153）。每個方法的細節看 `@tasuki/core` 的型別註解。
+- `get` 找不到時丟 `NotFound`。tracker 上有這張、但不是 tasuki 的（別的 project、不收的類型）時帶 `{ foreign: true }`：engine 照樣停掉上面的 Run，但不刪它的工作目錄，因為類型改錯了還會改回來（D153）。
 
 ## 契約測試
 

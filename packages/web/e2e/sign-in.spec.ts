@@ -96,3 +96,55 @@ test('the first admin comes from the setup token, adds a member, and the member 
   await detail.getByRole('button', { name: 'Comment', exact: true }).click()
   await expect(detail.getByRole('article', { name: 'Comment by amy' })).toContainText('mine')
 })
+
+// B1 (D155): a board only some people see is not on anyone else's switcher, and its API is
+// as missing for them as a board that does not exist. Runs after the test above: eli is the
+// admin, amy a member.
+test('a board picked for one member is hers to see, and nobody else’s', async ({ page }) => {
+  const signIn = async (username: string, password: string) => {
+    await page.goto('/')
+    await page.getByLabel('Username').fill(username)
+    await page.getByLabel('Password').fill(password)
+    await page.getByRole('button', { name: 'Sign in' }).click()
+    await expect(page.getByRole('region', { name: /^To Do/ })).toBeVisible()
+  }
+  const signOut = async () => {
+    await page.getByRole('button', { name: 'Account' }).click()
+    await page.getByRole('menuitem', { name: 'Sign out' }).click()
+    await expect(page.getByRole('button', { name: 'Sign in' })).toBeVisible()
+  }
+  await signIn('eli', 'admin password')
+  const added = await page.request.post('/api/accounts', {
+    data: { username: 'bo', password: 'member password', access: 'member' },
+  })
+  expect(added.ok(), await added.text()).toBe(true)
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  await page.getByRole('menuitem', { name: 'Boards' }).click()
+  const dialog = page.getByRole('dialog', { name: 'Boards' })
+  await dialog.getByRole('button', { name: 'Add board' }).click()
+  const row = dialog.getByRole('group', { name: 'Board 2' })
+  await row.getByLabel('Name').fill('Amy only')
+  await row.getByLabel('Who sees it').click()
+  await page.getByRole('option', { name: 'amy' }).click()
+  await page.keyboard.press('Escape')
+  await dialog.getByRole('button', { name: 'Save' }).click()
+  await expect(dialog).toBeHidden()
+  // An admin sees every board.
+  await expect(page.getByRole('button', { name: 'Board', exact: true })).toHaveText('Main')
+  await signOut()
+
+  await signIn('amy', 'member password')
+  await page.getByRole('button', { name: 'Board', exact: true }).click()
+  await expect(page.getByRole('menuitem', { name: 'Amy only' })).toBeVisible()
+  await page.keyboard.press('Escape')
+  await signOut()
+
+  await signIn('bo', 'member password')
+  await expect(page.getByRole('button', { name: 'Board', exact: true })).toHaveCount(0)
+  const boards = (await (await page.request.get('/api/boards')).json()) as {
+    boards: { id: string }[]
+  }
+  expect(boards.boards.map((b) => b.id)).toEqual(['main'])
+  expect((await page.request.get('/api/boards/amy-only/board')).status()).toBe(404)
+})

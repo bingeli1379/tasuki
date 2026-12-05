@@ -61,13 +61,14 @@ import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { AsyncLocalStorage } from 'node:async_hooks'
 import { createAgentMcpServer } from './agent-mcp'
 import { trackerChecks } from './doctor'
-import { DEFAULT_FLOW, type LiveFlow } from './flow'
+import { DEFAULT_FLOW } from './flow'
 import type { LiveInstance } from './instance'
 import type { StoreSettings } from './store-settings'
-import type { LiveTracker } from './tracker-settings'
+import type { BoardRuntime, LiveBoards } from './boards'
 import type { LiveAgents } from './agent-settings'
 import type { LiveRepos } from './repos'
 import type { Approvals, Decision } from './approvals'
+import { applyPicks, flowPicks } from './flow-apply'
 import { describeChanges } from './flow-changes'
 import { createMcpServer } from './mcp'
 import { TEMPLATES } from './prompts'
@@ -92,14 +93,13 @@ export interface AppAuth {
 }
 
 export interface AppDeps {
-  tracker: TrackerPort
+  // Each board's tracker, flow and share of the store (D155); a request under
+  // /api/boards/:board works on that one.
+  boards: LiveBoards
+  // The whole engine's: accounts, sessions, tokens, the pause.
   store: StorePort
-  // Read once per request, so a save shows on the next one (D91).
-  flow: LiveFlow
   // Poll and limits, edited by an admin on the General page (D105).
   instance: LiveInstance
-  // Which tracker tracker forwards to, edited by an admin on the Tracker page (D105).
-  trackerSettings: LiveTracker
   // Which store the engine runs on, switched by an admin on the Store page (D131).
   storeSettings: StoreSettings
   // The agents rules pick from, edited by an admin on the Agents page (D107).
@@ -159,12 +159,24 @@ function namingComments(tracker: TrackerPort, current: () => string | undefined)
 
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
 
+// An object that forwards every call to whatever get answers at the moment of the call.
+function forwarding<T extends object>(get: () => T): T {
+  return new Proxy({} as T, {
+    get: (_, key) => {
+      const target = get()
+      const value = target[key as keyof T]
+      return typeof value === 'function'
+        ? (value as (...a: unknown[]) => unknown).bind(target)
+        : value
+    },
+    has: (_, key) => key in get(),
+  })
+}
+
 export function createApp({
-  tracker: plainTracker,
-  store,
-  flow,
+  boards,
+  store: wholeStore,
   instance,
-  trackerSettings,
   storeSettings,
   agentSettings,
   repos,
@@ -176,6 +188,19 @@ export function createApp({
   webDir,
 }: AppDeps): Hono<{ Variables: { actor: Account } }> {
   const signedIn = new AsyncLocalStorage<Account>()
+  // The board a request under /api/boards/:board works on (D155). The handlers below name its
+  // tracker, store and flow as if there were one board; they forward to this one.
+  const here = new AsyncLocalStorage<BoardRuntime>()
+  const board = (): BoardRuntime => {
+    const runtime = here.getStore()
+    if (runtime === undefined) throw new Error('not a request on a board')
+    return runtime
+  }
+  const plainTracker = forwarding(() => board().tracker.port)
+  const flow = forwarding(() => board().flow)
+  const trackerSettings = forwarding(() => board().tracker)
+  // A board's share of the store passes accounts, sessions and tokens through to the whole.
+  const store = forwarding(() => here.getStore()?.store ?? wholeStore)
   const tracker =
     auth === undefined
       ? plainTracker
@@ -250,6 +275,16 @@ export function createApp({
     if (actor === undefined) return c.json({ error: 'sign in first' }, 401)
     c.set('actor', actor)
     return signedIn.run(actor, next)
+  })
+  app.use('/api/boards/:board/*', async (c, next) =>
+    here.run(boards.get(c.var.actor, c.req.param('board')), next),
+  )
+  // The boards this person sees, and the Boards page's list for an admin (D155).
+  app.get('/api/boards', (c) => c.json(boards.view(c.var.actor)))
+  app.put('/api/boards', async (c) => {
+    const body = await c.req.json<{ version?: unknown; boards?: unknown }>()
+    const version = typeof body.version === 'number' ? body.version : undefined
+    return c.json({ version: await boards.save(c.var.actor, version, body.boards) })
   })
 
   app.get('/api/auth/state', async (c) => {
@@ -385,7 +420,7 @@ export function createApp({
   })
   // The settings page (D91): not in the user MCP, since an agent tricked by an item would
   // otherwise rewrite the prompts (the D57 exception, as for accounts).
-  app.get('/api/flow', async (c) => {
+  app.get('/api/boards/:board/flow', async (c) => {
     assertEditsFlow(c.var.actor)
     return c.json({
       ...flow.saved(),
@@ -404,14 +439,14 @@ export function createApp({
   // What the start prints about the saved flow against the tracker (D95), for the page where
   // it is put right. Jira reads every board's configuration, so the page asks for it on its
   // own rather than on every poll (D142).
-  app.get('/api/flow/check', async (c) => {
+  app.get('/api/boards/:board/flow/check', async (c) => {
     assertEditsFlow(c.var.actor)
     return c.json({
       findings: await trackerChecks(plainTracker, trackerSettings.current().plugin, flow),
     })
   })
   // Changes the tracker's workflow, someone else's system: an admin's, after a preview (D135).
-  app.post('/api/flow/push', async (c) => {
+  app.post('/api/boards/:board/flow/push', async (c) => {
     assertEditsInstance(c.var.actor)
     const body = await c.req.json<{
       stations?: unknown
@@ -449,9 +484,28 @@ export function createApp({
       ),
     )
   })
+  // Taking parts of another board's flow (D155): what differs from the flow in the form here,
+  // then the form with the picked parts in it. Nothing is saved: the page saves as always.
+  const otherFlow = async (c: Context<{ Variables: { actor: Account } }>) => {
+    assertEditsFlow(c.var.actor)
+    const body = await c.req.json<{ from?: unknown; flow?: unknown; picks?: unknown }>()
+    if (typeof body.from !== 'string') throw new InvalidInput('from must be a board id')
+    if (body.from === board().board.id) throw new InvalidInput('pick another board')
+    return { body, from: boards.get(c.var.actor, body.from).flow.saved().flow }
+  }
+  app.post('/api/boards/:board/flow/compare', async (c) => {
+    const { body, from } = await otherFlow(c)
+    return c.json({ picks: flowPicks(body.flow, from) })
+  })
+  app.post('/api/boards/:board/flow/apply', async (c) => {
+    const { body, from } = await otherFlow(c)
+    if (!Array.isArray(body.picks) || !body.picks.every((p) => typeof p === 'string'))
+      throw new InvalidInput('picks must be a list of what to take')
+    return c.json({ flow: applyPicks(body.flow, from, body.picks as string[]) })
+  })
   // Newest first, each with what it changed from the one before it; the first save is set
   // against the default it replaced (W4b).
-  app.get('/api/flow/history', async (c) => {
+  app.get('/api/boards/:board/flow/history', async (c) => {
     assertEditsFlow(c.var.actor)
     const history = await store.settingsHistory('flow')
     return c.json({
@@ -462,7 +516,7 @@ export function createApp({
       })),
     })
   })
-  app.put('/api/flow', async (c) => {
+  app.put('/api/boards/:board/flow', async (c) => {
     assertEditsFlow(c.var.actor)
     const body = await c.req.json<{ version?: unknown; flow?: unknown }>()
     const version = typeof body.version === 'number' ? body.version : undefined
@@ -486,30 +540,31 @@ export function createApp({
     await instance.save(store, c.var.actor, version, body.instance)
     const { defaultMaxAttempts } = instance.current().limits
     // A rule that sets no attempts takes the instance's.
-    if (defaultMaxAttempts !== flow.context.defaultMaxAttempts)
-      flow.rebase({ ...flow.context, defaultMaxAttempts })
+    for (const { flow } of boards.all())
+      if (defaultMaxAttempts !== flow.context.defaultMaxAttempts)
+        flow.rebase({ ...flow.context, defaultMaxAttempts })
     return c.json({ version: instance.saved().version })
   })
   // The Tracker page (D105): which tracker and its options, for an admin only. A secret is
   // never sent back, only whether it is set (D106).
-  app.get('/api/tracker', async (c) => {
+  app.get('/api/boards/:board/tracker', async (c) => {
     assertEditsInstance(c.var.actor)
     return c.json(await trackerSettings.view())
   })
-  app.get('/api/tracker/plugins', (c) => {
+  app.get('/api/boards/:board/tracker/plugins', (c) => {
     assertEditsInstance(c.var.actor)
     return c.json(trackerSettings.plugins())
   })
-  app.get('/api/tracker/form', async (c) => {
+  app.get('/api/boards/:board/tracker/form', async (c) => {
     assertEditsInstance(c.var.actor)
     return c.json(await trackerSettings.form(c.req.query('plugin') ?? ''))
   })
-  app.post('/api/tracker/choices', async (c) => {
+  app.post('/api/boards/:board/tracker/choices', async (c) => {
     const body = await c.req.json<{ plugin?: unknown; options?: unknown }>()
     const plugin = typeof body.plugin === 'string' ? body.plugin : ''
     return c.json(await trackerSettings.choices(c.var.actor, plugin, body.options))
   })
-  app.put('/api/tracker', async (c) => {
+  app.put('/api/boards/:board/tracker', async (c) => {
     const body = await c.req.json<{ version?: unknown; plugin?: unknown; options?: unknown }>()
     const version = typeof body.version === 'number' ? body.version : undefined
     return c.json({
@@ -596,7 +651,7 @@ export function createApp({
     const findings = await agentSettings.check()
     return c.json({ version: saved, findings, connections: agentSettings.connections() })
   })
-  app.get('/api/board', async (c) => {
+  app.get('/api/boards/:board/board', async (c) => {
     const { workflow, rules, holdLabel } = flow.current()
     const board = await listBoard(
       tracker,
@@ -625,7 +680,7 @@ export function createApp({
       throw new InvalidInput('decision must be allow, allow-always or deny')
     return c.json(await approvals.answer(c.var.actor, c.req.param('id'), body.decision as Decision))
   })
-  app.post('/api/items', async (c) => {
+  app.post('/api/boards/:board/items', async (c) => {
     const body = await c.req.json<{ title?: unknown; body?: unknown }>()
     const item = await createItem(tracker, flow.current().workflow.roles.entry, {
       title: typeof body.title === 'string' ? body.title : '',
@@ -633,7 +688,7 @@ export function createApp({
     })
     return c.json(item, 201)
   })
-  app.post('/api/items/:ref/transition', async (c) => {
+  app.post('/api/boards/:board/items/:ref/transition', async (c) => {
     const body = await c.req.json<{ from?: unknown; to?: unknown }>()
     if (typeof body.from !== 'string' || typeof body.to !== 'string')
       throw new InvalidInput('from and to are required')
@@ -645,7 +700,7 @@ export function createApp({
       }),
     )
   })
-  app.post('/api/items/:ref/rank', async (c) => {
+  app.post('/api/boards/:board/items/:ref/rank', async (c) => {
     const body = await c.req.json<{ before?: unknown; after?: unknown }>()
     const ref = (v: unknown): string | undefined => (typeof v === 'string' ? v : undefined)
     await rankItem(tracker, {
@@ -655,7 +710,7 @@ export function createApp({
     })
     return c.json({ ok: true })
   })
-  app.post('/api/items/:ref/answer', async (c) => {
+  app.post('/api/boards/:board/items/:ref/answer', async (c) => {
     const body = await c.req.json<{ from?: unknown; answer?: unknown }>()
     if (typeof body.from !== 'string') throw new InvalidInput('from is required')
     return c.json(
@@ -667,7 +722,7 @@ export function createApp({
     )
   })
   // Leaves what is in done off the board, or with show brings it all back (D150).
-  app.post('/api/board/clear-done', async (c) => {
+  app.post('/api/boards/:board/board/clear-done', async (c) => {
     const body = await c.req.json<{ show?: unknown }>().catch(() => ({}) as { show?: unknown })
     return c.json(
       await clearDone({ tracker, store }, flow.current().workflow, c.var.actor, body.show === true),
@@ -681,20 +736,20 @@ export function createApp({
     await resumeEngine(store)
     return c.json({ ok: true })
   })
-  app.post('/api/items/:ref/stop', async (c) =>
+  app.post('/api/boards/:board/items/:ref/stop', async (c) =>
     c.json(await stopRun({ tracker, store }, flow.current().holdLabel, c.req.param('ref'))),
   )
   // A task a dispatch rule runs: only its Run ends, and the task becomes manual (D102).
-  app.post('/api/tasks/:ref/stop', async (c) =>
+  app.post('/api/boards/:board/tasks/:ref/stop', async (c) =>
     c.json(await stopRun({ tracker, store }, flow.current().holdLabel, c.req.param('ref'))),
   )
-  app.put('/api/items/:ref/hold', async (c) =>
+  app.put('/api/boards/:board/items/:ref/hold', async (c) =>
     c.json(await holdItem({ tracker, store }, flow.current().holdLabel, c.req.param('ref'))),
   )
-  app.delete('/api/items/:ref/hold', async (c) =>
+  app.delete('/api/boards/:board/items/:ref/hold', async (c) =>
     c.json(await releaseItem(tracker, flow.current().holdLabel, c.req.param('ref'))),
   )
-  app.delete('/api/items/:ref', async (c) => {
+  app.delete('/api/boards/:board/items/:ref', async (c) => {
     await deleteItem({ tracker, store }, c.req.param('ref'))
     return c.json({ ok: true })
   })
@@ -703,7 +758,7 @@ export function createApp({
     ...detail,
     comments: detail.comments.map((comment) => ({ ...comment, mine: isOwnComment(comment, by) })),
   })
-  app.get('/api/items/:ref', async (c) =>
+  app.get('/api/boards/:board/items/:ref', async (c) =>
     c.json(
       marked(
         await getItem(tracker, store, c.req.param('ref'), flow.current().rules),
@@ -711,7 +766,7 @@ export function createApp({
       ),
     ),
   )
-  app.patch('/api/items/:ref', async (c) => {
+  app.patch('/api/boards/:board/items/:ref', async (c) => {
     const body = await c.req.json<{ expectedVersion?: unknown; title?: unknown; body?: unknown }>()
     if (typeof body.expectedVersion !== 'string')
       throw new InvalidInput('expectedVersion is required')
@@ -724,14 +779,14 @@ export function createApp({
       }),
     )
   })
-  app.put('/api/items/:ref/assignee', async (c) => {
+  app.put('/api/boards/:board/items/:ref/assignee', async (c) => {
     const body = await c.req.json<{ assignee?: unknown }>()
     if (body.assignee !== null && typeof body.assignee !== 'string')
       throw new InvalidInput('assignee must be an id or null')
     return c.json(await assignItem(tracker, c.req.param('ref'), body.assignee ?? undefined))
   })
-  app.get('/api/people', async (c) => c.json((await tracker.people?.()) ?? []))
-  app.post('/api/items/:ref/comments', async (c) => {
+  app.get('/api/boards/:board/people', async (c) => c.json((await tracker.people?.()) ?? []))
+  app.post('/api/boards/:board/items/:ref/comments', async (c) => {
     const body = await c.req.json<{ body?: unknown }>()
     const comment = await addComment(tracker, {
       ref: c.req.param('ref'),
@@ -739,10 +794,10 @@ export function createApp({
     })
     return c.json(comment, 201)
   })
-  app.get('/api/tasks/:ref', async (c) =>
+  app.get('/api/boards/:board/tasks/:ref', async (c) =>
     c.json(marked(await getTask(tracker, store, c.req.param('ref')), c.var.actor.displayName)),
   )
-  app.post('/api/tasks/:ref/transition', async (c) => {
+  app.post('/api/boards/:board/tasks/:ref/transition', async (c) => {
     const body = await c.req.json<{ from?: unknown; to?: unknown }>()
     if (typeof body.from !== 'string' || typeof body.to !== 'string')
       throw new InvalidInput('from and to are required')
@@ -750,7 +805,7 @@ export function createApp({
       await moveTask({ tracker, store }, { ref: c.req.param('ref'), from: body.from, to: body.to }),
     )
   })
-  app.patch('/api/tasks/:ref', async (c) => {
+  app.patch('/api/boards/:board/tasks/:ref', async (c) => {
     const body = await c.req.json<{ expectedVersion?: unknown; title?: unknown; body?: unknown }>()
     if (typeof body.expectedVersion !== 'string')
       throw new InvalidInput('expectedVersion is required')
@@ -766,13 +821,13 @@ export function createApp({
       ),
     )
   })
-  app.delete('/api/tasks/:ref', async (c) => {
+  app.delete('/api/boards/:board/tasks/:ref', async (c) => {
     await deleteTask({ tracker, store }, c.req.param('ref'))
     return c.json({ ok: true })
   })
   // Items and tasks alike: the ref says which.
   for (const kind of ['items', 'tasks'])
-    app.delete(`/api/${kind}/:ref/comments/:id`, async (c) => {
+    app.delete(`/api/boards/:board/${kind}/:ref/comments/:id`, async (c) => {
       await deleteComment(tracker, {
         ref: c.req.param('ref'),
         id: c.req.param('id'),
@@ -780,7 +835,7 @@ export function createApp({
       })
       return c.json({ ok: true })
     })
-  app.post('/api/tasks/:ref/comments', async (c) => {
+  app.post('/api/boards/:board/tasks/:ref/comments', async (c) => {
     const body = await c.req.json<{ body?: unknown }>()
     const comment = await addComment(tracker, {
       ref: c.req.param('ref'),
@@ -789,7 +844,7 @@ export function createApp({
     return c.json(comment, 201)
   })
   app.post(
-    '/api/items/:ref/attachments',
+    '/api/boards/:board/items/:ref/attachments',
     // Room for the multipart envelope around a file at the limit.
     bodyLimit({
       maxSize: MAX_ATTACHMENT_BYTES + 64 * 1024,
@@ -806,11 +861,11 @@ export function createApp({
       return c.json(attachment, 201)
     },
   )
-  app.delete('/api/items/:ref/attachments/:id', async (c) => {
+  app.delete('/api/boards/:board/items/:ref/attachments/:id', async (c) => {
     await deleteAttachment(tracker, c.req.param('ref'), c.req.param('id'))
     return c.json({ ok: true })
   })
-  app.get('/api/items/:ref/attachments/:id', async (c) => {
+  app.get('/api/boards/:board/items/:ref/attachments/:id', async (c) => {
     const { attachment, data } = await tracker.readAttachment(c.req.param('ref'), c.req.param('id'))
     // Attachments are anyone's upload, so only raster images display in the page. Anything
     // else, SVG included (it can carry script), downloads as an opaque file.
@@ -824,25 +879,42 @@ export function createApp({
   })
   // Stateless (no sessionIdGenerator): a fresh server and transport per request, as the SDK
   // recommends for that mode.
+  // One board per address, /mcp?board=id, the first one this person sees without it (D155).
   app.all('/mcp', async (c) => {
-    const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
-    await createMcpServer({ tracker, store, flow, approvals, actor: c.var.actor }).connect(
-      transport,
-    )
-    return transport.handleRequest(c.req.raw)
+    const id = c.req.query('board')
+    const runtime = id === undefined ? boards.visible(c.var.actor)[0] : boards.get(c.var.actor, id)
+    if (runtime === undefined) return c.json({ error: 'you see no board' }, 403)
+    return here.run(runtime, async () => {
+      const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
+      await createMcpServer({
+        tracker,
+        store,
+        flow,
+        approvals,
+        actor: c.var.actor,
+        board: runtime.board,
+        boards: boards.visible(c.var.actor).map((r) => r.board),
+      }).connect(transport)
+      return transport.handleRequest(c.req.raw)
+    })
   })
   // The facade for agents the engine started: only a live Run's token gets in.
   app.all('/agent-mcp', async (c) => {
     const token = /^Bearer (.+)$/.exec(c.req.header('Authorization') ?? '')?.[1]
     const held = token === undefined ? undefined : tokens.resolve(token)
-    const run = held === undefined ? undefined : await store.getRun(held.runId)
+    // The Run's own board, which a removed board no longer is.
+    const runtime = boards.all().find((r) => r.board.id === held?.board)
+    const run =
+      held === undefined || runtime === undefined
+        ? undefined
+        : await runtime.store.getRun(held.runId)
     const rule = held?.rule
-    if (run?.state !== 'running' || rule === undefined)
+    if (runtime === undefined || run?.state !== 'running' || rule === undefined)
       return c.json({ error: 'not a live run token' }, 401)
     const transport = new WebStandardStreamableHTTPServerTransport({ enableJsonResponse: true })
     await createAgentMcpServer({
-      tracker,
-      store,
+      tracker: runtime.tracker.port,
+      store: runtime.store,
       run,
       rule,
       ask: (call, signal) =>

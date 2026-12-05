@@ -51,6 +51,12 @@ const commentUi = {
 const body = computed(() =>
   detail.value ? renderMarkdown(detail.value.task.body, detail.value.task.ref) : '',
 )
+const sections = computed(() =>
+  (detail.value?.task.sections ?? []).map((s) => ({
+    name: s.name,
+    html: renderMarkdown(s.body, props.taskRef),
+  })),
+)
 // Newest first on screen. The API keeps them oldest first, the order agents read them in.
 // What people and agents said; the lines buttons and moves leave go to the activity.
 const comments = computed(() =>
@@ -267,7 +273,9 @@ const authorOf = (c: Comment): string =>
         {{ detail?.task.ref ?? taskRef }}
         <UBadge
           v-if="detail"
-          :label="TASK_STATUS_DISPLAY[detail.task.status] ?? detail.task.status"
+          :label="
+            detail.task.statusName ?? TASK_STATUS_DISPLAY[detail.task.status] ?? detail.task.status
+          "
           :color="TASK_COLOR[detail.task.status] ?? 'neutral'"
           variant="subtle"
           size="sm"
@@ -359,6 +367,16 @@ const authorOf = (c: Comment): string =>
             <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
             <div v-if="detail.task.body" class="markdown" v-html="body" />
             <p v-else class="text-sm text-muted">No description.</p>
+            <section
+              v-for="s in sections"
+              :key="s.name"
+              class="flex flex-col gap-1"
+              :aria-label="s.name"
+            >
+              <h3 class="text-sm font-semibold text-highlighted">{{ s.name }}</h3>
+              <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
+              <div class="markdown" v-html="s.html" />
+            </section>
           </section>
 
           <!-- Not a <form>: the editor toolbar buttons would submit it. -->

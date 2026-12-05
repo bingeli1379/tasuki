@@ -11,6 +11,8 @@ export interface JiraOptions {
   dependencyLinkType: string
   // The account id whose items the engine takes; unset: everyone's (D133).
   assignee?: string
+  // Field ids of paragraph (rich text) fields read beside the description, read-only (D153).
+  paragraphFields?: string[]
 }
 
 function requireStrings(value: unknown, path: string): string[] {
@@ -45,5 +47,9 @@ export function parseOptions(raw: unknown): JiraOptions {
     ...(typeof o['assignee'] === 'string' && o['assignee'] !== ''
       ? { assignee: o['assignee'] }
       : {}),
+    ...(o['paragraphFields'] === undefined ||
+    (Array.isArray(o['paragraphFields']) && o['paragraphFields'].length === 0)
+      ? {}
+      : { paragraphFields: requireStrings(o['paragraphFields'], 'paragraphFields') }),
   }
 }
