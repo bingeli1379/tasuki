@@ -19,7 +19,8 @@ const jiraVars = [
   'JIRA_TEST_TASK_STATUSES',
   'JIRA_TEST_LINK_TYPE',
 ]
-// Only from `pnpm e2e:jira` (D145): the jira project empties the Jira test project first.
+// Only from `pnpm e2e:jira` or `pnpm e2e:jira-direct` (D145): either project empties the Jira
+// test project first.
 const withJira = process.env['TASUKI_TEST_JIRA'] === '1' && jiraVars.every((v) => process.env[v])
 
 // Only from `pnpm e2e:github` and `pnpm e2e:gitlab` (D154): each project closes every open
@@ -40,6 +41,14 @@ const dir = process.env['TASUKI_E2E_DIR']
 const picked = process.argv.flatMap((arg, i, all) =>
   arg === '--project' ? [all[i + 1]] : arg.startsWith('--project=') ? [arg.slice(10)] : [],
 )
+
+// Both Jira projects watch KAN, and a Jira project takes one engine (D66): jira-direct runs only
+// when asked for by name, never next to jira.
+const jiraProjects = ['jira', 'jira-direct'].filter((name) =>
+  name === 'jira' ? picked.length === 0 || picked.includes(name) : picked.includes(name),
+)
+if (withJira && jiraProjects.length > 1)
+  throw new Error('jira and jira-direct both watch the Jira test project: run them one at a time')
 
 // The Jira project is shared with whatever was tried on it by hand, and the engine under test
 // picks up any item in a watched status: a leftover [fake:hang] holds a Run slot for good. So
@@ -75,11 +84,7 @@ async function emptyJiraProject(): Promise<void> {
       throw new Error(`emptying the Jira test project: delete ${key} ${res.status}`)
   }
 }
-if (
-  withJira &&
-  (picked.length === 0 || picked.includes('jira')) &&
-  process.env['TASUKI_E2E_JIRA_EMPTIED'] === undefined
-) {
+if (withJira && jiraProjects.length > 0 && process.env['TASUKI_E2E_JIRA_EMPTIED'] === undefined) {
   process.env['TASUKI_E2E_JIRA_EMPTIED'] = '1'
   await emptyJiraProject()
 }
@@ -217,16 +222,17 @@ const stations = [
 // Stations keyed to another one's tracker status.
 const sharing: Record<string, string> = { 'split-done': 'refining' }
 
-// KAN has one To Do for both, so To Do shares Refining's there (D104, D113).
-const jiraSharing: Record<string, string> = { ...sharing, 'to-do': 'refining' }
-
-// Keyed by the KAN status ids the env maps each logical name to.
-function jiraWorkflow(): object {
+// Keyed by the KAN status ids the env maps each logical name to. Shared, two stations sit on one
+// KAN status and the store tells them apart (D104); direct, every station has one of its own and
+// the store keeps nothing, the way a project the statuses were pushed to runs (D135).
+function jiraWorkflow(shared: boolean): object {
   const keys: Record<string, string> = JSON.parse(String(process.env['JIRA_TEST_ITEM_STATUSES']))
+  const keyOf = (id: string): string | undefined =>
+    shared ? keys[sharing[id] ?? id] : sharing[id] === undefined ? keys[id] : undefined
   return {
     statuses: stations
-      .filter((s) => keys[jiraSharing[s.id] ?? s.id] !== undefined)
-      .map((s) => ({ ...s, key: keys[jiraSharing[s.id] ?? s.id] })),
+      .filter((s) => keyOf(s.id) !== undefined)
+      .map((s) => ({ ...s, key: keyOf(s.id) })),
     roles: DEFAULT_WORKFLOW.roles,
     taskStatuses: JSON.parse(String(process.env['JIRA_TEST_TASK_STATUSES'])),
   }
@@ -247,33 +253,32 @@ const trackers = [
     },
   },
   ...(withJira
-    ? [
-        {
-          name: 'jira',
-          api: 8789,
-          web: 5181,
-          config: {},
-          // Saved on the Tracker page's API by flow.setup.ts, like an admin would (D105).
-          tracker: {
-            plugin: '@tasuki/jira-cloud',
-            options: {
-              baseUrl: process.env['JIRA_BASE_URL'],
-              email: process.env['JIRA_EMAIL'],
-              apiToken: process.env['JIRA_API_TOKEN'],
-              project: process.env['JIRA_TEST_PROJECT'],
-              issueTypes: {
-                items: [process.env['JIRA_TEST_ITEM_TYPE']],
-                task: process.env['JIRA_TEST_TASK_TYPE'],
-              },
-              dependencyLinkType: process.env['JIRA_TEST_LINK_TYPE'],
+    ? jiraProjects.map((name) => ({
+        name,
+        // One at a time, so the two share ports.
+        api: 8789,
+        web: 5181,
+        config: {},
+        // Saved on the Tracker page's API by flow.setup.ts, like an admin would (D105).
+        tracker: {
+          plugin: '@tasuki/jira-cloud',
+          options: {
+            baseUrl: process.env['JIRA_BASE_URL'],
+            email: process.env['JIRA_EMAIL'],
+            apiToken: process.env['JIRA_API_TOKEN'],
+            project: process.env['JIRA_TEST_PROJECT'],
+            issueTypes: {
+              items: [process.env['JIRA_TEST_ITEM_TYPE']],
+              task: process.env['JIRA_TEST_TASK_TYPE'],
             },
-          },
-          flow: {
-            workflow: jiraWorkflow(),
-            rules,
+            dependencyLinkType: process.env['JIRA_TEST_LINK_TYPE'],
           },
         },
-      ]
+        flow: {
+          workflow: jiraWorkflow(name === 'jira'),
+          rules,
+        },
+      }))
     : []),
 ]
 
@@ -392,7 +397,10 @@ const config: PlaywrightTestConfig = defineConfig({
       use: { baseURL: `http://localhost:${t.web}`, browserName: 'chromium' as const },
       ...('testMatch' in t
         ? { testMatch: t.testMatch }
-        : { testIgnore: SIGN_IN_SPECS, dependencies: [`${t.name}-flow`] }),
+        : // The settings pages are the same on either flow; jira-direct runs the board.
+          t.name === 'jira-direct'
+          ? { testMatch: 'board.spec.ts', dependencies: [`${t.name}-flow`] }
+          : { testIgnore: SIGN_IN_SPECS, dependencies: [`${t.name}-flow`] }),
     })),
     ...sources.map((t) => ({
       name: t.name,

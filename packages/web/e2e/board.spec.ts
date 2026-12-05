@@ -14,7 +14,7 @@ const reloadUntilVisible = async (page: Page, card: Locator): Promise<void> => {
 // A whole run leaves some thirty items on KAN, the dispatch one with its tasks: one at a time
 // they took longer than the hook's 30 seconds, so they go a few at once, with time to spare.
 test.afterAll(async () => {
-  if (test.info().project.name !== 'jira') return
+  if (!test.info().project.name.startsWith('jira')) return
   test.setTimeout(120_000)
   const { JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN } = process.env
   const auth = Buffer.from(`${JIRA_EMAIL}:${JIRA_API_TOKEN}`).toString('base64')
@@ -196,6 +196,7 @@ test('two stations on one tracker status keep the item apart, and the tracker st
   page,
   request,
 }, info) => {
+  test.skip(info.project.name === 'jira-direct', 'every station has a status of its own there')
   const title = `e2e shared ${Date.now()}`
   const ref = await createThroughApi(request, title)
   await page.goto('/')
