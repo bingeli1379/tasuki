@@ -56,6 +56,7 @@ describe('scopedStore (D155)', () => {
       issue: 'https://github.com/o/r/issues/1',
       ref: 'TSK-1',
       closed: false,
+      assignees: [],
     })
     expect(await a.sourceLinks()).toEqual([])
     expect((await b.sourceLinks())[0]?.ref).toBe('TSK-1')

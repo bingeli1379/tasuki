@@ -6,4 +6,9 @@ export interface SourceLink {
   issue: string
   ref: Ref
   closed: boolean
+  // Who the issue is assigned to, as of the last sync: an issue may have several (D158).
+  assignees: readonly string[]
+  // What a person chose to leave on the issue when they moved its item to done. Nothing goes
+  // on the issue that no person chose to put there (D158).
+  closing?: string
 }

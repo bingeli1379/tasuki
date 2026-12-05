@@ -68,7 +68,9 @@ export async function listBoard(
     filter === undefined
       ? all
       : all.filter((i) =>
-          i.assignee === undefined ? filter.unassigned : filter.people.includes(i.assignee),
+          i.assignee === undefined
+            ? filter.unassigned
+            : (i.assignees ?? [i.assignee]).some((p) => filter.people.includes(p)),
         )
   // After the tracker, which takes seconds on Jira: read alongside it, a Run that ended
   // meanwhile shows as Running on a card already in its outcome's column.

@@ -94,4 +94,10 @@ export const STORE_MIGRATIONS: readonly (readonly string[])[] = [
       closed BOOLEAN NOT NULL
     ) ${TABLE}`,
   ],
+  // D158: who the issue is assigned to, and what a person chose to leave on it at done.
+  [
+    `ALTER TABLE source_link ADD COLUMN assignees TEXT NOT NULL`,
+    `UPDATE source_link SET assignees = '[]'`,
+    `ALTER TABLE source_link ADD COLUMN closing TEXT`,
+  ],
 ]

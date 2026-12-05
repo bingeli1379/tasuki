@@ -667,6 +667,8 @@ export function createApp({
     )
     return c.json({
       ...board,
+      // Its items came from a source: a move to done asks what to leave on the issue (D158).
+      sourced: trackerSettings.sourced(),
       unmatched: flow.unmatched,
       approvals: approvals.pending(),
       blockedAgents: [...agentSettings.blocked()],
@@ -688,10 +690,20 @@ export function createApp({
     })
     return c.json(item, 201)
   })
+  app.get('/api/boards/:board/items/:ref/closing', async (c) => {
+    const draft = await trackerSettings.closingDraft(c.req.param('ref'))
+    if (draft === undefined) throw new NotFound(`${c.req.param('ref')} came from no issue`)
+    return c.json(draft)
+  })
   app.post('/api/boards/:board/items/:ref/transition', async (c) => {
-    const body = await c.req.json<{ from?: unknown; to?: unknown }>()
+    const body = await c.req.json<{ from?: unknown; to?: unknown; closing?: unknown }>()
     if (typeof body.from !== 'string' || typeof body.to !== 'string')
       throw new InvalidInput('from and to are required')
+    await trackerSettings.chooseClosing(
+      c.req.param('ref'),
+      body.to,
+      typeof body.closing === 'string' ? body.closing : undefined,
+    )
     return c.json(
       await moveItem(tracker, flow.current().workflow, {
         ref: c.req.param('ref'),
@@ -890,6 +902,7 @@ export function createApp({
         tracker,
         store,
         flow,
+        closings: trackerSettings,
         approvals,
         actor: c.var.actor,
         board: runtime.board,

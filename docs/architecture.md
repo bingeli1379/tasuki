@@ -73,7 +73,7 @@ TrackerPort 的每個方法各自生效，兩次呼叫之間沒有 transaction�
 
 tracker 上有 status 沒對到任何一站的 item 時（D134），最裡面再包一層（`withUnkeyedItems`）：把它們讀成流程 `roles.unmapped` 那站（沒設是 `entry`），從那站移走時照 item 真正的 status 去轉。
 
-Tracker 頁選的是 source（GitHub、GitLab Issues，D154）時，最裡面那層不是 source 的 plugin，是 store 那個 plugin 的 tracker 角色，options 全部留空（store 的 plugin 沒有 tracker 時用內建的 sqlite）。core 先包一層 `withSourcedItems`：`get` 一張拉進來的 item 時現場讀它的 issue，issue 內文與每則留言各變成一段 `sections`；`list` 不讀。上面那幾層照舊包在外面。每輪 poll 開頭（狀態都對上之後、復原之前）engine 跑一次 `syncSource`，走最外層包好的 tracker：拉進新的 open issue、進 `done` 的關 issue 並留摘要、issue 那邊關或重開時移卡。source 的 `list` 跟 Jira 一樣會落後寫入幾秒（GitHub 實測新 issue 約 5 秒才列出、關掉的約 3 秒才消失），所以 `list` 暗示的變化都先用 `get` 讀過 issue 本身才動。
+Tracker 頁選的是 source（GitHub、GitLab Issues，D154）時，最裡面那層不是 source 的 plugin，是 store 那個 plugin 的 tracker 角色，options 全部留空（store 的 plugin 沒有 tracker 時用內建的 sqlite）。core 先包一層 `withSourcedItems`：`get` 一張拉進來的 item 時現場讀它的 issue，issue 內文與每則留言各變成一段 `sections`；`list` 不讀 source，只從 store 的同步紀錄套上 issue 的指派人（本地的 tracker 沒有人可以指派），engine 照 source 的 `assignee` 認領，看板照它篩人（D158）。上面那幾層照舊包在外面。每輪 poll 開頭（狀態都對上之後、復原之前）engine 跑一次 `syncSource`，走最外層包好的 tracker：拉進新的 open issue、抄下每張的指派人、進 `done` 的關 issue（只留人移進 `done` 時選的那段字，沒選就不留，D158）、issue 那邊關或重開時移卡。source 的 `list` 跟 Jira 一樣會落後寫入幾秒（GitHub 實測新 issue 約 5 秒才列出、關掉的約 3 秒才消失），所以 `list` 暗示的變化都先用 `get` 讀過 issue 本身才動。
 
 tracker 設了 assignee 時（D133），engine 認領與接回 item 用的是再包一層的 tracker（`assignedOnly`），每次 `list` 都照當下的 assignee 濾掉不是那個人的 item，task 不濾；看板、REST、使用者 MCP 拿到的是沒濾的那個，自己決定列哪些。
 

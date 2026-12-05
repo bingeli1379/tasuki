@@ -1829,10 +1829,10 @@
 - 決定（作者 2026-12-05）：
   - 新的 plugin 角色 `source`，跟 tracker、store、runner、auth 並列，契約只有：列出符合條件的 open issue、讀一張 issue 與它的留言（不見了回 `undefined`）、留言、關閉、重開。GitHub（`@tasuki/github`）與 GitLab（`@tasuki/gitlab`）是官方 plugin，各自只實作這一層。
   - Tracker 頁選到帶 `source` 的 plugin 時，卡片放在本地：用 store 那個 plugin 的 tracker 角色，options 全部留空（postgres 這類留空時用 store 的連線，D130）；store 的 plugin 沒有 tracker 角色時用內建的 sqlite。core 在它外面包一層同步，跟 D104 的站一樣，engine、REST、使用者 MCP 拿到的都是包過的那個。
-  - 拉進來：每輪 poll 列一次 open issue，沒有對應卡片的建一張，落在 `entry` 那站，title 照抄 issue，body 留空給人寫筆記。要拉誰的由 plugin 的 `assignee` 決定（`narrows`，空著是全部，同 D133）。被人在 tasuki 刪掉的卡不再拉回來。
+  - 拉進來：每輪 poll 列一次 open issue，沒有對應卡片的建一張，落在 `entry` 那站，title 照抄 issue，body 留空給人寫筆記。要拉誰的由 plugin 的 `assignee` 決定（`narrows`，空著是全部，同 D133）（D158 改了：open issue 全部拉進來，`assignee` 只決定 agent 接誰的）。被人在 tasuki 刪掉的卡不再拉回來。
   - 讀卡：對應到 issue 的卡，`get` 時現場讀 issue，issue 內文與每則留言各變成一段 `sections`（D153），agent 的 `get_item` 原樣拿到。`list` 不讀，看板不會每輪多打 GitHub。
-  - 收尾：卡片進到 `done` 角色那站，留一則摘要再關 issue。摘要是這張卡每個成功的 Run 回報的 summary，依時間排。
-  - issue 那邊先動的：在 GitHub 上被關掉（例如 PR 寫了 `Closes #12`，merge 時 GitHub 自己關），卡片移到 `done` 那站，算人動的，跑著的 Run 照 D153 收掉；這張卡有成功過的 Run 才補摘要，一次都沒有的（手動 close not planned）安靜收掉。在 GitHub 重開，卡片回到 `entry`。人在 tasuki 把卡從 `done` 移走，issue 跟著重開。
+  - 收尾：卡片進到 `done` 角色那站，留一則摘要再關 issue。摘要是這張卡每個成功的 Run 回報的 summary，依時間排。（D158 改了：摘要只當跳框裡的草稿，issue 上只留人選的字。）
+  - issue 那邊先動的：在 GitHub 上被關掉（例如 PR 寫了 `Closes #12`，merge 時 GitHub 自己關），卡片移到 `done` 那站，算人動的，跑著的 Run 照 D153 收掉；這張卡有成功過的 Run 才補摘要，一次都沒有的（手動 close not planned）安靜收掉（D158 改了：一律不補）。在 GitHub 重開，卡片回到 `entry`。人在 tasuki 把卡從 `done` 移走，issue 跟著重開。
   - 分辨哪一邊先動，靠 store 記的上次同步結果：每張 issue 一筆 `{ issue, ref, closed }`。issue 的狀態跟上次不同就是 issue 那邊動的，以它為準；不然看卡片在不在 `done`。兩邊同一輪都動了，issue 那邊贏。
   - 不寫心跳、不寫 issue 上的「誰接走了」：一個 repo 只會有一台在接（作者 2026-12-05）。
 - 理由：照 tracker 做，站要同步到 Projects，附件、排序、心跳三個洞都要填，還要叫使用者多建一個 Project；這些換到的是團隊在 GitHub 上看得到進度，而作者的情境沒有團隊。只讓 issue 進出兩次，平台那層小到 GitLab 幾乎是照抄，本地那層只寫一份。放在 core 而不是 plugin 裡，因為只有 core 知道哪站是 `done`、Run 有沒有成功過，plugin 拿到的 `ctx` 只有 status 對照（D44 不讓 plugin 偷用 core 沒公開的東西）。
@@ -1889,3 +1889,19 @@
   - Jira 上建卡，看板會出現兩張同一張卡：建卡那幾秒裡看板的重讀先回來、已經列出這張，POST 回來又加一次。改成跟移動一樣先去重。board.spec 多一條：攔住 POST 等重讀列出卡再放行，修前看到兩張。
   - GitHub、GitLab 同步留的紀錄（`Brought in from #12.`、issue 那邊關或重開的移動）作者是人，看板顯示成 You。這是 engine 在 poll 裡做的，改成 `engine`（D74 的 system 紀錄只給人按按鈕留）。
 - 重新檢視：KAN 的 status 對照再變時；五套跑太久要拆 CI 時。
+
+## D158 issue 來源：open issue 全部上看板、assignee 只管 agent 接誰的；收尾留言由人決定
+
+- 背景：2026-12-05 作者自測 GitHub 來源時要兩件事。一是跟 Jira 一樣（D144）：看得到所有 issue，只有指派給某人的才讓 agent 做，看板上有篩人的下拉；D154 原本把 `assignee` 放在拉 issue 那一步，別人的 issue 根本進不來。二是收尾那則留言：D154 進 `done` 時自動貼上每個 Run 的 summary，GitHub 上的人可能不想看到 AI 寫的東西，要由使用者決定。GitLab 一樣。
+- 決定（作者 2026-12-05）：
+  - open issue 全部拉進來。plugin 的 `assignee` 成為 SourcePort 的 `assignee`，跟 tracker 的一樣只決定 engine 認領誰的（D133），`narrows` 照舊。SourcePort 多 `people()`（GitHub 的 `/assignees`、GitLab 的 `members/all`，帶頭像），看板的篩人下拉就出現了。
+  - 本地的 tracker 沒有人可以指派，issue 的指派人每輪同步抄進 store 的 `source_link.assignees`，`withSourcedItems` 在 `list` 與 `get` 時套到卡片上。一張 issue 可以指派給好幾個人：卡片的 `assignee` 是 engine 的 assignee（在名單裡時），不然是第一個；整串放在 `WorkUnit.assignees`，看板篩人時名單裡任何一個都算（作者選的）。
+  - 不從 tasuki 改指派：issue 只進出兩次（D154），要改去 GitHub、GitLab 改。
+  - 收尾：移進 `done` 時跳一個框，先填好 summary 當草稿，人可以改、換成自己的字、或清空不留言，按 Close issue 才移；按 Cancel 不移。選的字存在 `source_link.closing`，同步那輪留言再關 issue，關完清掉。從看板與使用者 MCP 走同一個 `chooseClosing`（D57）：REST 的 `transition` 多一個選填的 `closing`，`move_item` 在接 source 的版子上多一個選填的 `closing_comment`，沒給就不留。草稿是 `GET /api/boards/:board/items/:ref/closing`。
+  - issue 上只出現人看過、選了要留的字：在 GitHub、GitLab 那邊被關掉時不再補 summary，規則把卡送進 `done` 時也不留。
+  - 從卡片詳情移到 Done 時，詳情框先關掉再跳收尾框，不然詳情的遮罩會蓋住收尾框，按不到 Close issue（E2E 抓到的）。
+- 理由：跟 Jira 同一套「看全部、agent 只接某人的」，人不用記兩套。存在 store 的同步紀錄，因為只有它跟著 issue、本地的卡片沒有人；放 store 也讓收尾留言交給同步那輪去做，不會跟看板同時去碰 issue。
+- 沒選的：從 tasuki 指派寫回 GitHub（見上）；Tracker 頁設一次收尾要不要留言（作者選每次跳框）；把空字串跟沒給分開存（同步時兩者都是不留言，多一條規則沒換到東西）。
+- 代價：第一次換上這版時，repo 裡別人的 open issue 會一次全部進到 To Do。store 的 `source_link` 多兩欄，五個 store 各一條 migration。
+- 實測：`pnpm test` 969 條（1 條 skip）、`pnpm check` 0 error。store 契約的那條在 sqlite、Postgres、MySQL、SQL Server、MongoDB 都過。core 多的：同步抄指派人並跟著改、只留人選的字並在關完清掉、沒人選就只關、那邊關掉不留言；草稿只收成功的 Run 依時間排、沒有就空的、不是拉進來的卡沒有草稿；人選的字去頭尾空白、空白當沒留；卡片帶 engine 的 assignee 優先、沒設時是第一個、人員清單來自 source；看板篩人比對整串名單（不改時這條是紅的）。plugin 的假 API 多驗全部拉進來帶指派人、人員與頭像。`pnpm test:github` 16 條、`pnpm test:gitlab` 15 條打真的 repo 過。`pnpm e2e:github`、`pnpm e2e:gitlab` 各 4 條過：移到 Done 跳出 `Close #N`，草稿是 split 的 summary，換成自己的字送出後 issue 上只有那則；指派給自己與沒指派的兩張都進 To Do，篩自己只剩自己那張。`pnpm e2e` 37 條過。
+- 重新檢視：有團隊要在 tasuki 裡指派時；要一次設好收尾規則不想每次跳框時。

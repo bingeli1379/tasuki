@@ -408,6 +408,7 @@ async function load(): Promise<void> {
       paused: boolean
       roles: { done?: string }
       cleared: number
+      sourced: boolean
       unmatched: string[]
       failed: Record<string, { outcome: 'failed' | 'max_attempts'; rule: string; attempts: number }>
       approvals: Approval[]
@@ -439,6 +440,7 @@ async function load(): Promise<void> {
     holdLabel.value = board.holdLabel
     paused.value = board.paused
     doneStatus.value = board.roles.done
+    sourced.value = board.sourced
     cleared.value = board.cleared
     assignee.value = board.assignee
     blockedAgents.value = board.blockedAgents
@@ -524,8 +526,48 @@ async function create(): Promise<void> {
   }
 }
 
-async function move(item: Item, to: string): Promise<void> {
+// A board whose items came from issues closes one when its item reaches done, and the person
+// says what goes on it, the agents' summary offered as a draft: plenty of people would rather
+// not see an AI's words on their issues (D158).
+const sourced = ref(false)
+const closing = ref<{
+  item: Item
+  to: string
+  issue: { name: string; url: string }
+  text: string
+}>()
+const closingOpen = computed({
+  get: () => closing.value !== undefined,
+  set: (isOpen: boolean) => {
+    if (!isOpen) closing.value = undefined
+  },
+})
+function closeIssue(): void {
+  const asked = closing.value
+  if (asked === undefined) return
+  closing.value = undefined
+  void move(asked.item, asked.to, asked.text)
+}
+
+async function move(item: Item, to: string, chosen?: string): Promise<void> {
   if (item.status === to || pending.value.includes(item.ref)) return
+  if (sourced.value && to === doneStatus.value && chosen === undefined) {
+    try {
+      const found = await call<{ issue: { name: string; url: string }; draft: string }>(
+        `/api/items/${encodeURIComponent(item.ref)}/closing`,
+      )
+      // The detail's overlay would sit over this one; the decision is made, as an Accept is.
+      detailOpen.value = false
+      closing.value = { item, to, issue: found.issue, text: found.draft }
+      return
+    } catch (e) {
+      // 404: a card made on the board, with no issue to close.
+      if (!(e instanceof ApiError && e.status === 404)) {
+        toast.add({ title: messageOf(e), color: 'error' })
+        return
+      }
+    }
+  }
   pending.value.push(item.ref)
   // Moved right away: a Jira move takes a few seconds and the card should not sit still.
   place({ ...item, status: to })
@@ -533,7 +575,11 @@ async function move(item: Item, to: string): Promise<void> {
     // Not a reload, for the same reason as create.
     const moved = await call<Item>(
       `/api/items/${item.ref}/transition`,
-      sendJson('POST', { from: item.status, to }),
+      sendJson('POST', {
+        from: item.status,
+        to,
+        ...(chosen === undefined ? {} : { closing: chosen }),
+      }),
     )
     place(moved)
     remember(moved, item.ref, item)
@@ -850,6 +896,40 @@ onMounted(start)
                     @click="create"
                   />
                 </div>
+              </template>
+            </UModal>
+            <UModal
+              v-model:open="closingOpen"
+              :title="`Close ${closing?.issue.name ?? 'the issue'}`"
+              description="Done closes its issue. What is here goes on it as a comment: change it, write your own, or empty it to close without one."
+              :ui="{ content: 'sm:max-w-2xl' }"
+            >
+              <template #body>
+                <div v-if="closing" class="flex flex-col gap-2">
+                  <ULink :to="closing.issue.url" target="_blank" class="text-sm text-muted">
+                    {{ closing.issue.url }}
+                  </ULink>
+                  <UFormField label="Comment">
+                    <UTextarea
+                      v-model="closing.text"
+                      placeholder="No comment"
+                      :rows="8"
+                      autoresize
+                      class="w-full"
+                    />
+                  </UFormField>
+                </div>
+              </template>
+              <template #footer>
+                <span class="ms-auto flex gap-2">
+                  <UButton
+                    label="Cancel"
+                    color="neutral"
+                    variant="ghost"
+                    @click="closingOpen = false"
+                  />
+                  <UButton label="Close issue" @click="closeIssue" />
+                </span>
               </template>
             </UModal>
             <UTooltip

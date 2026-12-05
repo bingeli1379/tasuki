@@ -23,6 +23,9 @@ export interface WorkUnit {
   // or the tracker has no assignees (sqlite, postgres).
   assignee?: string
   assigneeName?: string
+  // Everyone it is assigned to, where a tracker takes several, as an issue does (D158); assignee
+  // is then the engine's own when it is one of them, else the first.
+  assignees?: readonly string[]
   labels: string[]
   // Tasks only.
   origin?: Origin

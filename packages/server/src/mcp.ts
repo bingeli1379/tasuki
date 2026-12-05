@@ -31,12 +31,15 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
 import { z } from 'zod'
 import type { Approvals } from './approvals'
 import type { LiveFlow } from './flow'
+import type { LiveTracker } from './tracker-settings'
 
 export interface McpDeps {
   tracker: TrackerPort
   store: StorePort
   // Read once: a server lives for one request.
   flow: LiveFlow
+  // What a move to done leaves on the issue of a sourced board (D158).
+  closings: Pick<LiveTracker, 'sourced' | 'chooseClosing'>
   approvals: Approvals
   actor: Account
   // The board this address serves, and every board the person sees, for list_boards (D155).
@@ -54,6 +57,7 @@ export function createMcpServer({
   tracker,
   store,
   flow,
+  closings,
   approvals,
   actor,
   board,
@@ -143,9 +147,24 @@ export function createMcpServer({
         ref: z.string().describe('The item ref, e.g. TSK-12'),
         from: z.string().describe(`Logical status the item is in now, e.g. ${entry}`),
         to: z.string().describe('Logical status to move it to; must be a board column'),
+        ...(closings.sourced()
+          ? {
+              closing_comment: z
+                .string()
+                .optional()
+                .describe(
+                  `Moving to ${workflow.roles.done ?? 'done'} closes the item's issue: what to ` +
+                    'leave on it as it closes, as the person wants it worded. Left out, it closes ' +
+                    'without a word.',
+                ),
+            }
+          : {}),
       },
     },
-    async (input) => json(await moveItem(tracker, workflow, input)),
+    async ({ closing_comment, ...input }) => {
+      await closings.chooseClosing(input.ref, input.to, closing_comment)
+      return json(await moveItem(tracker, workflow, input))
+    },
   )
   server.registerTool(
     'rank_item',

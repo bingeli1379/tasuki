@@ -1,6 +1,6 @@
 import { API_VERSION, definePlugin, type Plugin } from '@tasuki/core'
 import { createHttp } from './client'
-import { assignees, createGitHubSource, type GitHubOptions } from './source'
+import { createGitHubSource, people, type GitHubOptions } from './source'
 
 export * from './client'
 export * from './source'
@@ -45,13 +45,14 @@ const plugin: Plugin = definePlugin({
           type: 'select',
           narrows: true,
           placeholder: 'Everyone',
-          description: 'Only open issues assigned to them come onto the board.',
+          description:
+            'Every open issue comes onto the board; the agents work only on the ones assigned to them.',
         },
       ],
       async choices(options) {
         const { repo, token } = parseOptions(options)
-        const logins = await assignees(createHttp(token), repo)
-        return { assignee: logins.map((l) => ({ value: l, label: l })) }
+        const found = await people(createHttp(token), repo)
+        return { assignee: found.map((p) => ({ value: p.id, label: p.name })) }
       },
     },
   },

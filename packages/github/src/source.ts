@@ -1,11 +1,12 @@
-import type { SourceComment, SourceIssue, SourcePort } from '@tasuki/core'
+import type { Person, SourceComment, SourceIssue, SourcePort } from '@tasuki/core'
 import { GitHubHttpError, type GitHubHttp, type GitHubResponse } from './client'
 
 export interface GitHubOptions {
   // owner/name
   repo: string
   token: string
-  // A login: only issues assigned to it are taken. Unset: every open issue (D133).
+  // A login: the agents work only on issues assigned to it, while every open issue comes onto
+  // the board. Unset: everyone's (D158).
   assignee?: string
 }
 
@@ -15,6 +16,7 @@ interface RawIssue {
   title: string
   body: string | null
   state: string
+  assignees?: { login: string }[]
   pull_request?: unknown
 }
 
@@ -39,6 +41,7 @@ const toIssue = (r: RawIssue): SourceIssue => ({
   title: r.title,
   body: r.body ?? '',
   closed: r.state === 'closed',
+  assignees: (r.assignees ?? []).map((a) => a.login),
 })
 
 export function createGitHubSource(http: GitHubHttp, options: GitHubOptions): SourcePort {
@@ -59,13 +62,11 @@ export function createGitHubSource(http: GitHubHttp, options: GitHubOptions): So
     }
     return out
   }
-  const assignee =
-    options.assignee === undefined ? '' : `&assignee=${encodeURIComponent(options.assignee)}`
   return {
+    ...(options.assignee === undefined ? {} : { assignee: options.assignee }),
+    people: () => people(http, options.repo),
     async list() {
-      const raw = await all<RawIssue>(
-        `/repos/${options.repo}/issues?state=open&per_page=100${assignee}`,
-      )
+      const raw = await all<RawIssue>(`/repos/${options.repo}/issues?state=open&per_page=100`)
       // The issues list carries pull requests too.
       return raw.filter((r) => r.pull_request === undefined).map(toIssue)
     },
@@ -101,9 +102,9 @@ export function createGitHubSource(http: GitHubHttp, options: GitHubOptions): So
   }
 }
 
-// Who issues in the repo can be assigned to, for the Tracker page.
-export async function assignees(http: GitHubHttp, repo: string): Promise<string[]> {
-  const out: string[] = []
+// Who issues in the repo can be assigned to, for the Tracker page and the board's filter.
+export async function people(http: GitHubHttp, repo: string): Promise<Person[]> {
+  const out: Person[] = []
   for (
     let next: string | undefined = `/repos/${repo}/assignees?per_page=100`;
     next !== undefined;
@@ -113,7 +114,13 @@ export async function assignees(http: GitHubHttp, repo: string): Promise<string[
       const message = (res.body as { message?: string } | undefined)?.message ?? ''
       throw new Error(`GitHub could not read ${repo}: ${res.status} ${message}`)
     }
-    out.push(...(res.body as { login: string }[]).map((u) => u.login))
+    out.push(
+      ...(res.body as { login: string; avatar_url?: string }[]).map((u) => ({
+        id: u.login,
+        name: u.login,
+        ...(u.avatar_url === undefined ? {} : { avatar: u.avatar_url }),
+      })),
+    )
     next = res.next
   }
   return out

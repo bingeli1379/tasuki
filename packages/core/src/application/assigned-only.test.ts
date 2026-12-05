@@ -82,6 +82,15 @@ describe('only one person’s items (D133)', () => {
     expect(await items({ people: ['eli', 'amy'], unassigned: false })).toEqual([mine, amys])
     expect(await items({ people: [], unassigned: true })).toEqual([nobodys])
     expect(await items({ people: ['eli'], unassigned: true })).toEqual([mine, nobodys])
+    // An issue assigned to several is listed under each of them (D158).
+    const shared = unit('X-5', { assignee: 'amy', assignees: ['amy', 'eli'] })
+    const both = tracker(undefined, {
+      list: (kind: string) => Promise.resolve(kind === 'item' ? [shared] : []),
+    })
+    expect((await board(both, { people: ['eli'], unassigned: false })).columns[0]?.items).toEqual([
+      shared,
+    ])
+    expect((await board(both, { people: ['bo'], unassigned: true })).columns[0]?.items).toEqual([])
   })
 
   it('a Run on an item assigned to someone else is asked to wind down, as if moved', async () => {

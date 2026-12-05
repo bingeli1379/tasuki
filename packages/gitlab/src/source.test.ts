@@ -26,6 +26,7 @@ function fakeGitLab(project = 'group/sub/proj') {
     title: i.title,
     description: i.description,
     state: i.state,
+    assignees: i.assignees.map((username) => ({ username })),
   })
   const page = <T>(all: T[], path: string) => {
     const at = Number(/[?&]page=(\d+)/.exec(path)?.[1] ?? '1')
@@ -46,6 +47,18 @@ function fakeGitLab(project = 'group/sub/proj') {
       )
       return page(open.map(raw), path)
     }
+    if (
+      method === 'GET' &&
+      path.startsWith(`/projects/${encodeURIComponent(project)}/members/all?`)
+    )
+      return page(
+        [
+          { username: 'eli', name: 'Eli Ye', avatar_url: 'https://gitlab.example/eli.png' },
+          { username: 'ann', name: 'Ann', avatar_url: null },
+          { username: 'bo' },
+        ],
+        path,
+      )
     const m = /^(.+)\/(\d+)(\/notes)?/.exec(path)
     const issue = m?.[1] === base ? issues.get(Number(m[2])) : undefined
     if (issue === undefined) return { status: 404, body: { message: '404 Not found' } }
@@ -101,7 +114,7 @@ describeSourceContract('gitlab (fake)', async () => {
 })
 
 describe('gitlab source', () => {
-  it('takes only the assignee asked for, reads every page, and leaves out what GitLab says itself', async () => {
+  it('takes every open issue with its assignees, reads every page, and leaves out what GitLab says itself (D158)', async () => {
     const gl = fakeGitLab()
     gl.add('mine 1', 'a', { assignees: ['eli'] })
     gl.add('theirs', 'b', { assignees: ['ann'] })
@@ -119,10 +132,17 @@ describe('gitlab source', () => {
     })
     gl.add('mine 3', 'c', { assignees: ['eli'] })
     const mine = createGitLabSource(gl.http, { ...options, assignee: 'eli' })
-    expect((await mine.list()).map((i) => [i.name, i.title, i.body])).toEqual([
-      ['#1', 'mine 1', 'a'],
-      ['#3', 'mine 2', ''],
-      ['#4', 'mine 3', 'c'],
+    expect((await mine.list()).map((i) => [i.name, i.title, i.body, i.assignees])).toEqual([
+      ['#1', 'mine 1', 'a', ['eli']],
+      ['#2', 'theirs', 'b', ['ann']],
+      ['#3', 'mine 2', '', ['eli']],
+      ['#4', 'mine 3', 'c', ['eli']],
+    ])
+    expect(mine.assignee).toBe('eli')
+    expect(await mine.people?.()).toEqual([
+      { id: 'eli', name: 'Eli Ye', avatar: 'https://gitlab.example/eli.png' },
+      { id: 'ann', name: 'Ann' },
+      { id: 'bo', name: 'bo' },
     ])
     expect((await mine.get(gl.url(3)))?.comments).toEqual([
       { author: 'ann', createdAt: '2', body: 'Looks fine.' },

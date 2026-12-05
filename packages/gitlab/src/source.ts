@@ -1,4 +1,4 @@
-import type { SourceComment, SourceIssue, SourcePort } from '@tasuki/core'
+import type { Person, SourceComment, SourceIssue, SourcePort } from '@tasuki/core'
 import { GitLabHttpError, type GitLabHttp, type GitLabResponse } from './client'
 
 export interface GitLabOptions {
@@ -7,7 +7,8 @@ export interface GitLabOptions {
   // The project's path, group/subgroup/name.
   project: string
   token: string
-  // A username: only issues assigned to it are taken. Unset: every open issue (D133).
+  // A username: the agents work only on issues assigned to it, while every open issue comes
+  // onto the board. Unset: everyone's (D158).
   assignee?: string
 }
 
@@ -17,6 +18,7 @@ interface RawIssue {
   title: string
   description: string | null
   state: string
+  assignees?: { username: string }[]
 }
 
 interface RawNote {
@@ -34,6 +36,7 @@ const toIssue = (r: RawIssue): SourceIssue => ({
   title: r.title,
   body: r.description ?? '',
   closed: r.state === 'closed',
+  assignees: (r.assignees ?? []).map((a) => a.username),
 })
 
 const projectPath = (project: string) => `/projects/${encodeURIComponent(project)}`
@@ -68,14 +71,12 @@ export function createGitLabSource(http: GitLabHttp, options: GitLabOptions): So
     }
     return out
   }
-  const assignee =
-    options.assignee === undefined
-      ? ''
-      : `&assignee_username=${encodeURIComponent(options.assignee)}`
   return {
+    ...(options.assignee === undefined ? {} : { assignee: options.assignee }),
+    people: () => people(http, options.project),
     async list() {
       const raw = await all<RawIssue>(
-        `${projectPath(options.project)}/issues?state=opened&per_page=100${assignee}`,
+        `${projectPath(options.project)}/issues?state=opened&per_page=100`,
       )
       return raw.map(toIssue)
     },
@@ -112,9 +113,9 @@ export function createGitLabSource(http: GitLabHttp, options: GitLabOptions): So
   }
 }
 
-// Who issues in the project can be assigned to, for the Tracker page.
-export async function assignees(http: GitLabHttp, project: string): Promise<string[]> {
-  const out: string[] = []
+// Who issues in the project can be assigned to, for the Tracker page and the board's filter.
+export async function people(http: GitLabHttp, project: string): Promise<Person[]> {
+  const out: Person[] = []
   for (
     let next: string | undefined = `${projectPath(project)}/members/all?per_page=100`;
     next !== undefined;
@@ -124,7 +125,15 @@ export async function assignees(http: GitLabHttp, project: string): Promise<stri
       throw new Error(
         `GitLab could not read ${project}: ${res.status} ${JSON.stringify((res.body as { message?: unknown } | undefined)?.message ?? '')}`,
       )
-    out.push(...(res.body as { username: string }[]).map((u) => u.username))
+    out.push(
+      ...(res.body as { username: string; name?: string; avatar_url?: string | null }[]).map(
+        (u) => ({
+          id: u.username,
+          name: u.name ?? u.username,
+          ...(typeof u.avatar_url === 'string' ? { avatar: u.avatar_url } : {}),
+        }),
+      ),
+    )
     next = res.next
   }
   return out
