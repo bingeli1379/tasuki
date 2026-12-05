@@ -138,7 +138,16 @@ export const expandHome = (path: string): string =>
 
 // path: the --config given, which has to exist. Without one, tasuki.config.jsonc in
 // tasukiHome() when there is one, and nothing but defaults and the environment when not.
-export function loadConfig(path?: string, workingDir: string = process.cwd()): Config {
+// What the command line says over the file: `start --host` opens to every address.
+export interface CommandLine {
+  host?: boolean
+}
+
+export function loadConfig(
+  path?: string,
+  workingDir: string = process.cwd(),
+  commandLine: CommandLine = {},
+): Config {
   const file = path === undefined ? configFileIn(tasukiHome()) : resolve(workingDir, path)
   const hasFile = existsSync(file)
   if (path !== undefined && !hasFile) throw new Error(`config file not found: ${file}`)
@@ -160,6 +169,12 @@ export function loadConfig(path?: string, workingDir: string = process.cwd()): C
   if (host !== undefined) server['host'] = host
   const publicUrl = fromEnv(ENV.publicUrl)
   if (publicUrl !== undefined) server['publicUrl'] = publicUrl
+  // Typing --host is saying it out loud, as allowInsecure is in the file: with or without
+  // sign-in is the person's call (D157).
+  if (commandLine.host === true) {
+    server['host'] = '0.0.0.0'
+    server['allowInsecure'] = true
+  }
   const envPort = fromEnv(ENV.port)
   const port = envPort === undefined ? (server['port'] ?? 8787) : Number(envPort)
   if (typeof port !== 'number' || !Number.isInteger(port) || port < 1 || port > 65535)

@@ -10,6 +10,7 @@ import {
 } from '@tasuki/core'
 import { once } from 'node:events'
 import { mkdirSync } from 'node:fs'
+import { networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { createApp, type AppAuth } from './app'
 import { createLiveBoards, readBoards, type BoardRuntime, type LiveBoards } from './boards'
@@ -33,6 +34,8 @@ import { createStoreSettings } from './store-settings'
 export interface StartOptions {
   // The built board, served at / when set; in development Vite serves it instead.
   webDir?: string
+  // `start --host`: open to every address (D157).
+  host?: boolean
 }
 
 // `tasuki start`: loads everything the config names, refuses on what the file gets wrong, then
@@ -65,7 +68,7 @@ async function boot(
   clock: Clock,
   options: StartOptions,
 ): Promise<{ restarting: Promise<void> }> {
-  const config = loadConfig(configPath)
+  const config = loadConfig(configPath, undefined, { host: options.host === true })
   const base = { clock, configDir: config.configDir, dataDir: config.dataDir }
   // The store holds the flows, and a flow says how its tracker keys its statuses, so the store
   // comes first; the mapping it hands plugins follows every save (D91). A store sees none of it.
@@ -240,7 +243,9 @@ async function boot(
   }
 
   const listening = `http://${config.host.includes(':') ? `[${config.host}]` : config.host}:${config.port}`
-  const boardUrl = config.publicUrl ?? (options.webDir === undefined ? undefined : listening)
+  // Bound to every address, this machine opens it at localhost: 0.0.0.0 is no address to open.
+  const local = wildcard ? `http://localhost:${config.port}` : listening
+  const boardUrl = config.publicUrl ?? (options.webDir === undefined ? undefined : local)
   const server = serve({
     fetch: createApp({
       boards: live,
@@ -331,6 +336,11 @@ async function boot(
       console.log(`or open ${boardUrl}/?setup=${encodeURIComponent(setupToken)}`)
   }
   console.log(`tasuki listening on ${listening}`)
+  // Bound to every address, the ones others on the network open, as Vite lists them.
+  if (wildcard)
+    for (const nic of Object.values(networkInterfaces()).flat())
+      if (nic !== undefined && nic.family === 'IPv4' && !nic.internal)
+        console.log(`network: http://${nic.address}:${config.port}`)
   if (config.publicUrl !== undefined) console.log(`public url: ${config.publicUrl}`)
   else if (boardUrl !== undefined) console.log(`board: ${boardUrl}`)
   writePidFile(config.dataDir)

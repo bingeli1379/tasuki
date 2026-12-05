@@ -521,16 +521,42 @@ describe('behind a proxy at publicUrl', () => {
     expect((await write('http://tasuki.example')).status).toBe(403)
   })
 
-  it('keeps the cookie plain on loopback, and lets agents in at the bound address only for /agent-mcp', async () => {
+  it('keeps the cookie plain on loopback, and lets agents in at the bound address', async () => {
     const e = engine(undefined, undefined, { agentHost: '10.0.0.5' })
     const res = await e.app.request(
       '/api/auth/setup',
       json('POST', { token: e.setupToken, username: 'eli', password: 'admin pass' }),
     )
     expect(res.headers.get('Set-Cookie')).not.toContain('Secure')
-    expect((await e.app.request('http://10.0.0.5/api/health')).status).toBe(403)
     expect((await e.app.request('http://10.0.0.5/agent-mcp', { method: 'POST' })).status).not.toBe(
       403,
     )
+  })
+})
+
+// `tasuki start --host` (D157): opened by address on the same network, as Vite's --host. An
+// address in the Host header is what the person typed, so no DNS rebinding hides behind it.
+describe('on the local network by address', () => {
+  it('takes any address as Host, but not a name', async () => {
+    const e = engine()
+    expect((await e.app.request('http://192.168.1.102:8787/api/health')).status).toBe(200)
+    expect((await e.app.request('http://10.0.0.5/api/health')).status).toBe(200)
+    expect((await e.app.request('http://[fd00::5]:8787/api/health')).status).toBe(200)
+    expect((await e.app.request('http://tasuki.lan:8787/api/health')).status).toBe(403)
+  })
+
+  it('takes a write from the page at that same address only', async () => {
+    const e = engine()
+    const cookie = await firstAdmin(e)
+    const write = (origin: string) =>
+      e.app.request('http://192.168.1.102:8787/api/boards/main/items', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: origin },
+        body: JSON.stringify({ title: 'x' }),
+      })
+    expect((await write('http://192.168.1.102:8787')).status).toBe(201)
+    // A page served from some other address is another site.
+    expect((await write('http://10.9.9.9:8787')).status).toBe(403)
+    expect((await write('http://192.168.1.102:9999')).status).toBe(403)
   })
 })

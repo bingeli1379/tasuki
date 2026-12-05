@@ -19,7 +19,8 @@
 - engine 自己不做 TLS。綁在非 loopback 的部署一律放在負責 HTTPS 的 reverse proxy 或 ingress 後面，engine 只聽 proxy 轉進來的 HTTP。理由：公司環境本來就有一層 proxy，憑證在那裡管理與更新；engine 自己做 TLS 只會多一份要輪替的憑證（D60）。
 - `server.publicUrl`：使用者從瀏覽器打開的網址，例如 `https://tasuki.example.com`。`host` 不是 loopback 時必填，而且必須是 `https`，否則拒絕啟動。`Host` header 與 `Origin` 的檢查都拿它來比對。
 - `allowInsecure: true` 同時豁免上面兩條：沒有 auth 也能綁非 loopback，`publicUrl` 也可以不填或不是 https。這是給上面 Docker 那種「container 綁 `0.0.0.0`、host 端只開在 `127.0.0.1`、從 `http://localhost` 打開」用的，那時候根本沒有 https 可填（D90）。
-- engine 派出的 agent 在同一台機器上連 `/agent-mcp`。綁 `0.0.0.0`、`::` 或 loopback 時走 `127.0.0.1`；綁某一個非 loopback 的位址時走那個位址，`Host` 檢查只對 `/agent-mcp` 多認它，看板與 REST 照樣不認（D90）。
+- engine 派出的 agent 在同一台機器上連 `/agent-mcp`。綁 `0.0.0.0`、`::` 或 loopback 時走 `127.0.0.1`；綁某一個非 loopback 的位址時走那個位址（D90）。
+- `tasuki start --host`：跟 Vite 的 `--host` 一樣，讓同一個網路的其他機器打 IP 進來。等於 `server.host` 設 `0.0.0.0` 加上 `allowInsecure: true`，蓋過 config 與 `TASUKI_HOST`。打這個參數就是明講要對外，有沒有開登入由使用者自己決定、自己承擔；沒開登入時同網路的人都能叫 agent 做事，有開登入時密碼走 http 明文。啟動時像 Vite 一樣列出每張網卡的 IPv4 網址（D157）。
 
 ## 身分與權限
 
@@ -80,7 +81,7 @@ builtin 與 http 用同一招：
 
 - 看板用 cookie 帶 session：`HttpOnly`（前端 JavaScript 讀不到，XSS 偷不走）、`Secure`、`SameSite=Lax`。`Secure` 只在 `publicUrl` 是 https 時加，因為有些瀏覽器在 `http://localhost` 不收 `Secure` cookie，只綁 loopback 時就登不進去（D89）。`Lax` 而不是 `Strict`，是為了從 Slack 或信件點連結進看板時還是登入狀態。
 - session 存在 store，cookie 裡只放隨機值，DB 只存它的 hash。登出或過期就刪掉，server 端立刻失效，不靠 cookie 自己過期。
-- CSRF：會改東西的請求（`POST`、`PUT`、`PATCH`、`DELETE`）帶了 `Origin` 時，它必須是 loopback 或 `server.publicUrl` 的 origin，對不上回 403。沒帶 `Origin` 的是瀏覽器以外的 client，不是 CSRF 的對象。不登入時也檢查，因為惡意網頁一樣能讓瀏覽器對 `127.0.0.1` 發 `POST`。`SameSite=Lax` 已經擋掉大部分跨站請求，`Origin` 檢查補上同站子網域與舊瀏覽器的缺口。
+- CSRF：會改東西的請求（`POST`、`PUT`、`PATCH`、`DELETE`）帶了 `Origin` 時，它必須是 loopback、`server.publicUrl` 的 origin，或是 `Host` 為 IP 位址時跟請求同源（從 `http://192.168.1.5:8787` 打開的頁面寫回同一個位址），對不上回 403。別的 IP 不算：攻擊者也能從某個 IP 供應網頁（D157）。沒帶 `Origin` 的是瀏覽器以外的 client，不是 CSRF 的對象。不登入時也檢查，因為惡意網頁一樣能讓瀏覽器對 `127.0.0.1` 發 `POST`。`SameSite=Lax` 已經擋掉大部分跨站請求，`Origin` 檢查補上同站子網域與舊瀏覽器的缺口。
 - 有效期由 `auth.session.ttl` 設定，吃時間長度（`"7d"`）或 `"never"`。預設 7 天。
 - 改了 ttl，之前發的 session 全部失效：session 記著發出時的 ttl，驗證時跟現在的設定不同就刪掉、回 401。不只在啟動時清，因為 W4 之後 ttl 會在執行中被改。
 - `never` 允許，但不建議：有登入的情況下 token 洩漏等於永久通行證。
@@ -123,7 +124,7 @@ Claude Code 與 Codex 不會填登入表單，也不適合放一個幾天就過�
 - `/mcp` 只收 `Authorization: Bearer <token>`，不吃看板的 cookie。惡意網頁就算讓瀏覽器對 `/mcp` 發請求，也帶不到使用者的身分。
 - 沒設 `auth` 時不需要 token，跟看板一樣。
 
-已知風險：只綁 loopback 擋不住 DNS rebinding，惡意網頁可以讓瀏覽器把請求送到 `127.0.0.1:8787`。REST 與 `/mcp` 都受影響，所以每個請求都檢查 `Host` header：只接受 loopback 的名稱（`localhost`、`127.0.0.1`、`[::1]`），以及 `server.publicUrl` 的 host（S9c），對不上回 403。不登入時也檢查。
+已知風險：只綁 loopback 擋不住 DNS rebinding，惡意網頁可以讓瀏覽器把請求送到 `127.0.0.1:8787`。REST 與 `/mcp` 都受影響，所以每個請求都檢查 `Host` header：只接受 loopback 的名稱（`localhost`、`127.0.0.1`、`[::1]`）、`server.publicUrl` 的 host（S9c），以及任何 IP 位址，對不上回 403。不登入時也檢查。IP 位址放行是因為 DNS rebinding 要靠一個名稱被改指過去，`Host` 是 IP 代表使用者自己打了那個位址，跟 Vite 的 `server.allowedHosts` 預設一樣（D157）。
 
 ## 附件與內容
 

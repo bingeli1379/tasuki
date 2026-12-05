@@ -26,6 +26,8 @@ try {
       config: { type: 'string' },
       kill: { type: 'boolean', default: false },
       detach: { type: 'boolean', short: 'd', default: false },
+      // Open to the other machines on the network, as Vite's --host (D157).
+      host: { type: 'boolean', default: false },
     },
     allowPositionals: true,
   })
@@ -46,11 +48,15 @@ try {
   if (command === 'status') process.exit(statusCommand(values.config))
   if (command === 'start' && values.detach) {
     const config = values.config === undefined ? [] : ['--config', values.config]
-    await startDetached(values.config, [process.argv[1] ?? '', 'start', ...config])
+    const host = values.host ? ['--host'] : []
+    await startDetached(values.config, [process.argv[1] ?? '', 'start', ...config, ...host])
   } else if (command === 'start') {
     // The build copies the board next to dist; a workspace that never built it runs without.
     const webDir = join(import.meta.dirname, '..', 'web')
-    await startEngine(values.config, clock, existsSync(webDir) ? { webDir } : {})
+    await startEngine(values.config, clock, {
+      ...(existsSync(webDir) ? { webDir } : {}),
+      host: values.host,
+    })
   }
   // A store plugin may keep its connections open (MongoDB's client cannot let go of the event
   // loop), so a short command ends itself once its output is out (D146).
