@@ -56,6 +56,8 @@ function world(setup: {
   const links = new Map((setup.links ?? []).map((l) => [l.issue, l]))
   const issues = new Map((setup.issues ?? []).map((i) => [i.key, i]))
   const log: string[] = []
+  // Who each line is from: the engine, since no person did any of it.
+  const authors: string[] = []
   const said: string[] = []
   let next = items.size + 1
   const tracker = trackerStub({
@@ -75,6 +77,7 @@ function world(setup: {
     },
     addComment: async (c) => {
       log.push(`${c.target}: ${c.body}`)
+      authors.push(`${c.author} ${c.kind}`)
       return {
         id: 'c',
         target: c.target,
@@ -110,7 +113,7 @@ function world(setup: {
   }
   const sync = () =>
     syncSource({ tracker, store, source, named: (s) => s.toUpperCase() }, roles, stations)
-  return { items, links, log, said, sync, tracker, store, source }
+  return { items, links, log, authors, said, sync, tracker, store, source }
 }
 
 const link = (n: number, ref: string, closed = false): SourceLink => ({
@@ -129,6 +132,7 @@ describe('syncSource (D154)', () => {
     ])
     expect(w.links.get(`${URL}12`)).toEqual(link(12, 'TSK-1'))
     expect(w.log).toEqual(['TSK-1: Brought in from #12.'])
+    expect(w.authors).toEqual(['engine system'])
     expect(w.said).toEqual([])
   })
 
@@ -184,6 +188,7 @@ describe('syncSource (D154)', () => {
       'TSK-1: Moved IN-PROGRESS → DONE: the issue was closed.',
       'TSK-2: Moved TO-DO → DONE: the issue was closed.',
     ])
+    expect(w.authors).toEqual(['engine system', 'engine system'])
     expect(w.said).toEqual([`${URL}12: Done in tasuki as TSK-1.\n\n**execute**: Built it.`])
     expect([...w.links.values()].every((l) => l.closed)).toBe(true)
   })
