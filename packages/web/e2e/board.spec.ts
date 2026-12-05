@@ -78,6 +78,33 @@ test('a new item shows up in To Do and is still there after a reload', async ({
   await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
 })
 
+// On Jira a create takes seconds, long enough for a read of the board to come back first and
+// list the new item already.
+test('a new item read back before its create returns is on the board once', async ({ page }) => {
+  const title = `e2e once ${Date.now()}`
+  await page.goto('/')
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await expect(toDo).toBeVisible()
+  await page.route('**/api/boards/*/items', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    const res = await route.fetch()
+    await page.waitForResponse(
+      async (r) => r.url().endsWith('/board') && (await r.text()).includes(title),
+      { timeout: 20_000 },
+    )
+    const { ref } = (await res.json()) as { ref: string }
+    created.push(ref)
+    await route.fulfill({ response: res })
+  })
+
+  await page.getByRole('button', { name: 'New item' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New item' })
+  await dialog.getByLabel('Title').fill(title)
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toBeHidden({ timeout: 25_000 })
+  await expect(toDo.getByRole('article', { name: title })).toHaveCount(1)
+})
+
 const createThroughApi = async (request: APIRequestContext, title: string): Promise<string> => {
   const res = await request.post('/api/boards/main/items', { data: { title, body: '' } })
   expect(res.ok()).toBe(true)

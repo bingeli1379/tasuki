@@ -508,8 +508,9 @@ async function create(): Promise<void> {
       '/api/items',
       sendJson('POST', { title: title.value, body: toStoredMarkdown(body.value) }),
     )
-    // Not a reload: the board may lag behind writes (Jira search index).
-    columns.value.find((c) => c.status === item.status)?.items.push(item)
+    // Not a reload: the board may lag behind writes (Jira search index). A read of the board
+    // can also land while the create is still on its way and list the item already.
+    put(item)
     remember(item, item.ref, undefined)
     wrote()
     title.value = ''
