@@ -1888,4 +1888,7 @@
 - 走的時候修的：
   - Jira 上建卡，看板會出現兩張同一張卡：建卡那幾秒裡看板的重讀先回來、已經列出這張，POST 回來又加一次。改成跟移動一樣先去重。board.spec 多一條：攔住 POST 等重讀列出卡再放行，修前看到兩張。
   - GitHub、GitLab 同步留的紀錄（`Brought in from #12.`、issue 那邊關或重開的移動）作者是人，看板顯示成 You。這是 engine 在 poll 裡做的，改成 `engine`（D74 的 system 紀錄只給人按按鈕留）。
-- 重新檢視：KAN 的 status 對照再變時；五套跑太久要拆 CI 時。
+  - 兩個 Jira project 前後接著跑，後一台存 tracker 時前一台的心跳還在三輪 poll 內（6 秒），被當成另一台 engine 擋下。`flow.setup.ts` 存 tracker 撞到時重試，最多 20 秒；真的還有一台在跑，它會一直刷新心跳，照樣紅。
+  - Playwright 的 worker 重新載入 config 時看不到 `--project`，`jira-direct` 在 worker 裡不存在。主 process 算好要跑哪些 Jira project，放在 `TASUKI_E2E_JIRA_PROJECTS` 給 worker 讀，跟 `TASUKI_E2E_DIR` 同一種做法。
+- 實測（2026-12-05）：`pnpm test` 962 條（1 條 skip），`pnpm check` 0 error。`pnpm e2e` 37 條過，`pnpm e2e:github`、`pnpm e2e:gitlab` 各 3 條過。`pnpm e2e:jira` 32 條過、1 條 skip，git 來源的 agent plugin 按 Update 那條紅一次，單獨重跑過。`pnpm e2e:jira-direct` 19 條過、1 條 skip（共用站那條），紅的兩條是 D155 記過整套跑時會等不到 Run 結束的同兩條（split 到 accepted、Approve 或 Deny），單獨重跑都過；緊接著跑 `jira` 那條，心跳的重試接得住。
+- 重新檢視：KAN 的 status 對照再變時；五套跑太久要拆 CI 時；那兩條 Jira 的不穩開始在單獨跑時也出現時。
