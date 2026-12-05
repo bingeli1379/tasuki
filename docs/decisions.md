@@ -1892,3 +1892,16 @@
   - Playwright 的 worker 重新載入 config 時看不到 `--project`，`jira-direct` 在 worker 裡不存在。主 process 算好要跑哪些 Jira project，放在 `TASUKI_E2E_JIRA_PROJECTS` 給 worker 讀，跟 `TASUKI_E2E_DIR` 同一種做法。
 - 實測（2026-12-05）：`pnpm test` 962 條（1 條 skip），`pnpm check` 0 error。`pnpm e2e` 37 條過，`pnpm e2e:github`、`pnpm e2e:gitlab` 各 3 條過。`pnpm e2e:jira` 32 條過、1 條 skip，git 來源的 agent plugin 按 Update 那條紅一次，單獨重跑過。`pnpm e2e:jira-direct` 19 條過、1 條 skip（共用站那條），紅的兩條是 D155 記過整套跑時會等不到 Run 結束的同兩條（split 到 accepted、Approve 或 Deny），單獨重跑都過；緊接著跑 `jira` 那條，心跳的重試接得住。
 - 重新檢視：KAN 的 status 對照再變時；五套跑太久要拆 CI 時；那兩條 Jira 的不穩開始在單獨跑時也出現時。
+
+## D157 `tasuki start --host`：像 Vite 一樣對同一個網路開放，Host 放行 IP 位址
+
+- 背景：2026-12-05 作者想讓同一個 wifi 的手機與筆電打開看板，問為什麼 Vite 一個 `--host` 就好。原本要在 config 寫三樣：`server.host`、`allowInsecure`，還有寫死目前 IP 的 `publicUrl`，換了 IP 就 403。查了 Vite（`server.allowedHosts` 預設放行 `localhost`、`.localhost` 與所有 IP 位址），差在兩關：Host 檢查 Vite 放行所有 IP，tasuki 只認 loopback 與 `publicUrl`；登入 Vite 沒有，因為它沒東西要守。
+- 決定（作者 2026-12-05）：
+  - 多一個 `tasuki start --host`，等於 `server.host: "0.0.0.0"` 加 `allowInsecure: true`，蓋過 config 與 `TASUKI_HOST`，`start -d` 照帶。不開登入讓大家進來是使用者自己要承擔的，參數本身就是明講。
+  - `Host` 檢查放行任何 IP 位址（IPv4 與 `[...]` 包起來的 IPv6），名稱照舊只認 loopback 與 `publicUrl`。DNS rebinding 要靠名稱，IP 打進來的沒有東西能被改指。綁在單一位址時，看板與 REST 也因此認得那個位址，D90 的「只對 `/agent-mcp` 多認」拿掉。
+  - `Origin` 只在 `Host` 是 IP 時多認同源。不放行任意 IP 的 origin：攻擊者也能從某個 IP 供應網頁，對你的 engine 發 `POST`。名稱那條路不動，`publicUrl` 後面 http 與 https 的分別照舊。
+  - 綁 `0.0.0.0` 或 `::` 時，啟動訊息每張網卡的 IPv4 各印一行 `network: http://<ip>:<port>`，跟 Vite 一樣不過濾 Docker、OrbStack 的 bridge；看板網址印 `localhost`，不印打不開的 `0.0.0.0`。
+- 理由：Vite 的 `--host` 是大家已經會的手勢。IP 放行讓 `publicUrl` 不用為了區網寫死 IP。登入仍是使用者的選擇，不替他擋。
+- 沒選的：`--host` 仍要求開登入，作者說那是使用者自己的事。Origin 也放行所有 IP，見上面。
+- 實測：`pnpm test` 965 條（1 條 skip）、`pnpm check` 0 error。新的：`config.test.ts` 一條（`--host` 蓋掉檔案的 host，沒開登入也起得來）；`sign-in.test.ts` 兩條（IPv4、IPv6 位址都進得來、名稱 `tasuki.lan` 不行；同一個位址的頁面寫得進來，別的 IP 或別的 port 是 403），原本「綁 10.0.0.5 時看板不認 10.0.0.5」的斷言拿掉。本機實際起：沒 `--host` 時從 `192.168.1.102` 連不到；有 `--host` 時區網讀看板 200、同源寫入 201、從 `192.168.1.50` 的 origin 寫入 403、`localhost` 200；`start -d --host` 一樣連得到，`stop` 收得掉。
+- 重新檢視：有人在區網被誤用、要 `--host` 也強制登入時；要過濾虛擬網卡時。

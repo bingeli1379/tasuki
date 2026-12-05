@@ -59,6 +59,7 @@ import { Hono, type Context } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie'
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { isIP } from 'node:net'
 import { createAgentMcpServer } from './agent-mcp'
 import { trackerChecks } from './doctor'
 import { DEFAULT_FLOW } from './flow'
@@ -136,6 +137,9 @@ const LOCAL: Account = {
 // A page on another site that gets the browser to reach 127.0.0.1 by DNS rebinding still
 // sends its own name as the Host.
 const LOOPBACK = new Set(['localhost', '127.0.0.1', '[::1]'])
+// A Host that is an address was typed as one: DNS rebinding needs a name to repoint, so any
+// address is as safe as loopback, the rule Vite's --host goes by (D157).
+const isAddress = (host: string): boolean => isIP(host.replace(/^\[(.*)\]$/, '$1')) !== 0
 const hostOf = (value: string): string | undefined => {
   try {
     return new URL(value).hostname
@@ -222,7 +226,11 @@ export function createApp({
   app.use(async (c, next) => {
     // The Node adapter builds the URL from the Host header.
     const host = hostOf(c.req.url) ?? ''
-    if (!hosts.has(host) && !(c.req.path === '/agent-mcp' && host === agentHost))
+    if (
+      !hosts.has(host) &&
+      !isAddress(host) &&
+      !(c.req.path === '/agent-mcp' && host === agentHost)
+    )
       return c.json({ error: 'unexpected Host' }, 403)
     // CSRF: SameSite=Lax stops most cross-site writes; this covers the rest. A client that
     // is not a browser sends no Origin and is not who CSRF is about.
@@ -231,7 +239,9 @@ export function createApp({
       !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method) &&
       origin !== undefined &&
       !LOOPBACK.has(hostOf(origin) ?? '') &&
-      origin !== publicOrigin?.origin
+      origin !== publicOrigin?.origin &&
+      // Opened by address, the page writes from that same address.
+      !(isAddress(host) && origin === new URL(c.req.url).origin)
     )
       return c.json({ error: 'cross-site request' }, 403)
     return next()

@@ -130,6 +130,15 @@ describe('loadConfig', () => {
     expect(server({ host: '::1' }, false).host).toBe('::1')
   })
 
+  it('opens to every address on --host, with no auth if the person says so (D157)', () => {
+    const file = write(JSON.stringify({ server: { host: '127.0.0.1', port: 9000 } }))
+    expect(loadConfig(file, process.cwd(), { host: true })).toMatchObject({
+      host: '0.0.0.0',
+      port: 9000,
+    })
+    expect(loadConfig(file).host).toBe('127.0.0.1')
+  })
+
   it('expands ${VAR} from a .env next to the config', () => {
     const path = write(
       '{ "store": { "plugin": "x", "options": { "token": "${TASUKI_TEST_TOKEN}" } } }',
