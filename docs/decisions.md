@@ -1875,3 +1875,17 @@
   - 從別的版子套用：Workflow 頁多一個「From another board」，拿表單裡現在這份跟來源版子存的那份比，每一站、每條規則、角色、站的順序、hold label 各一個勾選，說明沿用歷史頁的 `describeChanges`。站的 tracker status 不比、不帶過來，新的站要自己對。勾完放進表單，存檔是一般的存檔，驗證與歷史照舊。
 - 實測：`pnpm test` 963 條（1 條 skip）、`pnpm check` 0 error。新的：`scopedStore` 對真的 sqlite 3 條（兩個版子各自的 Run 與 `TSK-1`、各自的文件與共用的 `instance`、各自的站與 source link 與共用的暫停）；`flow-apply` 3 條（列差異而 tracker status 不算、只帶勾的而保留這邊的 tracker status、角色與 hold label 與順序）。E2E 多 2 條：Boards 頁加版子、header 切過去、建卡、從 Main 只拿 Triage 一站存檔後多一欄、切回 Main 看不到那張卡；有登入時只選 amy 的版子 amy 看得到、bo 的選單沒有它而 API 回 404。`pnpm e2e` 36 條過，`pnpm e2e:github`、`pnpm e2e:gitlab` 各 3 條過。整套 `pnpm e2e:jira` 跑了兩次：第一次 32 條的測試都過，掛在最後刪 KAN 卡片的 `afterAll` 超過 30 秒（S13 打開 dispatch 之後多了好幾張 task），改成四張一起刪、時限兩分鐘；第二次 30 條過、2 條掛（split 到 accepted 那條、Approve 或 Deny 那條，都是等到的時候 Run 還沒結束），單獨重跑兩條都過。Approve 那條在 S13 時也這樣掛過一次，整套跑時的不穩沒有穩定重現。
 - 重新檢視：要多台 engine 分工時（D66）；每個版子要不同的 poll 間隔時；有人要每個版子各自的 access 等級時。
+
+## D156 五個核心情境各有一套 E2E，Jira 分成共用 status 與每站各自的 status
+
+- 背景：2026-12-05 作者要確認五個核心情境都能從頭走到尾，而且之後都在測試範圍裡：sqlite store 加 sqlite tracker、Jira 每站各有 status、Jira 幾站共用一個 status、GitHub issue、GitLab issue。在瀏覽器裡用 fake runner 各走一次主路徑，五個都走到 Done。原本的 `jira` E2E 一直有站共用 KAN 的 status（To Do 與 Split Done 都在 Refining 上），所以 D104 那層沒有共用時的直通路，從沒在真的 Jira 上跑過。
+- 決定：
+  - 多一個 Playwright project `jira-direct`（`pnpm e2e:jira-direct`）：流程裡每站各有自己的 KAN status，拿掉只能共用的 Split Done，只跑 board.spec；共用站那條在這裡跳過。原本的 `jira` 留著 Split Done 與 Refining 共用，當共用的那個情境。
+  - 兩個都接 KAN，一個 tracker project 只能一台 engine（D66），所以 `jira-direct` 只有點名時才跑，兩個一起點名直接報錯。兩個用同一組 port。
+  - `.env` 的 `JIRA_TEST_ITEM_STATUSES` 多 `to-do`（`10003`，待辦事項），`refining` 改成 KAN 已經有的 Refining（`10023`）。To Do 不再借 Refining 的 status，`jira` 的流程拿掉這組共用。KAN 是全域轉移，10023 與其他 status 互轉都試過。
+  - `pnpm e2e:core` 依序跑五套：`e2e`、`e2e:jira`、`e2e:jira-direct`、`e2e:github`、`e2e:gitlab`。不能同時跑：每次都會起 sqlite 那台，port 會撞。
+  - 情境 2 不用 Workflow 頁的 Push（D135）建：KAN 的 status 是中文名，Push 照名字比對，會多開 To Do、In Progress、In Review、Done 四個刪不掉的 status。對照直接填。
+- 走的時候修的：
+  - Jira 上建卡，看板會出現兩張同一張卡：建卡那幾秒裡看板的重讀先回來、已經列出這張，POST 回來又加一次。改成跟移動一樣先去重。board.spec 多一條：攔住 POST 等重讀列出卡再放行，修前看到兩張。
+  - GitHub、GitLab 同步留的紀錄（`Brought in from #12.`、issue 那邊關或重開的移動）作者是人，看板顯示成 You。這是 engine 在 poll 裡做的，改成 `engine`（D74 的 system 紀錄只給人按按鈕留）。
+- 重新檢視：KAN 的 status 對照再變時；五套跑太久要拆 CI 時。

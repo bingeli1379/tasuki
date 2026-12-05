@@ -14,7 +14,7 @@ const reloadUntilVisible = async (page: Page, card: Locator): Promise<void> => {
 // A whole run leaves some thirty items on KAN, the dispatch one with its tasks: one at a time
 // they took longer than the hook's 30 seconds, so they go a few at once, with time to spare.
 test.afterAll(async () => {
-  if (test.info().project.name !== 'jira') return
+  if (!test.info().project.name.startsWith('jira')) return
   test.setTimeout(120_000)
   const { JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN } = process.env
   const auth = Buffer.from(`${JIRA_EMAIL}:${JIRA_API_TOKEN}`).toString('base64')
@@ -76,6 +76,33 @@ test('a new item shows up in To Do and is still there after a reload', async ({
   expect(stored.item.body).toBe('first line\nsecond line **loud**')
 
   await reloadUntilVisible(page, toDo.getByRole('article', { name: title }))
+})
+
+// On Jira a create takes seconds, long enough for a read of the board to come back first and
+// list the new item already.
+test('a new item read back before its create returns is on the board once', async ({ page }) => {
+  const title = `e2e once ${Date.now()}`
+  await page.goto('/')
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await expect(toDo).toBeVisible()
+  await page.route('**/api/boards/*/items', async (route) => {
+    if (route.request().method() !== 'POST') return route.fallback()
+    const res = await route.fetch()
+    await page.waitForResponse(
+      async (r) => r.url().endsWith('/board') && (await r.text()).includes(title),
+      { timeout: 20_000 },
+    )
+    const { ref } = (await res.json()) as { ref: string }
+    created.push(ref)
+    await route.fulfill({ response: res })
+  })
+
+  await page.getByRole('button', { name: 'New item' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New item' })
+  await dialog.getByLabel('Title').fill(title)
+  await dialog.getByRole('button', { name: 'Create' }).click()
+  await expect(dialog).toBeHidden({ timeout: 25_000 })
+  await expect(toDo.getByRole('article', { name: title })).toHaveCount(1)
 })
 
 const createThroughApi = async (request: APIRequestContext, title: string): Promise<string> => {
@@ -169,6 +196,7 @@ test('two stations on one tracker status keep the item apart, and the tracker st
   page,
   request,
 }, info) => {
+  test.skip(info.project.name === 'jira-direct', 'every station has a status of its own there')
   const title = `e2e shared ${Date.now()}`
   const ref = await createThroughApi(request, title)
   await page.goto('/')

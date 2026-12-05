@@ -7,7 +7,6 @@ import type { SourcePort } from '../ports/source'
 import type { StorePort } from '../ports/store'
 import type { TrackerPort } from '../ports/tracker'
 import { StatusConflict } from '../status-conflict'
-import { logAction } from './log-action'
 
 export interface SyncSourceDeps {
   tracker: TrackerPort
@@ -56,7 +55,12 @@ export async function syncSource(
     if (linked.has(issue.key)) continue
     const item = await tracker.createItem({ title: issue.title, body: '', status: roles.entry })
     await store.saveSourceLink({ issue: issue.key, ref: item.ref, closed: false })
-    await logAction(tracker, item.ref, `Brought in from ${issue.name}.`)
+    await tracker.addComment({
+      target: item.ref,
+      author: 'engine',
+      kind: 'system',
+      body: `Brought in from ${issue.name}.`,
+    })
   }
   if (links.length === 0) return
   const items = new Map((await tracker.list('item', stations)).map((i) => [i.ref, i]))
@@ -98,7 +102,12 @@ async function step(
   const move = async (to: string, why: string) => {
     const from = item.status
     await tracker.transition(item.ref, from, to)
-    await logAction(tracker, item.ref, `Moved ${named(from)} → ${named(to)}: ${why}.`)
+    await tracker.addComment({
+      target: item.ref,
+      author: 'engine',
+      kind: 'system',
+      body: `Moved ${named(from)} → ${named(to)}: ${why}.`,
+    })
   }
   if (closed !== link.closed) {
     if (closed) {

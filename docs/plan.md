@@ -105,6 +105,7 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 - RunnerPort 用假 runner（腳本化的 agent 行為）做端到端，不呼叫真的 LLM。
 - 時間一律走 `Clock`，lease 與 session ttl 用假時鐘撥快。
 - 真 LLM 的測試只做手動煙霧測試，不進 CI。
+- 五個核心情境各有一套 E2E，`pnpm e2e:core` 依序全跑（D156）：sqlite store 加 sqlite tracker（`pnpm e2e`）、Jira 每站各有自己的 status（`pnpm e2e:jira-direct`）、Jira 幾站共用一個 status（`pnpm e2e:jira`）、GitHub issue 來源（`pnpm e2e:github`）、GitLab issue 來源（`pnpm e2e:gitlab`）。store 都是 sqlite。
 
 ## 風險
 
