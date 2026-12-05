@@ -1,5 +1,3 @@
-import type { Run } from '../../domain/run'
-import { ENGINE_OUTCOMES } from '../../domain/rule'
 import type { SourceLink } from '../../domain/source-link'
 import type { WorkUnit } from '../../domain/work-unit'
 import type { Roles } from '../../domain/workflow'
@@ -16,29 +14,9 @@ export interface SyncSourceDeps {
   named: (status: string) => string
 }
 
-// A Run that finished with something to say: not one that failed, gave up or was stopped.
-const succeeded = (r: Run): boolean =>
-  r.state === 'finished' &&
-  r.summary !== undefined &&
-  r.summary.trim() !== '' &&
-  r.outcome !== undefined &&
-  ![...ENGINE_OUTCOMES, 'cancelled', 'abandoned'].includes(r.outcome)
-
-// What the issue is told when tasuki is through with it: each Run that got somewhere, oldest
-// first. Undefined when none did, as an issue closed before any agent ran (D154).
-async function summaryOf(store: StorePort, item: WorkUnit): Promise<string | undefined> {
-  const runs = (await store.runsFor(item.ref))
-    .filter(succeeded)
-    .sort((a, b) => a.startedAt.localeCompare(b.startedAt))
-  if (runs.length === 0) return undefined
-  return [
-    `Done in tasuki as ${item.ref}.`,
-    ...runs.map((r) => `**${r.rule}**: ${r.summary?.trim() ?? ''}`),
-  ].join('\n\n')
-}
-
 // One round of keeping a source's issues and the board in step (D154): open issues come in at
-// the entry station; an item reaching done closes its issue with a summary; an issue closed or
+// the entry station, and who each is assigned to follows it (D158); an item reaching done closes
+// its issue, leaving what a person chose to leave, nothing else (D158); an issue closed or
 // reopened over there moves its item; an item taken out of done reopens its issue. The link's
 // closed flag is how the two sides stood after the last sync, so whichever changed since is
 // the one that moved, and the issue wins a round where both did.
@@ -54,7 +32,12 @@ export async function syncSource(
   for (const issue of open) {
     if (linked.has(issue.key)) continue
     const item = await tracker.createItem({ title: issue.title, body: '', status: roles.entry })
-    await store.saveSourceLink({ issue: issue.key, ref: item.ref, closed: false })
+    await store.saveSourceLink({
+      issue: issue.key,
+      ref: item.ref,
+      closed: false,
+      assignees: issue.assignees,
+    })
     await tracker.addComment({
       target: item.ref,
       author: 'engine',
@@ -65,7 +48,13 @@ export async function syncSource(
   if (links.length === 0) return
   const items = new Map((await tracker.list('item', stations)).map((i) => [i.ref, i]))
   const openKeys = new Set(open.map((i) => i.key))
-  for (const link of links) {
+  const listed = new Map(open.map((i) => [i.key, i.assignees]))
+  for (const known of links) {
+    // A closed issue is out of the list: it keeps whoever it had.
+    const assignees = listed.get(known.issue) ?? known.assignees
+    const link =
+      assignees.join('\n') === known.assignees.join('\n') ? known : { ...known, assignees }
+    if (link !== known) await store.saveSourceLink(link)
     // Deleted on the board: it stays gone, and the issue is left alone.
     const item = items.get(link.ref)
     if (item === undefined) continue
@@ -98,7 +87,11 @@ async function step(
   }
   const done = roles.done
   const inDone = done !== undefined && item.status === done
-  const save = (next: boolean) => store.saveSourceLink({ ...link, closed: next })
+  // What was chosen to leave goes with the close it was for, or with the item leaving done.
+  const save = async (next: boolean): Promise<void> => {
+    const { closing: _, ...rest } = link
+    await store.saveSourceLink({ ...rest, closed: next })
+  }
   const move = async (to: string, why: string) => {
     const from = item.status
     await tracker.transition(item.ref, from, to)
@@ -111,18 +104,14 @@ async function step(
   }
   if (closed !== link.closed) {
     if (closed) {
-      if (done !== undefined && !inDone) {
-        await move(done, 'the issue was closed')
-        const summary = await summaryOf(store, item)
-        if (summary !== undefined) await source.comment(link.issue, summary)
-      }
+      if (done !== undefined && !inDone) await move(done, 'the issue was closed')
     } else if (inDone) await move(roles.entry, 'the issue was reopened')
     await save(closed)
     return
   }
   if (inDone && !closed) {
-    const summary = await summaryOf(store, item)
-    if (summary !== undefined) await source.comment(link.issue, summary)
+    if (link.closing !== undefined && link.closing !== '')
+      await source.comment(link.issue, link.closing)
     await source.close(link.issue)
     await save(true)
   } else if (!inDone && closed) {

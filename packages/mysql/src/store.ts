@@ -298,17 +298,22 @@ export function createMysqlStore(pool: mysql.Pool, clock: Clock): StorePort {
     },
     // Each case is one statement, so two engines setting the same ref cannot both win.
     async sourceLinks() {
-      return (await rows('SELECT issue, ref, closed FROM source_link')).map((r) => ({
-        issue: String(r['issue']),
-        ref: String(r['ref']),
-        closed: Number(r['closed']) === 1,
-      }))
+      return (await rows('SELECT issue, ref, closed, assignees, closing FROM source_link')).map(
+        (r) => ({
+          issue: String(r['issue']),
+          ref: String(r['ref']),
+          closed: Number(r['closed']) === 1,
+          assignees: JSON.parse(String(r['assignees'])) as string[],
+          ...(typeof r['closing'] === 'string' ? { closing: r['closing'] } : {}),
+        }),
+      )
     },
     async saveSourceLink(link) {
       await rows(
-        `INSERT INTO source_link (issue, ref, closed) VALUES (?, ?, ?)
-         ON DUPLICATE KEY UPDATE ref = VALUES(ref), closed = VALUES(closed)`,
-        [link.issue, link.ref, link.closed],
+        `INSERT INTO source_link (issue, ref, closed, assignees, closing) VALUES (?, ?, ?, ?, ?)
+         ON DUPLICATE KEY UPDATE ref = VALUES(ref), closed = VALUES(closed),
+         assignees = VALUES(assignees), closing = VALUES(closing)`,
+        [link.issue, link.ref, link.closed, JSON.stringify(link.assignees), link.closing ?? null],
       )
     },
     async setUnitStatus(ref, expected, next) {

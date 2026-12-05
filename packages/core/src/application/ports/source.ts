@@ -1,3 +1,5 @@
+import type { Person } from './tracker'
+
 // Where items come from when the board itself lives in tasuki, as GitHub or GitLab issues
 // (D154). An issue goes in when it is open and leaves when tasuki is done with it; everything
 // in between stays on the local tracker.
@@ -11,6 +13,8 @@ export interface SourceIssue {
   title: string
   body: string
   closed: boolean
+  // Who it is assigned to over there, by the id people() lists them under (D158).
+  assignees: readonly string[]
 }
 
 export interface SourceComment {
@@ -20,9 +24,13 @@ export interface SourceComment {
 }
 
 export interface SourcePort {
-  // The open issues the engine takes, whoever the plugin's own options narrow them to. May lag
-  // writes by a few seconds, as GitHub's does: callers check a change it suggests with get.
+  // Every open issue, all of them on the board (D158). May lag writes by a few seconds, as
+  // GitHub's does: callers check a change it suggests with get.
   list(): Promise<SourceIssue[]>
+  // Whose issues the agents work on, as a tracker's assignee; unset: everyone's (D158).
+  readonly assignee?: string
+  // Who issues can be assigned to, for the board's filter.
+  people?(): Promise<Person[]>
   // Reads the issue itself, never behind. undefined when it is gone: deleted, moved away, or
   // out of the token's reach.
   get(key: string): Promise<{ issue: SourceIssue; comments: SourceComment[] } | undefined>

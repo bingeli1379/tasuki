@@ -1,6 +1,6 @@
 import { API_VERSION, definePlugin, type Plugin } from '@tasuki/core'
 import { createHttp } from './client'
-import { assignees, createGitLabSource, type GitLabOptions } from './source'
+import { createGitLabSource, people, type GitLabOptions } from './source'
 
 export * from './client'
 export * from './source'
@@ -60,13 +60,14 @@ const plugin: Plugin = definePlugin({
           type: 'select',
           narrows: true,
           placeholder: 'Everyone',
-          description: 'Only open issues assigned to them come onto the board.',
+          description:
+            'Every open issue comes onto the board; the agents work only on the ones assigned to them.',
         },
       ],
       async choices(options) {
         const { baseUrl, project, token } = parseOptions(options)
-        const names = await assignees(createHttp(baseUrl, token), project)
-        return { assignee: names.map((n) => ({ value: n, label: n })) }
+        const found = await people(createHttp(baseUrl, token), project)
+        return { assignee: found.map((p) => ({ value: p.id, label: p.name })) }
       },
     },
   },

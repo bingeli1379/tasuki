@@ -35,7 +35,12 @@ import type { StoreSettings } from './store-settings'
 import type { LiveTracker } from './tracker-settings'
 
 // The Tracker page is tested on its own; these pin the tracker they are handed.
-const PINNED = {} as LiveTracker
+// A board on a tracker of its own: no source, so a move to done leaves nothing anywhere.
+const PINNED = {
+  sourced: () => false,
+  closingDraft: async () => undefined,
+  chooseClosing: async () => {},
+} as unknown as LiveTracker
 const STORE_PAGE = {} as StoreSettings
 const AGENTS = { blocked: () => new Set<string>() } as unknown as LiveAgents
 import { createApp } from './app'

@@ -90,4 +90,9 @@ export const STORE_MIGRATIONS: readonly ((s: string) => string)[] = [
       ref    ${KEY} NOT NULL,
       closed BIT NOT NULL
     );`,
+  // D158: who the issue is assigned to, and what a person chose to leave on it at done.
+  (s) => `
+    ALTER TABLE ${s}.source_link ADD
+      assignees NVARCHAR(MAX) NOT NULL CONSTRAINT source_link_assignees DEFAULT '[]',
+      closing NVARCHAR(MAX) NULL;`,
 ]

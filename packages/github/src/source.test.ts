@@ -25,6 +25,7 @@ function fakeGitHub(repo = 'o/r') {
     title: i.title,
     body: i.body,
     state: i.state,
+    assignees: i.assignees.map((login) => ({ login })),
     ...(i.pull_request === undefined ? {} : { pull_request: i.pull_request }),
   })
   const page = <T>(all: T[], path: string) => {
@@ -48,6 +49,15 @@ function fakeGitHub(repo = 'o/r') {
       )
       return page(open.map(raw), path)
     }
+    if (method === 'GET' && path.startsWith(`/repos/${repo}/assignees?`))
+      return page(
+        [
+          { login: 'eli', avatar_url: 'https://avatars.example/eli' },
+          { login: 'ann', avatar_url: 'https://avatars.example/ann' },
+          { login: 'bo' },
+        ],
+        path,
+      )
     const m = new RegExp(`^${base}/(\\d+)(/comments)?`).exec(path)
     const issue = m === null ? undefined : issues.get(Number(m[1]))
     if (issue === undefined) return { status: 404, body: { message: 'Not Found' } }
@@ -98,7 +108,7 @@ describeSourceContract('github (fake)', async () => {
 })
 
 describe('github source', () => {
-  it('leaves pull requests out, takes only the assignee asked for, and reads every page', async () => {
+  it('takes every open issue with its assignees, leaves pull requests out, and reads every page (D158)', async () => {
     const gh = fakeGitHub()
     gh.add('mine 1', 'a', { assignees: ['eli'] })
     gh.add('a pull request', 'b', { assignees: ['eli'], pull_request: {} })
@@ -107,16 +117,57 @@ describe('github source', () => {
     gh.add('mine 3', null, { assignees: ['eli'] })
     const everyone = createGitHubSource(gh.http, { repo: 'o/r', token: 't' })
     const mine = createGitHubSource(gh.http, { repo: 'o/r', token: 't', assignee: 'eli' })
-    expect((await everyone.list()).map((i) => i.title)).toEqual([
-      'mine 1',
-      'theirs',
-      'mine 2',
-      'mine 3',
-    ])
+    // The assignee says whose the agents work on, not what comes in.
+    expect(await mine.list()).toEqual(await everyone.list())
     expect(await mine.list()).toEqual([
-      { key: gh.url(1), name: '#1', url: gh.url(1), title: 'mine 1', body: 'a', closed: false },
-      { key: gh.url(4), name: '#4', url: gh.url(4), title: 'mine 2', body: 'd', closed: false },
-      { key: gh.url(5), name: '#5', url: gh.url(5), title: 'mine 3', body: '', closed: false },
+      {
+        key: gh.url(1),
+        name: '#1',
+        url: gh.url(1),
+        title: 'mine 1',
+        body: 'a',
+        closed: false,
+        assignees: ['eli'],
+      },
+      {
+        key: gh.url(3),
+        name: '#3',
+        url: gh.url(3),
+        title: 'theirs',
+        body: 'c',
+        closed: false,
+        assignees: ['ann'],
+      },
+      {
+        key: gh.url(4),
+        name: '#4',
+        url: gh.url(4),
+        title: 'mine 2',
+        body: 'd',
+        closed: false,
+        assignees: ['eli'],
+      },
+      {
+        key: gh.url(5),
+        name: '#5',
+        url: gh.url(5),
+        title: 'mine 3',
+        body: '',
+        closed: false,
+        assignees: ['eli'],
+      },
+    ])
+    expect(mine.assignee).toBe('eli')
+    expect(everyone.assignee).toBeUndefined()
+  })
+
+  it('lists who issues can be assigned to, with their pictures, over every page', async () => {
+    const gh = fakeGitHub()
+    const source = createGitHubSource(gh.http, { repo: 'o/r', token: 't' })
+    expect(await source.people?.()).toEqual([
+      { id: 'eli', name: 'eli', avatar: 'https://avatars.example/eli' },
+      { id: 'ann', name: 'ann', avatar: 'https://avatars.example/ann' },
+      { id: 'bo', name: 'bo' },
     ])
   })
 

@@ -3,6 +3,8 @@ import {
   clearHeartbeat,
   InvalidInput,
   saveInstance,
+  chooseClosing,
+  closingDraft,
   syncSource,
   withSourcedItems,
   itemStatusNames,
@@ -72,6 +74,16 @@ export interface LiveTracker {
   // One round of bringing a source's issues in and closing the finished ones (D154); nothing
   // when the board is on a tracker of its own.
   sync(): Promise<void>
+  // Whether the board's items come from a source, whose issues a move to done closes (D158).
+  sourced(): boolean
+  // What a person moving ref to done is offered to leave on its issue; undefined when it came
+  // from no source (D158).
+  closingDraft(
+    ref: string,
+  ): Promise<{ issue: { name: string; url: string }; draft: string } | undefined>
+  // Before moving ref to `to`: into done on a sourced board, keeps what the person chose to
+  // leave on the issue, blank or left out for nothing (D158). Board and user MCP alike (D57).
+  chooseClosing(ref: string, to: string, closing: string | undefined): Promise<void>
   // The form of any tracker plugin, for switching to it on the page.
   form(plugin: string): Promise<{ fields: OptionField[]; lookup: boolean }>
   choices(actor: Account, plugin: string, options: unknown): Promise<Record<string, OptionChoice[]>>
@@ -216,6 +228,14 @@ export async function createLiveTracker(
         workflow.roles,
         workflow.statuses.map((s) => s.id).filter((id) => !flow.unmatched.includes(id)),
       )
+    },
+    sourced: () => source !== undefined,
+    async closingDraft(ref) {
+      return source === undefined ? undefined : closingDraft({ store, source }, ref)
+    },
+    async chooseClosing(ref, to, closing) {
+      if (source === undefined || to !== flow.current().workflow.roles.done) return
+      await chooseClosing(store, ref, closing)
     },
     async form(plugin) {
       const form = await formOf(plugin)

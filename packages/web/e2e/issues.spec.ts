@@ -3,7 +3,9 @@ import { expect, test, type Locator, type Page } from '@playwright/test'
 // PL2, PL3 (D154): issues come in from the test repo or project, and leave it closed. The
 // project name says which one.
 interface Remote {
-  open(title: string, body: string, comment?: string): Promise<number>
+  // The token's own account, as the board's people list it.
+  me(): Promise<string>
+  open(title: string, body: string, comment?: string, assignToMe?: boolean): Promise<number>
   state(n: number): Promise<'open' | 'closed'>
   comments(n: number): Promise<string[]>
   close(n: number): Promise<void>
@@ -23,9 +25,15 @@ function github(): Remote {
   }
   const send = <T>(method: string, url: string, body?: object) =>
     json<T>(url, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  const me = async () => (await send<{ login: string }>('GET', 'https://api.github.com/user')).login
   return {
-    async open(title, body, comment) {
-      const { number } = await send<{ number: number }>('POST', at, { title, body })
+    me,
+    async open(title, body, comment, assignToMe = false) {
+      const { number } = await send<{ number: number }>('POST', at, {
+        title,
+        body,
+        ...(assignToMe ? { assignees: [await me()] } : {}),
+      })
       if (comment !== undefined) await send('POST', `${at}/${number}/comments`, { body: comment })
       return number
     },
@@ -46,9 +54,15 @@ function gitlab(): Remote {
   }
   const send = <T>(method: string, url: string, body?: object) =>
     json<T>(url, { method, headers, ...(body === undefined ? {} : { body: JSON.stringify(body) }) })
+  const user = () => send<{ id: number; name: string }>('GET', `${base}/api/v4/user`)
   return {
-    async open(title, body, comment) {
-      const { iid } = await send<{ iid: number }>('POST', at, { title, description: body })
+    me: async () => (await user()).name,
+    async open(title, body, comment, assignToMe = false) {
+      const { iid } = await send<{ iid: number }>('POST', at, {
+        title,
+        description: body,
+        ...(assignToMe ? { assignee_ids: [(await user()).id] } : {}),
+      })
       if (comment !== undefined) await send('POST', `${at}/${iid}/notes`, { body: comment })
       return iid
     },
@@ -77,9 +91,11 @@ const reloadUntilVisible = async (page: Page, card: Locator): Promise<void> => {
   }).toPass({ timeout: 45_000 })
 }
 
-test('an open issue comes in at To Do, its thread on the card, and leaves closed with a summary', async ({
+test('an open issue comes in at To Do, its thread on the card, and leaves closed with what the person wrote (D158)', async ({
   page,
 }) => {
+  // An issue to come in, a split to run, and GitHub to show the issue closed.
+  test.setTimeout(120_000)
   const issues = remote()
   const title = `e2e issue ${Date.now()}`
   const number = await issues.open(title, 'Use the **old** API.', 'Mind the rate limit.')
@@ -108,15 +124,43 @@ test('an open issue comes in at To Do, its thread on the card, and leaves closed
   await dialog.getByRole('button', { name: 'More actions' }).click()
   await page.getByRole('menuitem', { name: 'Move to' }).click()
   await page.getByRole('menuitem', { name: 'Done', exact: true }).click()
-  await dialog.getByRole('button', { name: 'Close' }).click()
+  // Asked what goes on the issue, the agents' summary offered; the person words it themselves.
+  const asked = page.getByRole('dialog', { name: `Close #${number}` })
+  const comment = asked.getByRole('textbox', { name: 'Comment' })
+  await expect(comment).toHaveValue(
+    /^Done in tasuki as [A-Z]+-\d+\.\n\n\*\*split\*\*: The fake runner reported succeeded\.$/,
+  )
+  await comment.fill('Fixed by hand, thanks.')
+  // Asked from the detail, which closes so nothing sits over the question.
+  await expect(dialog.filter({ hasText: 'Use the old API.' })).toHaveCount(0)
+  await asked.getByRole('button', { name: 'Close issue' }).click()
+  await expect(asked).toBeHidden()
+  await expect(
+    page.getByRole('region', { name: /^Done/ }).getByRole('article', { name: title }),
+  ).toBeVisible()
 
   await expect.poll(() => issues.state(number), { timeout: 30_000 }).toBe('closed')
-  expect(await issues.comments(number)).toEqual([
-    'Mind the rate limit.',
-    expect.stringMatching(
-      /^Done in tasuki as [A-Z]+-\d+\.\n\n\*\*split\*\*: The fake runner reported succeeded\.$/,
-    ),
-  ])
+  expect(await issues.comments(number)).toEqual(['Mind the rate limit.', 'Fixed by hand, thanks.'])
+})
+
+test('every open issue comes in, and the board shows whose each is (D158)', async ({ page }) => {
+  const issues = remote()
+  const stamp = Date.now()
+  const mine = `e2e mine ${stamp}`
+  const nobodys = `e2e nobodys ${stamp}`
+  await issues.open(mine, 'a', undefined, true)
+  await issues.open(nobodys, 'b')
+  const me = await issues.me()
+  await page.goto('/')
+  const toDo = page.getByRole('region', { name: /^To Do/ })
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: mine }))
+  await reloadUntilVisible(page, toDo.getByRole('article', { name: nobodys }))
+
+  await page.getByRole('button', { name: 'Everyone' }).click()
+  await page.getByRole('option', { name: me }).click()
+  await page.keyboard.press('Escape')
+  await expect(toDo.getByRole('article', { name: mine })).toBeVisible()
+  await expect(toDo.getByRole('article', { name: nobodys })).toHaveCount(0)
 })
 
 test('an issue closed over there moves its card to Done', async ({ page }) => {

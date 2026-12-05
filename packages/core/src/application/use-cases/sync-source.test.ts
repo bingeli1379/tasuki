@@ -14,13 +14,14 @@ const roles: Roles = { entry: 'to-do', failure: 'blocked', done: 'done' }
 const stations = ['to-do', 'in-progress', 'done']
 const URL = 'https://github.com/o/r/issues/'
 
-const issue = (n: number, closed = false): SourceIssue => ({
+const issue = (n: number, closed = false, assignees: string[] = []): SourceIssue => ({
   key: `${URL}${n}`,
   name: `#${n}`,
   url: `${URL}${n}`,
   title: `Issue ${n}`,
   body: `Body ${n}`,
   closed,
+  assignees,
 })
 
 const run = (over: Partial<Run>): Run => ({
@@ -116,13 +117,25 @@ function world(setup: {
   return { items, links, log, authors, said, sync, tracker, store, source }
 }
 
-const link = (n: number, ref: string, closed = false): SourceLink => ({
+const link = (n: number, ref: string, closed = false, more: Partial<SourceLink> = {}) => ({
   issue: `${URL}${n}`,
   ref,
   closed,
+  assignees: [],
+  ...more,
 })
 
 describe('syncSource (D154)', () => {
+  it('keeps who an issue is assigned to on its link, as it changes over there (D158)', async () => {
+    const w = world({ issues: [issue(12, false, ['eli', 'amy'])] })
+    await w.sync()
+    expect(w.links.get(`${URL}12`)?.assignees).toEqual(['eli', 'amy'])
+    w.source.list = async () => [issue(12, false, ['amy'])]
+    await w.sync()
+    expect(w.links.get(`${URL}12`)?.assignees).toEqual(['amy'])
+    expect(w.items.size).toBe(1)
+  })
+
   it('brings an open issue in at the entry station, once', async () => {
     const w = world({ issues: [issue(12)] })
     await w.sync()
@@ -136,42 +149,32 @@ describe('syncSource (D154)', () => {
     expect(w.said).toEqual([])
   })
 
-  it('closes the issue with a summary of the Runs that got somewhere once the item is done', async () => {
+  it('closes the issue with what a person chose to leave, and forgets it after (D158)', async () => {
     const w = world({
       items: [['TSK-1', 'done']],
-      links: [link(12, 'TSK-1')],
+      links: [link(12, 'TSK-1', false, { closing: 'Fixed in v2.\n\nThanks!' })],
       issues: [issue(12)],
-      runs: [
-        run({
-          id: 'b',
-          rule: 'execute',
-          outcome: 'succeeded',
-          summary: 'Built it, PR #3.',
-          startedAt: '2026-12-05T02:00:00Z',
-        }),
-        run({ id: 'a', rule: 'split', outcome: 'succeeded', summary: 'Two tasks.' }),
-        run({ id: 'c', outcome: 'failed', summary: 'Broke.' }),
-        run({ id: 'd', outcome: 'cancelled', summary: 'Stopped.' }),
-        run({ id: 'e', state: 'running' }),
-      ],
+      runs: [run({ outcome: 'succeeded', summary: 'Built it.' })],
     })
     await w.sync()
-    expect(w.said).toEqual([
-      `${URL}12: Done in tasuki as TSK-1.\n\n**split**: Two tasks.\n\n**execute**: Built it, PR #3.`,
-      `${URL}12: closed`,
-    ])
-    expect(w.links.get(`${URL}12`)?.closed).toBe(true)
+    expect(w.said).toEqual([`${URL}12: Fixed in v2.\n\nThanks!`, `${URL}12: closed`])
+    expect(w.links.get(`${URL}12`)).toEqual(link(12, 'TSK-1', true))
     await w.sync()
     expect(w.said).toHaveLength(2)
   })
 
-  it('closes without a word when no Run got anywhere', async () => {
-    const w = world({ items: [['TSK-1', 'done']], links: [link(12, 'TSK-1')], issues: [issue(12)] })
+  it('closes without a word when nobody chose one, whatever the agents said (D158)', async () => {
+    const w = world({
+      items: [['TSK-1', 'done']],
+      links: [link(12, 'TSK-1')],
+      issues: [issue(12)],
+      runs: [run({ outcome: 'succeeded', summary: 'Built it.' })],
+    })
     await w.sync()
     expect(w.said).toEqual([`${URL}12: closed`])
   })
 
-  it('moves the item to done when the issue is closed over there, with a summary if a Run got somewhere', async () => {
+  it('moves the item to done when the issue is closed over there, and says nothing there (D158)', async () => {
     const w = world({
       items: [
         ['TSK-1', 'in-progress'],
@@ -189,7 +192,7 @@ describe('syncSource (D154)', () => {
       'TSK-2: Moved TO-DO → DONE: the issue was closed.',
     ])
     expect(w.authors).toEqual(['engine system', 'engine system'])
-    expect(w.said).toEqual([`${URL}12: Done in tasuki as TSK-1.\n\n**execute**: Built it.`])
+    expect(w.said).toEqual([])
     expect([...w.links.values()].every((l) => l.closed)).toBe(true)
   })
 
@@ -285,6 +288,57 @@ describe('withSourcedItems (D154)', () => {
       { name: 'eli on #12, 2026-12-05T03:00:00Z', body: 'Use the old API.' },
     ])
     expect((await tracker.get('TSK-2')).sections).toBeUndefined()
+  })
+})
+
+describe('withSourcedItems on whose an item is (D158)', () => {
+  const sourced = (engineTakes?: string) => {
+    const w = world({
+      items: [
+        ['TSK-1', 'to-do'],
+        ['TSK-2', 'to-do'],
+        ['TSK-3', 'to-do'],
+      ],
+      links: [
+        link(12, 'TSK-1', false, { assignees: ['amy', 'eli'] }),
+        link(13, 'TSK-2', false, { assignees: ['amy'] }),
+      ],
+    })
+    const source: SourcePort = {
+      ...w.source,
+      ...(engineTakes === undefined ? {} : { assignee: engineTakes }),
+      people: async () => [{ id: 'eli', name: 'eli', avatar: 'https://a/eli.png' }],
+    }
+    return withSourcedItems(
+      trackerStub({
+        get: async (ref) => ({ ...(w.items.get(ref) as WorkUnit) }),
+        list: async () => [...w.items.values()].map((u) => ({ ...u })),
+      }),
+      source,
+      w.store,
+    )
+  }
+
+  it("carries the issue's assignees, the engine's own first among them", async () => {
+    const tracker = sourced('eli')
+    expect(tracker.assignee).toBe('eli')
+    const listed = await tracker.list('item', ['to-do'])
+    expect(listed.map((u) => [u.ref, u.assignee, u.assignees])).toEqual([
+      ['TSK-1', 'eli', ['amy', 'eli']],
+      ['TSK-2', 'amy', ['amy']],
+      ['TSK-3', undefined, undefined],
+    ])
+    expect(listed[0]?.assigneeName).toBe('eli')
+    expect((await tracker.get('TSK-2')).assignee).toBe('amy')
+  })
+
+  it("takes everyone's when the source names nobody, and lists the source's people", async () => {
+    const tracker = sourced()
+    expect(tracker.assignee).toBeUndefined()
+    expect((await tracker.list('item', ['to-do']))[0]?.assignee).toBe('amy')
+    expect(await tracker.people?.()).toEqual([
+      { id: 'eli', name: 'eli', avatar: 'https://a/eli.png' },
+    ])
   })
 })
 

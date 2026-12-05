@@ -331,16 +331,33 @@ export function describeStoreContract(
       expect(await store.sourceLinks()).toEqual([])
       const a = 'https://github.com/o/r/issues/12'
       const b = 'https://github.com/o/r/issues/13'
-      await store.saveSourceLink({ issue: a, ref: 'TSK-1', closed: false })
-      await store.saveSourceLink({ issue: b, ref: 'TSK-2', closed: true })
-      await store.saveSourceLink({ issue: a, ref: 'TSK-1', closed: true })
+      await store.saveSourceLink({ issue: a, ref: 'TSK-1', closed: false, assignees: [] })
+      await store.saveSourceLink({ issue: b, ref: 'TSK-2', closed: true, assignees: ['eli'] })
+      await store.saveSourceLink({
+        issue: a,
+        ref: 'TSK-1',
+        closed: true,
+        assignees: ['eli', 'amy'],
+        closing: 'Fixed.\n\nThanks!',
+      })
       const byIssue = (l: { issue: string }, m: { issue: string }) => l.issue.localeCompare(m.issue)
       expect((await store.sourceLinks()).sort(byIssue)).toEqual([
-        { issue: a, ref: 'TSK-1', closed: true },
-        { issue: b, ref: 'TSK-2', closed: true },
+        {
+          issue: a,
+          ref: 'TSK-1',
+          closed: true,
+          assignees: ['eli', 'amy'],
+          closing: 'Fixed.\n\nThanks!',
+        },
+        { issue: b, ref: 'TSK-2', closed: true, assignees: ['eli'] },
       ])
-      await store.saveSourceLink({ issue: b, ref: 'TSK-2', closed: false })
-      expect((await store.sourceLinks()).find((l) => l.issue === b)?.closed).toBe(false)
+      await store.saveSourceLink({ issue: a, ref: 'TSK-1', closed: false, assignees: [] })
+      expect((await store.sourceLinks()).find((l) => l.issue === a)).toEqual({
+        issue: a,
+        ref: 'TSK-1',
+        closed: false,
+        assignees: [],
+      })
     })
 
     const newAccount = (userId: string, username = userId) => ({

@@ -297,17 +297,22 @@ export function createPostgresStore(pool: pg.Pool, clock: Clock): StorePort {
       )
     },
     async sourceLinks() {
-      return (await rows('SELECT issue, ref, closed FROM source_link', [])).map((r) => ({
-        issue: String(r['issue']),
-        ref: String(r['ref']),
-        closed: r['closed'] === true,
-      }))
+      return (await rows('SELECT issue, ref, closed, assignees, closing FROM source_link', [])).map(
+        (r) => ({
+          issue: String(r['issue']),
+          ref: String(r['ref']),
+          closed: r['closed'] === true,
+          assignees: JSON.parse(String(r['assignees'])) as string[],
+          ...(typeof r['closing'] === 'string' ? { closing: r['closing'] } : {}),
+        }),
+      )
     },
     async saveSourceLink(link) {
       await rows(
-        `INSERT INTO source_link (issue, ref, closed) VALUES ($1, $2, $3)
-         ON CONFLICT (issue) DO UPDATE SET ref = excluded.ref, closed = excluded.closed`,
-        [link.issue, link.ref, link.closed],
+        `INSERT INTO source_link (issue, ref, closed, assignees, closing) VALUES ($1, $2, $3, $4, $5)
+         ON CONFLICT (issue) DO UPDATE SET ref = excluded.ref, closed = excluded.closed,
+         assignees = excluded.assignees, closing = excluded.closing`,
+        [link.issue, link.ref, link.closed, JSON.stringify(link.assignees), link.closing ?? null],
       )
     },
     // Each case is one statement, so two engines setting the same ref cannot both win.

@@ -179,4 +179,7 @@ export const STORE_MIGRATIONS: readonly string[] = [
     ref    TEXT NOT NULL,
     closed INTEGER NOT NULL
   );`,
+  // D158: who the issue is assigned to, and what a person chose to leave on it at done.
+  `ALTER TABLE source_link ADD COLUMN assignees TEXT NOT NULL DEFAULT '[]';
+  ALTER TABLE source_link ADD COLUMN closing TEXT;`,
 ]

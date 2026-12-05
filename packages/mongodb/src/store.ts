@@ -331,12 +331,26 @@ export function createMongoStore(mongo: Mongo, clock: Clock): StorePort {
         issue: String(d['_id']),
         ref: String(d['ref']),
         closed: d['closed'] === true,
+        assignees: Array.isArray(d['assignees']) ? (d['assignees'] as string[]) : [],
+        ...(typeof d['closing'] === 'string' ? { closing: d['closing'] } : {}),
       }))
     },
     async saveSourceLink(link) {
       await links.updateOne(
         { _id: link.issue },
-        { $set: { ref: link.ref, closed: link.closed } },
+        link.closing === undefined
+          ? {
+              $set: { ref: link.ref, closed: link.closed, assignees: [...link.assignees] },
+              $unset: { closing: '' },
+            }
+          : {
+              $set: {
+                ref: link.ref,
+                closed: link.closed,
+                assignees: [...link.assignees],
+                closing: link.closing,
+              },
+            },
         { upsert: true },
       )
     },
