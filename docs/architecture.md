@@ -77,7 +77,8 @@ tracker 設了 assignee 時（D133），engine 認領與接回 item 用的是再
 ```ts
 interface TrackerPort {
   list(kind: Kind, statuses: readonly string[]): Promise<WorkUnit[]>  // one query for all of them; items in rank order (D115)
-  get(ref: Ref): Promise<WorkUnit>            // throws NotFound
+  get(ref: Ref): Promise<WorkUnit>            // throws NotFound; foreign when the tracker has it but it is not tasuki's (D153)
+  inScope?(item: Ref): Promise<boolean>       // optional: still among what list shows, e.g. Jira's sprint under way (D153)
   children(item: Ref): Promise<WorkUnit[]>
   dependencies(item: Ref): Promise<Dependency[]>
   comments(target: Ref): Promise<Comment[]>

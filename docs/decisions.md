@@ -1792,3 +1792,27 @@
 - 代價：「New item 建成第一個勾的類型」，順序跟查回來的順序一樣，要換建卡類型得先取消再重新勾。company-managed project 每種類型的 workflow 可以不同，push 在那裡本來就不做（只有 Jira admin 能改）。已經存的 `issueTypes.item` 讀不進去，engine 起不來，要手動改 store（還沒上線，D147）。
 - 重新檢視：有人要分開指定「建卡用哪一種」時；有人要 push 到好幾套 workflow 時。
 
+## D153 人在 Jira 上動卡：卡不見時直接停、出 sprint 算移走、清理不碰不是我們的、多讀 Paragraph 欄位
+
+- 背景：2026-12-05 作者問順向都同步了，反過來有人直接在 Jira 操作，tasuki 會不會出問題。大部分 D72、D104、D133、D134、D140 已經接住，翻 code 找到剩下的角落；作者另外問到 Jira 的 item 可以有好幾個大輸入框。
+- 查到的：
+  - 卡被移出進行中的 sprint：`list` 有 sprint 條件，卡從看板消失；`detectOverrides` 用的 `get` 不看 sprint，Run 照跑，看板上沒有地方按 Stop。
+  - 卡被刪、改成不收的 issue type、搬到別的 project：`get` 丟 `NotFound`，`detectOverrides` 直接跳過，註解說交給 lease 過期的復原。可是 agent 活著時 engine 每 1/3 個 lease 就續一次，lease 不會過期，要等 agent 自己撞到 `NotFound` 才停。
+  - 工作目錄清理（D120）只要 `get` 丟 `NotFound` 就刪資料夾、worktree 與本地 branch。手滑改一次 issue type，或 token 沒了 browse 權限（Jira 對看不到的 issue 一律回 404），沒 push 的東西就沒了。
+  - 詳情面板開著時，別人在 Jira 留言或改指派，面板不會重讀：`detailSeen` 只比對 status、version、labels 與 Run，留言與 assignee 不動 version。
+  - sub-task 被拖到 `taskStatuses` 沒對到的 status，畫面顯示 Jira 的 id（例如 `10015`）。`withUnkeyedItems` 只處理 item。
+  - Jira 的 team-managed project 可以在 Description 那區多放 Paragraph 欄位（custom field，內容也是 ADF）。`jira-cloud` 只讀 `description`，那些欄位在看板、詳情與 agent 讀到的 item 裡都沒有。在 tasuki 存檔只 PUT summary 與 description，不會洗掉它們。
+- 決定（作者逐條選過）：
+  - `NotFound` 多一個 `foreign`：tracker 上有這張，但不是 tasuki 的。jira-cloud 的 project 或類型不符時帶上，真的 404 不帶。
+  - `detectOverrides`：item 或 task `NotFound`（不分 foreign）就 `requestCancel(hard, 'moved')`。不用 soft：卡已經不是我們的，soft 只是讓 agent 再燒最多 `softGraceSeconds`。不另開一個原因，`moved` 的文字照舊。`finishRun` 與 `finishTaskRun` 被取消時寫 system comment 碰到 `NotFound` 就不寫。
+  - TrackerPort 多選用的 `inScope(item)`。有 sprint 在跑、卡卻不在裡面時回 false，`detectOverrides` 照「被移走」soft cancel。沒有 sprint 在跑時回 true：sprint 結束時 Jira 把沒做完的卡移到下一個還沒開始的 sprint，這不是人把卡拿掉，那段時間看板本來就是空的（D140）。jira-cloud 讀 `/rest/agile/1.0/issue/{key}?fields=sprint`，不用搜尋，因為搜尋會落後剛建的卡（D54）。dispatch 的 task Run 問它的 item。
+  - 清理：`foreign` 的不刪。一輪裡問了兩張以上、每張都說不存在時整輪不刪、只印一行，因為比較像 tracker 看不到了，不像人在十分鐘裡把它們全刪了。只問一張時照刪，分不出來。
+  - 詳情面板：`detailSeen` 加上 assignee；瀏覽器分頁重新顯示時重讀一次。不定時重讀，免得面板開著每輪多打 Jira。
+  - `WorkUnit` 多選填的 `statusName`：status 是 tracker 自己的 key 時（沒有站或 task status 對到它），帶 tracker 叫它的名字。jira-cloud 從 `status.name` 讀，畫面先顯示它。行為不變，dispatch 照舊不碰這種 task。
+  - `WorkUnit` 多選填的 `sections`（名字與 markdown）。jira-cloud 的 options 多選填的 `paragraphFields`（欄位 id），Tracker 頁是一個多選，選項是 Jira 欄位清單裡 `customfieldtypes:textarea` 的欄位。讀 issue 時一起撈，空的不列，名字從 `GET /field` 讀，每個 tracker 讀一次（Tracker 頁存檔會換一個新的）。唯讀：編輯只寫 body，`versionOf` 不算它們。詳情面板接在 body 下面，agent 的 `get_item` 原樣拿到，tool 說明請它當成 body 的一部分讀。裡面的圖不轉，顯示成嵌入塊。
+- 沒選的做法：清理加一段緩衝期（連續一天都說不存在才刪）要在 store 多記一筆，作者選了上面那兩條就夠。Paragraph 欄位自動全抓：公開 API 分不出哪些擺在 Description 那區，可能抓到不想要的。可以編輯：`WorkUnit`、`updateItem`、version 與使用者 MCP 都要跟著改，作者先要唯讀。
+- 代價：有 sprint 在跑時，每個存活的 Run 每輪多一支 Jira 請求。有勾 Paragraph 欄位時，tracker 第一次讀卡多一支 `GET /field`。TrackerPort 多一個選用方法，`NotFound` 多一個欄位，`WorkUnit` 多兩個選填欄位。
+- 實測：`pnpm check` 0 error（`repos.ts` 原本就有的 warning）；`pnpm test` 922 條過、1 條 skip。core 多 5 條（卡不見與不是我們的 hard、task 或它的 item 不見 hard、出範圍 soft 與沒有 `inScope` 照舊、task 問它的 item 而 hold 排在 moved 前面、被取消的 Run 在卡不見時照樣收尾）；jira-cloud 用假的 Jira 多 5 條（sprint 裡外、沒有 sprint 在跑時不問 issue、404 與不是我們的分開、沒對到的 status 帶名字、Paragraph 欄位照名字讀而且欄位清單只讀一次）；engine 多 2 條（卡被刪時當輪 SIGTERM、Run 是 `cancelled`/`hard`/`moved`；清理時兩張都不見整輪不刪、foreign 留著而旁邊真的不見的照刪）。
+- 真的 Jira 上實測（2026-12-05，KAN，team-managed、simple board）：暫時開 sprint 功能，一張卡放進進行中的 sprint、一張留在 backlog，agile issue API 回的 `sprint` 分別是 `{ id: 1, state: "active", … }` 與 `null`，`inScope` 分別是 true 與 false；把 sprint 關掉、沒有下一個時兩張都是 true。不存在的 key 是 `NotFound`、`foreign` false，別的 project 的卡是 `foreign` true。sub-task 停在 task 沒對照的 Blocked（10011）時，`get` 帶 `status: "10011"`、`statusName: "Blocked"`。team-managed 加的 Paragraph 欄位在 `/field` 是 `schema.custom: customfieldtypes:textarea`、帶 project scope，Tracker 頁的選項列得出它；內容是 ADF，`get` 讀成 `sections: [{ name, body }]`，粗體與清單轉成 markdown，空的那張不列。`pnpm test:jira` 77 條過，doctor 那條紅，見下一點。
+- 驗證的副作用：在 team-managed 的 simple board 用 agile API 開關 `jsw.agility.backlog` 與 `jsw.agility.sprints` 之後，KAN board 的欄只剩「To Do」（10003），其他 13 個 status 沒有欄，doctor 那條契約測試因此變紅。public API 改不了 team-managed board 的欄，要在 Jira 的看板設定補回去。重新檢視的條件：下次要在真的 Jira 驗 sprint，開一個用完即丟的 project，不要動 KAN。
+- 重新檢視：Paragraph 欄位要能在 tasuki 編輯時；task 也要有 `unmapped` 時；清理真的誤刪過東西時。

@@ -3,6 +3,8 @@ export interface Item {
   ref: string
   title: string
   body: string
+  // Read-only text the tracker keeps beside the body, as Jira's paragraph fields (D153).
+  sections?: { name: string; body: string }[]
   status: string
   labels: string[]
   version: string
@@ -86,13 +88,20 @@ export interface Task {
   ref: string
   title: string
   status: string
+  // What the tracker calls a status no task status is keyed to (D153).
+  statusName?: string
   origin?: 'refine' | 'splitter' | 'human'
   // Refs of tasks it waits for.
   blockedBy: string[]
 }
 
 export interface TaskDetail {
-  task: Task & { parent: string; body: string; version: string }
+  task: Task & {
+    parent: string
+    body: string
+    sections?: { name: string; body: string }[]
+    version: string
+  }
   // Oldest first; the engine's say why it or an agent moved the task.
   comments: Comment[]
   // Newest first: the Runs a dispatch rule started on it.

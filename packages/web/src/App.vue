@@ -236,7 +236,7 @@ const detailSeen = computed(() => {
   const i = detailItem.value
   const r = detailRef.value
   return i
-    ? `${i.status}|${i.version}|${i.labels.join()}|${running.value.includes(r)}|${stopping.value.includes(r)}|${waitingOn(r).length}`
+    ? `${i.status}|${i.version}|${i.labels.join()}|${i.assignee ?? ''}|${running.value.includes(r)}|${stopping.value.includes(r)}|${waitingOn(r).length}`
     : ''
 })
 

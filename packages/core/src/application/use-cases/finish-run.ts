@@ -3,6 +3,7 @@ import { runReport, type CancelReason, type Outcome } from '../../domain/run'
 import type { StatusNames } from '../../domain/workflow'
 import type { StorePort } from '../ports/store'
 import type { TrackerPort } from '../ports/tracker'
+import { NotFound } from '../not-found'
 import { StatusConflict } from '../status-conflict'
 import { listTasks } from './list-tasks'
 import { finishTaskRun } from './dispatch'
@@ -43,12 +44,12 @@ export async function finishRun(
     ]
     for (const note of exit.notes ?? []) lines.push(`Note: ${note}`)
     if (run.summary !== undefined && run.summary !== '') lines.push('', run.summary)
-    await tracker.addComment({
-      target: run.target,
-      author: 'engine',
-      kind: 'system',
-      body: lines.join('\n'),
-    })
+    // Stopped because the item is gone: there is nothing left to write on (D153).
+    await tracker
+      .addComment({ target: run.target, author: 'engine', kind: 'system', body: lines.join('\n') })
+      .catch((e: unknown) => {
+        if (!(e instanceof NotFound)) throw e
+      })
     return 'cancelled'
   }
   const tasks = await listTasks(tracker, run.target)

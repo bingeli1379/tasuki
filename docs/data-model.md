@@ -22,7 +22,9 @@ interface WorkUnit {
   parent?: Ref                          // task -> item, one level only
   title: string
   body: string                          // markdown
+  sections?: { name: string; body: string }[]  // read-only text beside the body, e.g. Jira paragraph fields (D153)
   status: string                        // logical name, validated per kind by config
+  statusName?: string                   // the tracker's own name, only when status is its raw key (D153)
   assignee?: string                     // the tracker's id of who it is assigned to (D133)
   assigneeName?: string                 // their name, for the board
   labels: string[]                      // 'hold' lives here
@@ -109,6 +111,8 @@ type Outcome =
 | assignee | 沒有人可以指派，一律空（postgres 一樣） | assignee 的 `accountId` 與 `displayName`。改指派不動 version（D133） |
 | comment 的 author / kind | 欄位 | agent 與 engine 的 comment 帶 comment property `tasuki`（`{ author, kind }`），內文第一行是看得見的「tasuki · agent」之類的標記；人按按鈕留的 `system` 紀錄也帶 property，但沒有標記（D74）；登入的人寫的 comment 帶 property，`name` 是他的顯示名（D89）；沒有 property 的是人寫的 note（D61） |
 | body | markdown | ADF，adapter 負責 markdown 與 ADF 互轉（D61） |
+| sections | 沒有 | Tracker 頁勾的 Paragraph 欄位（`paragraphFields`，欄位 id），各自轉成 markdown，名字讀 Jira 的欄位清單。唯讀，不進 version（D153） |
+| 沒對到的 status | 收任何 key，沒有這種 unit | item 讀成 `unmapped` 那站（D134）；task 的 status 是 Jira 的 id，`statusName` 帶 Jira 的名字（D153） |
 | Attachment | `attachment` 表，內容是 BLOB | issue 的附件 |
 | body 裡的圖 | `![x](attachment:<id>)` 原樣存 | ADF 的 media 節點，用附件的 media id（D61） |
 | version | 欄位，每次改 title、body、status 加一 | title、description、status 的 hash |

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { runReport, TASK_STATUS_DISPLAY } from '@tasuki/core'
-import { computed, ref, useTemplateRef, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, useTemplateRef, watch } from 'vue'
 import {
   ApiError,
   attachmentUrl,
@@ -163,6 +163,12 @@ const more = computed(() => [
 ])
 
 const body = computed(() => (item.value ? renderMarkdown(item.value.body, item.value.ref) : ''))
+const sections = computed(() =>
+  (item.value?.sections ?? []).map((s) => ({
+    name: s.name,
+    html: renderMarkdown(s.body, props.itemRef),
+  })),
+)
 // Newest first on screen. The API keeps them oldest first, the order agents read them in.
 // What people and agents said; the records of what happened are under Activity.
 const comments = computed(() =>
@@ -237,6 +243,14 @@ watch(
     if (open.value && detail.value !== undefined && !editing.value) void load()
   },
 )
+
+// Back from another tab, likely the tracker's own page: a comment made there changes nothing
+// the board sees, so it is read here (D153).
+function onVisible(): void {
+  if (!document.hidden && open.value && detail.value !== undefined && !editing.value) void load()
+}
+onMounted(() => document.addEventListener('visibilitychange', onVisible))
+onUnmounted(() => document.removeEventListener('visibilitychange', onVisible))
 
 function startEdit(): void {
   if (!item.value) return
@@ -484,7 +498,8 @@ async function decide(to: string): Promise<void> {
   }
 }
 
-const taskStatus = (status: string): string => TASK_STATUS_DISPLAY[status] ?? status
+const taskStatus = (t: { status: string; statusName?: string }): string =>
+  t.statusName ?? TASK_STATUS_DISPLAY[t.status] ?? t.status
 const taskTitle = (ref: string): string =>
   detail.value?.tasks.find((t) => t.ref === ref)?.title ?? ref
 // A blocker by its ref and title, so two tasks with similar titles cannot be mixed up.
@@ -661,6 +676,16 @@ const DOT: Record<ReturnType<typeof outcomeColor>, string> = {
             <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
             <div v-if="item.body" class="markdown" v-html="body" />
             <p v-else class="text-sm text-muted">No description.</p>
+            <section
+              v-for="s in sections"
+              :key="s.name"
+              class="flex flex-col gap-1"
+              :aria-label="s.name"
+            >
+              <h3 class="text-sm font-semibold text-highlighted">{{ s.name }}</h3>
+              <!-- eslint-disable-next-line vue/no-v-html -- markdown-it with html disabled -->
+              <div class="markdown" v-html="s.html" />
+            </section>
           </section>
 
           <!-- Not a <form>: the editor toolbar buttons would submit it. -->
@@ -747,7 +772,7 @@ const DOT: Record<ReturnType<typeof outcomeColor>, string> = {
                       </span>
                       <span class="text-xs text-muted">{{ t.origin }}</span>
                       <UBadge
-                        :label="taskStatus(t.status)"
+                        :label="taskStatus(t)"
                         :color="TASK_COLOR[t.status] ?? 'neutral'"
                         variant="subtle"
                         size="sm"

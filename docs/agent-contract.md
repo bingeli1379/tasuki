@@ -24,7 +24,7 @@
 
 | tool | 做什麼 | 每條規則 | dispatch 的 worker |
 |---|---|---|---|
-| `get_item` | 讀這張 item（含 status、labels）。worker 讀的是 task 所屬的 item | ✓ | ✓ |
+| `get_item` | 讀這張 item（含 status、labels，tracker 有的話還有 `sections`，例如 Jira 的 Acceptance criteria，D153）。worker 讀的是 task 所屬的 item | ✓ | ✓ |
 | `list_tasks` | 列出 task，含 status、origin、blockedBy | ✓ | ✓ |
 | `list_attachments` | 列出 item 與它每張 task 上的所有附件，不論 body 有沒有連到：target、id、檔名、mimeType、大小 | ✓ | ✓ |
 | `read_attachment` | 讀一個附件（`target`、`id`）：圖片回 image，文字回 text，其他回 base64 的 resource | ✓ | ✓ |

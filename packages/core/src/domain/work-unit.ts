@@ -12,7 +12,13 @@ export interface WorkUnit {
   parent?: Ref
   title: string
   body: string
+  // More text the tracker keeps beside the body, each under its own name, as Jira's paragraph
+  // fields (D153). Read-only here: an edit writes the body alone.
+  sections?: { name: string; body: string }[]
   status: string
+  // What the tracker calls the status, set only when status is the tracker's own key because
+  // no station or task status is keyed to it (D153).
+  statusName?: string
   // The tracker's id for the person it is assigned to, and their name. Unset when nobody is,
   // or the tracker has no assignees (sqlite, postgres).
   assignee?: string

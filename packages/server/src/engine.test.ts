@@ -4,6 +4,7 @@ import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/
 import {
   createStatusMap,
   isRunnable,
+  NotFound,
   DEFAULT_WORKFLOW,
   itemStatusNames,
   TASK_STATUS_DISPLAY,
@@ -1485,6 +1486,24 @@ describe('stopping a run (stop-and-recovery.md)', () => {
     expect((await t.tracker.get(held?.ref ?? '')).status).toBe('in-progress')
   })
 
+  it('an item deleted in the tracker while its agent works is stopped at once, and the Run ends cancelled (D153)', async () => {
+    const t = setup()
+    t.scripts.push(hang)
+    const item = await t.readyItem()
+    const engine = t.engine()
+    await engine.tick()
+    await t.tracker.deleteItem(item.ref)
+    await engine.tick()
+    await engine.enforce()
+    await engine.settled()
+    expect(t.signals).toEqual(['SIGTERM'])
+    expect((await t.store.runsFor(item.ref))[0]).toMatchObject({
+      outcome: 'cancelled',
+      cancelMode: 'hard',
+      cancelRequestedBy: 'moved',
+    })
+  })
+
   it('leaves an item on hold alone until it is released', async () => {
     const t = setup()
     const item = await t.readyItem()
@@ -2006,6 +2025,31 @@ describe('what the engine hands a runner (S8)', () => {
     expect(released.sort()).toEqual(
       [finished.ref, deleted.ref].map((r) => join(t.workspaceRoot, r)).sort(),
     )
+  })
+
+  it('keeps the workspaces when every item asked about is gone at once, or is no longer ours (D153)', async () => {
+    const t = setup()
+    for (const ref of ['X-98', 'X-99']) mkdirSync(join(t.workspaceRoot, ref), { recursive: true })
+    // Two never in the tracker: looks like the tracker lost sight of them, not two deletions.
+    await t.engine().tick()
+    expect(existsSync(join(t.workspaceRoot, 'X-98'))).toBe(true)
+    expect(existsSync(join(t.workspaceRoot, 'X-99'))).toBe(true)
+    expect(t.logs.at(-1)).toContain('left 2 workspaces')
+
+    // One the tracker has as another project's or type's now stays; the gone one beside it,
+    // with a third item still there, goes.
+    const u = setup()
+    const retyped = await u.tracker.createItem({ title: 'Retyped', body: '', status: 'to-do' })
+    const there = await u.tracker.createItem({ title: 'There', body: '', status: 'to-do' })
+    const get = u.tracker.get.bind(u.tracker)
+    u.tracker.get = (ref) =>
+      ref === retyped.ref ? Promise.reject(new NotFound(ref, { foreign: true })) : get(ref)
+    for (const ref of [retyped.ref, there.ref, 'X-99'])
+      mkdirSync(join(u.workspaceRoot, ref), { recursive: true })
+    await u.engine().tick()
+    expect(existsSync(join(u.workspaceRoot, retyped.ref))).toBe(true)
+    expect(existsSync(join(u.workspaceRoot, there.ref))).toBe(true)
+    expect(existsSync(join(u.workspaceRoot, 'X-99'))).toBe(false)
   })
 
   it('per-item resumes the session this agent last had on the item; fresh never does', async () => {

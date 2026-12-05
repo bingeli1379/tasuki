@@ -108,14 +108,25 @@ export function createEngine(deps: EngineDeps): Engine {
     )
     const busy = new Set((await store.liveRuns()).map((r) => r.item))
     const gone: string[] = []
+    let asked = 0
+    const missing: string[] = []
     for (const ref of folders.filter((f) => !busy.has(f))) {
-      if (finished.has(ref)) gone.push(ref)
-      // Only a tracker saying it is not there: a failed request is not a deleted item.
-      else
-        await tracker.get(ref).catch((e: unknown) => {
-          if (e instanceof NotFound) gone.push(ref)
-        })
+      if (finished.has(ref)) {
+        gone.push(ref)
+        continue
+      }
+      asked++
+      // Only a tracker saying it is not there: a failed request is not a deleted item, and one
+      // that is another project's or type's now may be changed back (D153).
+      await tracker.get(ref).catch((e: unknown) => {
+        if (e instanceof NotFound && !e.foreign) missing.push(ref)
+      })
     }
+    // Every item asked about gone at once looks like the tracker lost sight of them, as Jira
+    // answers 404 to a token that can no longer browse the project, not like people deleting
+    // them all between two sweeps (D153).
+    if (asked < 2 || missing.length < asked) gone.push(...missing)
+    else log(`left ${missing.length} workspaces: the tracker says none of their items exist`)
     if (gone.length === 0) return
     const dirs = gone.map((ref) => join(deps.workspaceRoot, ref))
     await deps.repos?.release(dirs)
