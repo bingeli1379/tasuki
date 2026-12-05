@@ -75,9 +75,9 @@
 | 名詞 | 意思 |
 |---|---|
 | port | application 層定義的介面，例如 TrackerPort。 |
-| plugin | 提供 tracker、store、runner、auth 其中一個以上角色的 npm 套件，與 engine 同一個 process。內建的與第三方的走同一條載入路徑。 |
+| plugin | 提供 tracker、store、runner、auth、source 其中一個以上角色的 npm 套件，與 engine 同一個 process。內建的與第三方的走同一條載入路徑。 |
 | 內建 plugin / 官方 plugin | 都是 `@tasuki/` 的 plugin。內建的是 CLI 的依賴，`init` 完就能用；官方的要用再 `tasuki plugin add` 裝進家目錄（D146）。 |
-| testkit | 契約測試套件。任何 tracker、store、runner、auth 實作都要通過同一組，才算遵守 port。 |
+| testkit | 契約測試套件。任何 tracker、store、runner、source 實作都要通過同一組，才算遵守 port。 |
 | adapter | port 的實作。 |
 | compare-and-set / StatusConflict | status 轉移帶著呼叫端以為的目前 status（`expectedFrom`），對不上就不轉，丟 `StatusConflict` 並附上 item 現在的樣子。人在看板上看到的是舊資料時，靠它不蓋掉別人剛做的移動。 |
 | driving adapter | 從外面呼叫 use case 的入口：REST、MCP、Poller。 |

@@ -91,7 +91,16 @@ async function boot(
   const otherEngine = async (t: TrackerPort) =>
     (await engineCheck(t, clock, engineId, instance.current().pollSeconds))[0]?.message
   const live = await createLiveTracker(
-    { store, flow, instance, secrets, ctx: base, engineId, otherEngine },
+    {
+      store,
+      flow,
+      instance,
+      secrets,
+      ctx: base,
+      storePlugin: config.store.plugin,
+      engineId,
+      otherEngine,
+    },
     saved,
   )
   const tracker = live.port
@@ -203,6 +212,7 @@ async function boot(
     logDir: join(config.dataDir, 'logs'),
     runners: () => agents.runners(),
     blockedAgents: () => agents.blocked(),
+    syncSource: () => live.sync(),
     tokens,
     approvals,
     mcpUrl: `http://${agentHost}:${config.port}/agent-mcp`,

@@ -1833,6 +1833,14 @@
 - 推翻：D146 說 PL2 先做 GitHub，是要拿最不像 Jira 的 tracker 驗 TrackerPort。GitHub 不再實作 TrackerPort，這個理由不成立。驗 port 的工作已經由 postgres、MySQL、SQL Server、MongoDB 四個 tracker 分掉。
 - 沒選的做法：status 對 Projects 的 Status 欄位、task 用 sub-issue、依賴用 issue dependencies（2026-12-05 查過都做得到，留給有團隊要在 GitHub 上看進度的那天）。本地那層放 plugin 自己開的 sqlite：作者要它跟著 Store 頁選的走。用 label 記 issue 編號：分不出上次同步是開是關。
 - 代價：plugin 多一個角色；StorePort 多一組讀寫，五個 store 都要實作；卡片的資料在本地，換 store 就留在舊的那邊（P4 的「換過去就是那個 store 自己的世界」），下一輪會把還 open 的 issue 重新拉一次。之後做多版子時，兩個版子都用 store 的 tracker 會共用同一組表，要另外分開（D155）。
+- 做法（PL2，2026-12-05）：
+  - 本地那層一開始想在 plugin 的 `ctx` 塞一個借來的 tracker 與一塊 key-value；改成放在 core，因為移卡、判斷 `done`、找成功的 Run 都要 core 才有的東西，plugin 那層就只剩五支呼叫。server 的 `openTracker` 決定開哪個：選到的 plugin 只有 `source` 時，開 store 那個 plugin 的 tracker（沒有就 `@tasuki/sqlite`），包 `withSourcedItems`，`LiveTracker.sync()` 跑 `syncSource`，engine 每輪在流程對上之後呼叫一次，失敗只印一行、這輪照跑。doctor 走同一個 `openTracker`。
+  - issue 的 key 是它的網址，跨 repo 不會撞；GitHub 讀 issue 時照網址裡的 repo 去讀，Tracker 頁換過 repo，舊的連結照樣讀得到自己的 issue。
+  - 拉進來的卡 body 留空、title 照抄、留一行 system 留言「Brought in from #12.」；移卡也留一行，原因寫在冒號後面（`the issue was closed`、`the issue was reopened`）。摘要是英文（`Done in tasuki as TSK-3.`，接著每個成功 Run 一段 `**rule**: summary`），跟看板的其他字一樣。
+  - 「成功的 Run」：已結束、有 summary、outcome 不是 `needs_input`、`failed`、`max_attempts`、`cancelled`、`abandoned`。review 規則自訂的結果（例如 `changes`）算成功。
+  - GitHub 與 GitLab 的 poll 預設跟 Jira 一樣 30 秒，每輪都會打它們。
+  - `list` 會落後：GitHub 實測（2026-12-05，`bingeli1379/test-tasuki-sdd`）新開的 issue 約 5 秒才出現在 `GET /repos/{repo}/issues?state=open`，關掉的約 3 秒才消失，`GET` 單張是即時的。所以 `syncSource` 只在 `list` 與上次同步的結果不同時才 `get` 那張 issue，照 `get` 決定；沒這樣做的話，tasuki 剛關的 issue 下一輪還在 list 裡，會被當成在 GitHub 重開、把卡搬回 To Do。testkit 的 source 契約對 `list` 的斷言等最多 20 秒。
+- 實測：`pnpm test` 948 條（1 條 skip）、`pnpm check` 0 error；core 多 11 條（拉進來只一次、進 done 留摘要再關而且只關一次、沒有成功的 Run 只關不講話、GitHub 關掉移到 done 並照 Run 決定講不講、重開回 entry、移出 done 重開、兩邊同一輪都動時 issue 贏、刪掉的卡與不見的 issue 與只是 list 撈不到的都不動、移卡撞到 StatusConflict 下一輪再試、list 還列著剛關的 issue 時先讀 issue、拉進來的 item 帶 issue 與留言當 sections）；五個 store 的契約多一條（`sourceLinks`）；`github` 用假的 GitHub 跑 source 契約與三條自己的（濾掉 PR、只拿 assignee 的、翻頁；用網址讀別的 repo；options 的錯誤訊息）。`pnpm test:github` 對 `bingeli1379/test-tasuki-sdd` 15 條過。`pnpm e2e:github` 3 條過：issue 帶留言進 To Do，詳情看得到 issue 內文與留言，拖到 Ready to Split 跑完 split，移到 Done 後 GitHub 上多一則 `**split**: The fake runner reported succeeded.` 的摘要、issue 關掉；另一張在 GitHub 關掉後卡片自己到 Done、沒有留言。`pnpm e2e` 34 條過。
 - 重新檢視：有人要讓團隊在 GitHub、GitLab 上看站時；要兩台機器接同一個 repo 時。
 
 ## D155 一台 engine 帶多個版子

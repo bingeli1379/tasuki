@@ -59,6 +59,7 @@ const setup = async (blocked?: string) => {
       instance,
       secrets,
       ctx: { clock, configDir: dir, dataDir: dir },
+      storePlugin: '@tasuki/sqlite',
       engineId: 'here',
       otherEngine: async () => other,
     },

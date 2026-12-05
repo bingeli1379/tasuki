@@ -1,6 +1,7 @@
 import type { Access, Account } from '../../domain/account'
 import type { CancelMode, CancelReason, Denial, Outcome, Run, Verdict } from '../../domain/run'
 import type { Ref } from '../../domain/work-unit'
+import type { SourceLink } from '../../domain/source-link'
 
 export interface NewRun {
   target: Ref
@@ -136,6 +137,11 @@ export interface StorePort {
     expected: UnitStation | undefined,
     next: UnitStation | undefined,
   ): Promise<boolean>
+
+  // Every issue a source brought in (D154), whichever source it came from.
+  sourceLinks(): Promise<SourceLink[]>
+  // Writes the link of link.issue, replacing the one it had.
+  saveSourceLink(link: SourceLink): Promise<void>
 
   // Throws InvalidInput when the userId, the username or the externalId is taken.
   createAccount(account: NewAccount): Promise<Account>

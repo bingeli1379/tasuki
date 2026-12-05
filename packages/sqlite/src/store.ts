@@ -292,6 +292,22 @@ export function createSqliteStore(db: DatabaseSync, clock: Clock): StorePort {
         ).run(ref, next.status, next.from ?? null, next.at ?? null)
       return true
     },
+    async sourceLinks() {
+      return db
+        .prepare('SELECT issue, ref, closed FROM source_link')
+        .all()
+        .map((r) => ({
+          issue: String(r['issue']),
+          ref: String(r['ref']),
+          closed: r['closed'] === 1,
+        }))
+    },
+    async saveSourceLink(link) {
+      db.prepare(
+        `INSERT INTO source_link (issue, ref, closed) VALUES (?, ?, ?)
+         ON CONFLICT(issue) DO UPDATE SET ref = excluded.ref, closed = excluded.closed`,
+      ).run(link.issue, link.ref, link.closed ? 1 : 0)
+    },
     async createAccount(a) {
       const userId = a.userId ?? randomUUID()
       try {

@@ -34,6 +34,7 @@
 - core 只長出該切片需要的型別與規則。DB 的表在用到的切片才寫成 migration。
 - 本機跑：根目錄 `pnpm dev`，先整包 build，再同時起 server（`vp pack --watch`，改了自動重 build 重啟）與 web。要分開起：`pnpm build`，然後 `node packages/cli/dist/index.mjs start --config tasuki.config.jsonc`（也有 `doctor`、`pause [--kill]`、`resume`；不帶 `--config` 讀的是 `~/.tasuki` 的那份，不是根目錄的（D112）；8787，資料在 config 的 `dataDir`，build 過的看板也在 8787 的 `/`）與在 `packages/web` 跑 `pnpm exec vp dev`（5173，要用 `localhost`）。
 - Jira：`pnpm test` 與 `pnpm e2e` 不碰真的 Jira，Jira 的邏輯用假的 Jira 測（D145）。要驗 Jira 本身的行為才跑 `pnpm test:jira`（`jira-cloud` 的契約測試）與 `pnpm e2e:jira`（E2E 的 `jira` project），兩者都讀根目錄 `.env` 的 `JIRA_*`，打 KAN 測試 project。跑之前先關掉接著 KAN 的 engine，兩個 engine 會搶同一張 item（D66）。這兩個也分開跑，同時打 KAN 時契約測試曾經等超過 10 秒還搜不到剛建的 item。`pnpm e2e:jira` 開跑前會刪光 KAN 上所有的 item（D83），手動放在 KAN 上的卡跑一次就沒了。
+- GitHub：`pnpm test:github`（`github` 的 source 契約）與 `pnpm e2e:github`（E2E 的 `github` project）讀 `GITHUB_TOKEN` 與 `GITHUB_TEST_REPO`（`owner/name`，要有 issues 的寫入權限），打真的 repo。`pnpm test` 只跑假的 GitHub。`e2e:github` 開跑前會把那個 repo 所有 open issue 關掉，契約測試跑完也會關掉自己開的；測試 repo 是 `bingeli1379/test-tasuki-sdd`，token 用 `gh auth token --user bingeli1379` 拿得到（D154）。
 - postgres：根目錄 `.env` 放 `POSTGRES_URL`，`postgres` 的契約測試與 `init` 的 postgres 測試讀到就跑，讀不到就 skip（CI 不跑，D130）。契約測試每條開自己的 schema、跑完 drop 掉；經過 plugin 載入的那條在 `POSTGRES_URL` 那顆資料庫的 `tasuki` schema 建表、切暫停旗標（D141），所以指向一顆專門測試用的資料庫。本機用的是 `tasuki-postgres` container（55432）。
 - MySQL：根目錄 `.env` 放 `MYSQL_URL`（帳號要能建 database），`mysql` 的契約測試讀到就跑，讀不到就 skip（CI 不跑，D146）。每條開自己的 database、跑完 drop 掉。本機用的是 `tasuki-mysql` container（53306）。
 - SQL Server：根目錄 `.env` 放 `MSSQL_URL`，寫法是 `Server=host,port;Database=...;User Id=...;Password=...;Encrypt=false`，要加引號，不然 shell 讀 `.env` 會在分號斷掉。`mssql` 的契約測試讀到就跑，讀不到就 skip（CI 不跑，D146）。每條開自己的 schema、跑完 drop 掉。本機用的是 `tasuki-mssql` container（51433，裡面建好 `tasuki` database）。
@@ -79,7 +80,7 @@
 - 相對路徑 import 不寫副檔名（D43）。
 - 下拉選單一律跟按鈕右邊對齊（`:content="{ align: 'end' }"`），碰到畫面左邊時元件會自己往內挪。表單裡的 select 跟欄位一樣寬，不另外設。
 - 啟動與每輪 poll 路上的每一支 tracker 請求，都會直接變成人在等的時間。同一份資料在同一段路上只讀一次，例如 jira-cloud 的 `layout()` 與 `activeSprints()`；彼此不相關的請求同時打。新增會在啟動時讀 tracker 的檢查或方法，接到已經共用的那份上，並把它加進 jira-cloud 測試「reads on the way to a start」的流程，重複的請求會在那裡變紅。這個坑踩過兩次（f5535f8、D143）。
-- tracker、store、runner、auth 都是 plugin。內建的與第三方走同一條載入路徑，不准內建的偷用 `core` 沒公開的東西（D44）。
+- tracker、store、runner、auth、source 都是 plugin。內建的與第三方走同一條載入路徑，不准內建的偷用 `core` 沒公開的東西（D44）。
 
 ## 設計取向
 

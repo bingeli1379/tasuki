@@ -86,4 +86,12 @@ export const STORE_MIGRATIONS: readonly (readonly string[])[] = [
       PRIMARY KEY (doc, version)
     ) ${TABLE}`,
   ],
+  // D154: the issues a source brought in, the item each became, and whether it was closed.
+  [
+    `CREATE TABLE source_link (
+      issue  VARCHAR(255) PRIMARY KEY,
+      ref    VARCHAR(255) NOT NULL,
+      closed BOOLEAN NOT NULL
+    ) ${TABLE}`,
+  ],
 ]

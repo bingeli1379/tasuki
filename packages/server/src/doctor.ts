@@ -16,9 +16,9 @@ import { loadConfig } from './config'
 import { loadFlow, type LiveFlow } from './flow'
 import { loadInstance, pollDefaultFor, type LiveInstance } from './instance'
 import { loadSecrets } from './secrets'
-import { readTrackerSettings, type TrackerSettings } from './tracker-settings'
+import { openTracker, readTrackerSettings, type TrackerSettings } from './tracker-settings'
 import { readAgentSettings, type AgentsSettings } from './agent-settings'
-import { loadAuth, loadRunner, loadStore, loadTracker, NO_STATUSES } from './plugin-loader'
+import { loadAuth, loadRunner, loadStore, NO_STATUSES } from './plugin-loader'
 import { gitAccessOf, readRepoSettings, type ReposSettings } from './repos'
 
 export interface Finding extends DoctorFinding {
@@ -181,7 +181,14 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
   try {
     const port = withSharedStatuses(
       withUnkeyedItems(
-        await loadTracker(tracker.plugin, tracker.options, config.configDir, ctx),
+        (
+          await openTracker(tracker, {
+            configDir: config.configDir,
+            ctx,
+            store,
+            storePlugin: config.store.plugin,
+          })
+        ).tracker,
         flow.statuses,
         () => unkeyedStation(flow.current().workflow.roles),
       ),

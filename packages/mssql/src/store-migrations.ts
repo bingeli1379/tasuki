@@ -83,4 +83,11 @@ export const STORE_MIGRATIONS: readonly ((s: string) => string)[] = [
       saved_at ${TIME} NOT NULL,
       PRIMARY KEY (doc, version)
     );`,
+  // D154: the issues a source brought in, the item each became, and whether it was closed.
+  (s) => `
+    CREATE TABLE ${s}.source_link (
+      issue  ${KEY} PRIMARY KEY,
+      ref    ${KEY} NOT NULL,
+      closed BIT NOT NULL
+    );`,
 ]

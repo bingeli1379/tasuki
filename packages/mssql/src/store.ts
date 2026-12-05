@@ -325,6 +325,22 @@ export function createMssqlStore(
       )
     },
     // Each case is one statement, so two engines setting the same ref cannot both win.
+    async sourceLinks() {
+      return (await rows(`SELECT issue, ref, closed FROM ${s}.source_link`)).map((r) => ({
+        issue: String(r['issue']),
+        ref: String(r['ref']),
+        closed: r['closed'] === true,
+      }))
+    },
+    async saveSourceLink(link) {
+      await rows(
+        `MERGE ${s}.source_link WITH (HOLDLOCK) AS l USING (SELECT @issue AS issue) AS n
+         ON l.issue = n.issue
+         WHEN MATCHED THEN UPDATE SET ref = @ref, closed = @closed
+         WHEN NOT MATCHED THEN INSERT (issue, ref, closed) VALUES (@issue, @ref, @closed);`,
+        { issue: link.issue, ref: link.ref, closed: link.closed },
+      )
+    },
     async setUnitStatus(ref, expected, next) {
       if (expected === undefined && next === undefined)
         return (

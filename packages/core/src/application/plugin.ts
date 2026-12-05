@@ -1,6 +1,7 @@
 import type { AuthPort } from './ports/auth'
 import type { Clock } from './ports/clock'
 import type { RunnerPort } from './ports/runner'
+import type { SourcePort } from './ports/source'
 import type { StorePort } from './ports/store'
 import type { TrackerPort } from './ports/tracker'
 import type { StatusMap } from './status-map'
@@ -25,6 +26,12 @@ export type TrackerFactory = (
 ) => TrackerPort | Promise<TrackerPort>
 
 export type StoreFactory = (ctx: PluginContext, options: unknown) => StorePort | Promise<StorePort>
+
+// An issue source (D154): the board lives on the store's tracker, the issues come from here.
+export type SourceFactory = (
+  ctx: PluginContext,
+  options: unknown,
+) => SourcePort | Promise<SourcePort>
 
 export type RunnerFactory = (
   ctx: PluginContext,
@@ -105,8 +112,10 @@ export interface Plugin {
   store?: StoreFactory
   runner?: RunnerFactory
   auth?: AuthFactory
-  // How the settings page asks for each role's options; a role without one gets no form.
-  forms?: { tracker?: OptionsForm; runner?: OptionsForm; store?: OptionsForm }
+  source?: SourceFactory
+  // How the settings page asks for each role's options; a role without one gets no form. A
+  // source's is drawn on the Tracker page, where it is picked in a tracker's place.
+  forms?: { tracker?: OptionsForm; runner?: OptionsForm; store?: OptionsForm; source?: OptionsForm }
 }
 
 export function definePlugin(plugin: Plugin): Plugin {

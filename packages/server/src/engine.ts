@@ -62,6 +62,9 @@ export interface EngineDeps {
   runners: () => Readonly<Record<string, RunnerPort>>
   // Agents whose last check found an error: their rules start nothing (D119).
   blockedAgents?: () => ReadonlySet<string>
+  // Brings a source's issues onto the board and closes the finished ones, first thing each
+  // round (D154).
+  syncSource?: () => Promise<void>
   tokens: RunTokens
   // What its agents wait on a person for; denied once their Run is over (D107).
   approvals: Approvals
@@ -243,6 +246,12 @@ export function createEngine(deps: EngineDeps): Engine {
         // A station keyed to a status the tracker lacks would fail at the first move, so
         // nothing runs until the settings page maps it (D91).
         if (deps.flow.unmatched.length > 0) return
+        // A source that cannot be reached leaves the board as it is; the round goes on.
+        await deps
+          .syncSource?.()
+          .catch((e: unknown) =>
+            log(`syncing issues: ${e instanceof Error ? e.message : String(e)}`),
+          )
         const { workflow, rules, holdLabel } = deps.flow.current()
         const named = itemStatusNames(workflow)
         await recoverRuns({ tracker, store, clock, named }, rules)

@@ -57,7 +57,7 @@ flowchart LR
 - 狀態轉移、權限、驗證只寫在 use case 與 domain 一處，REST、MCP、Poller 進來都過同一關。
 - MCP 有兩個入口：MCP facade 給 engine 派出的 agent，帶 run token，只能碰被派的那張 item；使用者 MCP（`/mcp`）給使用者自己的 AI client，身分是使用者，能做的事跟看板一樣（D57）。
 - port 的介面定義在 application 層，adapter 去實作它。
-- 真正需要寫成程式介面的是 Tracker、Store、Runner、Auth，它們也是 plugin 的四個角色（D44、D88）。stage 是 config，model 是 agent 的參數，前端是 API 的 client。
+- 真正需要寫成程式介面的是 Tracker、Store、Runner、Auth、Source，它們也是 plugin 的五個角色（D44、D88、D154）。stage 是 config，model 是 agent 的參數，前端是 API 的 client。
 - 所有用到現在時間的地方都從 `Clock` 拿，不直接呼叫 `Date.now()`。
 
 ## Ports
@@ -71,6 +71,8 @@ TrackerPort 的每個方法各自生效，兩次呼叫之間沒有 transaction�
 幾站共用一個 tracker status 時（D104），core 在 tracker plugin 外面包一層：讀回來的第一站換成 store 記的站，同一組裡的移動只寫 store。engine、REST、使用者 MCP 拿到的都是包過的那個，tracker plugin 看不到這件事。外面再包一層排序（D115）：item 換站成功後，排到新站最後一張的後面。
 
 tracker 上有 status 沒對到任何一站的 item 時（D134），最裡面再包一層（`withUnkeyedItems`）：把它們讀成流程 `roles.unmapped` 那站（沒設是 `entry`），從那站移走時照 item 真正的 status 去轉。
+
+Tracker 頁選的是 source（GitHub、GitLab Issues，D154）時，最裡面那層不是 source 的 plugin，是 store 那個 plugin 的 tracker 角色，options 全部留空（store 的 plugin 沒有 tracker 時用內建的 sqlite）。core 先包一層 `withSourcedItems`：`get` 一張拉進來的 item 時現場讀它的 issue，issue 內文與每則留言各變成一段 `sections`；`list` 不讀。上面那幾層照舊包在外面。每輪 poll 開頭（狀態都對上之後、復原之前）engine 跑一次 `syncSource`，走最外層包好的 tracker：拉進新的 open issue、進 `done` 的關 issue 並留摘要、issue 那邊關或重開時移卡。source 的 `list` 跟 Jira 一樣會落後寫入幾秒（GitHub 實測新 issue 約 5 秒才列出、關掉的約 3 秒才消失），所以 `list` 暗示的變化都先用 `get` 讀過 issue 本身才動。
 
 tracker 設了 assignee 時（D133），engine 認領與接回 item 用的是再包一層的 tracker（`assignedOnly`），每次 `list` 都照當下的 assignee 濾掉不是那個人的 item，task 不濾；看板、REST、使用者 MCP 拿到的是沒濾的那個，自己決定列哪些。
 

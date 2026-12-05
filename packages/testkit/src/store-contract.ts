@@ -327,6 +327,22 @@ export function describeStoreContract(
       expect(await store.setUnitStatus('TSK-1', { status: 'ready' }, undefined)).toBe(false)
     })
 
+    it('source links start empty, and saving one again replaces it (D154)', async () => {
+      expect(await store.sourceLinks()).toEqual([])
+      const a = 'https://github.com/o/r/issues/12'
+      const b = 'https://github.com/o/r/issues/13'
+      await store.saveSourceLink({ issue: a, ref: 'TSK-1', closed: false })
+      await store.saveSourceLink({ issue: b, ref: 'TSK-2', closed: true })
+      await store.saveSourceLink({ issue: a, ref: 'TSK-1', closed: true })
+      const byIssue = (l: { issue: string }, m: { issue: string }) => l.issue.localeCompare(m.issue)
+      expect((await store.sourceLinks()).sort(byIssue)).toEqual([
+        { issue: a, ref: 'TSK-1', closed: true },
+        { issue: b, ref: 'TSK-2', closed: true },
+      ])
+      await store.saveSourceLink({ issue: b, ref: 'TSK-2', closed: false })
+      expect((await store.sourceLinks()).find((l) => l.issue === b)?.closed).toBe(false)
+    })
+
     const newAccount = (userId: string, username = userId) => ({
       userId,
       username,

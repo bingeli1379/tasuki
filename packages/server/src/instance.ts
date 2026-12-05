@@ -29,7 +29,10 @@ export interface InstanceContext {
 
 // Jira searches are slower and rate limited, so it is polled less often.
 export const pollDefaultFor = (trackerPlugin: string): InstanceContext => ({
-  pollSeconds: trackerPlugin === '@tasuki/jira-cloud' ? 30 : 5,
+  // Each round asks a hosted tracker or source something, and it counts the requests.
+  pollSeconds: ['@tasuki/jira-cloud', '@tasuki/github', '@tasuki/gitlab'].includes(trackerPlugin)
+    ? 30
+    : 5,
 })
 
 type Raw = Record<string, unknown>

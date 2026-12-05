@@ -2,16 +2,16 @@
 
 狀態：草稿。方向已確認（D44），匯出形狀、config 寫法、載入失敗的行為已確認（D48），options 驗證、`apiVersion`、命名、依賴寫法已確認（D96），其餘列在「待定」。怎麼寫一個 plugin 見 plugin-development.md。
 
-tracker、store、runner、auth 四個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli，官方的 postgres、MySQL、SQL Server、MongoDB，都與第三方走同一條路，沒有任何第三方拿不到的東西。內建的是 CLI 的依賴；官方的是 `@tasuki/` 底下要用再裝的那些，用 `tasuki plugin add` 裝（D146）。
+tracker、store、runner、auth、source 五個角色都可以由第三方寫成 npm 套件。內建的 sqlite、Jira Cloud、claude-cli、codex-cli，官方的 postgres、MySQL、SQL Server、MongoDB、GitHub、GitLab，都與第三方走同一條路，沒有任何第三方拿不到的東西。內建的是 CLI 的依賴；官方的是 `@tasuki/` 底下要用再裝的那些，用 `tasuki plugin add` 裝（D146）。
 
 ## 確認的方向
 
 - plugin 是 in-process 的 npm 套件，與 engine 同一個 process。不做獨立 process 加協定的版本。
-- 四個角色：tracker（對應 TrackerPort）、store（StorePort，engine 自己的狀態：Run、暫停旗標、帳號、session、個人 API token）、runner（RunnerPort）、auth（AuthPort，只回答身分；帳號的 access、session、個人 API token 在 store，D89）。一個套件可以提供一個以上的角色，內建的 `sqlite` 同時是 tracker 與 store（D88），`postgres` 也是兩個都有，tracker 的 `url` 留空時用 store 那條；它跟 Jira 一樣寫心跳，因為好幾台機器連得到同一個資料庫（D66、D130）。
+- 五個角色：tracker（對應 TrackerPort）、store（StorePort，engine 自己的狀態：Run、暫停旗標、帳號、session、個人 API token、source 的同步紀錄）、runner（RunnerPort）、auth（AuthPort，只回答身分；帳號的 access、session、個人 API token 在 store，D89）、source（SourcePort，issue 來源：列 open issue、讀一張與它的留言、留言、關、重開，D154）。source 在 Tracker 頁跟 tracker 放在一起選，選了之後卡片放在 store 那個 plugin 的 tracker，同步由 core 做；它的表單是 `forms.source`。一個套件可以提供一個以上的角色，內建的 `sqlite` 同時是 tracker 與 store（D88），`postgres` 也是兩個都有，tracker 的 `url` 留空時用 store 那條；它跟 Jira 一樣寫心跳，因為好幾台機器連得到同一個資料庫（D66、D130）。
 - store 的 migration 由 plugin 自己帶，engine 不寫任何 SQL。
 - 一個技術一個套件：`sqlite`、`jira-cloud`、`claude-cli`、`codex-cli`。不按角色切，因為同一個技術可能同時提供多個角色。
 - `core` 是公開契約。plugin 只相依 `core`，不 import `server` 或其他 plugin。ports 與它們引用的型別都是公開 API，改簽名是 breaking change。
-- `testkit` 提供契約測試（tracker、store、runner）。內建與第三方的實作都要通過同一組。runner 的契約對著一支假的 CLI 跑，假 CLI 由 runner 自己提供，演 `succeed`、`hang`、`no-session` 三種行為（D101）。它跟 `core` 一起發佈到 npm，依賴同一個確切版本的 `core`，測試框架是 peer 的 `vitest`（D96）。
+- `testkit` 提供契約測試（tracker、store、runner、source）。source 的契約要 fixture 會像人一樣開 issue、在背後關 issue，`list` 斷言會等它追上（最多 20 秒）。內建與第三方的實作都要通過同一組。runner 的契約對著一支假的 CLI 跑，假 CLI 由 runner 自己提供，演 `succeed`、`hang`、`no-session` 三種行為（D101）。它跟 `core` 一起發佈到 npm，依賴同一個確切版本的 `core`，測試框架是 peer 的 `vitest`（D96）。
 - 第三方 plugin 把 `@tasuki/core` 寫成 `peerDependencies`，用 engine 那一份。engine 用 `instanceof` 認 port 丟的錯誤，plugin 自己帶一份的話 class 對不上（D96）。
 - plugin 宣告 `apiVersion`，engine 載入時檢查。
 - plugin 是受信任的程式碼，沒有沙箱，見 security-and-auth.md。
