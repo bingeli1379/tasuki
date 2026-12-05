@@ -35,6 +35,7 @@ import { createApp } from './app'
 import { createLiveFlow } from './flow'
 import { createRunTokens } from './run-tokens'
 import { createLoginThrottle, createSetupToken, createSignIns } from './sign-ins'
+import { oneBoard } from './testing/one-board'
 
 const mapping = { item: { refining: 'Refining', done: 'Done' } }
 const statuses = createStatusMap(mapping)
@@ -71,14 +72,17 @@ function engine(
   const dir = shared?.dir ?? mkdtempSync(join(tmpdir(), 'tasuki-auth-'))
   const setup = createSetupToken(dir, shared === undefined)
   const app = createApp({
-    tracker,
+    boards: oneBoard({
+      tracker: tracker,
+      store: store,
+      flow: createLiveFlow(
+        { agents: [], defaultMaxAttempts: 3 },
+        { flow: { workflow, statuses: mapping, rules: [], holdLabel: 'hold' }, raw: {} },
+      ),
+      trackerSettings: PINNED,
+    }),
     store,
-    flow: createLiveFlow(
-      { agents: [], defaultMaxAttempts: 3 },
-      { flow: { workflow, statuses: mapping, rules: [], holdLabel: 'hold' }, raw: {} },
-    ),
     instance: createLiveInstance({ pollSeconds: 5 }),
-    trackerSettings: PINNED,
     storeSettings: STORE_PAGE,
     agentSettings: AGENTS,
     approvals: APPROVALS,
@@ -159,11 +163,15 @@ describe('signing in', () => {
   it('keeps everything but health and signing in behind a session', async () => {
     const e = engine()
     expect((await e.app.request('/api/health')).status).toBe(200)
-    expect((await e.app.request('/api/board')).status).toBe(401)
-    expect((await e.app.request('/api/items', json('POST', { title: 'x' }))).status).toBe(401)
+    expect((await e.app.request('/api/boards/main/board')).status).toBe(401)
+    expect(
+      (await e.app.request('/api/boards/main/items', json('POST', { title: 'x' }))).status,
+    ).toBe(401)
     expect((await e.app.request('/mcp', { method: 'POST' })).status).toBe(401)
     const cookie = await firstAdmin(e)
-    expect((await e.app.request('/api/board', { headers: { Cookie: cookie } })).status).toBe(200)
+    expect(
+      (await e.app.request('/api/boards/main/board', { headers: { Cookie: cookie } })).status,
+    ).toBe(200)
   })
 
   it('says the same for a wrong password and an unknown username', async () => {
@@ -195,7 +203,8 @@ describe('signing in', () => {
   it('ends a session at its ttl, at sign-out, and when the ttl changes', async () => {
     const e = engine()
     const cookie = await firstAdmin(e)
-    const board = (app: App) => app.request('/api/board', { headers: { Cookie: cookie } })
+    const board = (app: App) =>
+      app.request('/api/boards/main/board', { headers: { Cookie: cookie } })
     now += 7 * 86400 * 1000 - 1000
     expect((await board(e.app)).status).toBe(200)
     const changed = engine({ ttl: '30d', ttlSeconds: 30 * 86400 }, e)
@@ -204,11 +213,15 @@ describe('signing in', () => {
 
     const fresh = cookieOf(await login(e.app, 'eli', 'admin pass'))
     now += 7 * 86400 * 1000
-    expect((await e.app.request('/api/board', { headers: { Cookie: fresh } })).status).toBe(401)
+    expect(
+      (await e.app.request('/api/boards/main/board', { headers: { Cookie: fresh } })).status,
+    ).toBe(401)
 
     const third = cookieOf(await login(e.app, 'eli', 'admin pass'))
     await e.app.request('/api/auth/logout', { method: 'POST', headers: { Cookie: third } })
-    expect((await e.app.request('/api/board', { headers: { Cookie: third } })).status).toBe(401)
+    expect(
+      (await e.app.request('/api/boards/main/board', { headers: { Cookie: third } })).status,
+    ).toBe(401)
   })
 })
 
@@ -240,32 +253,37 @@ describe('accounts', () => {
     const e = engine()
     const { admin, amy, member } = await withMember(e)
     const cookie = (c: string) => ({ headers: { Cookie: c } })
-    expect((await e.app.request('/api/flow', cookie(member))).status).toBe(403)
-    expect((await e.app.request('/api/flow', json('PUT', { flow: {} }, member))).status).toBe(403)
-    expect((await e.app.request('/api/flow/check', cookie(member))).status).toBe(403)
-    expect((await e.app.request('/api/flow', cookie(admin))).status).toBe(200)
+    expect((await e.app.request('/api/boards/main/flow', cookie(member))).status).toBe(403)
+    expect(
+      (await e.app.request('/api/boards/main/flow', json('PUT', { flow: {} }, member))).status,
+    ).toBe(403)
+    expect((await e.app.request('/api/boards/main/flow/check', cookie(member))).status).toBe(403)
+    expect((await e.app.request('/api/boards/main/flow', cookie(admin))).status).toBe(200)
     await e.app.request(
       `/api/accounts/${amy.userId}`,
       json('PATCH', { access: 'maintainer' }, admin),
     )
-    expect((await e.app.request('/api/flow', cookie(member))).status).toBe(200)
+    expect((await e.app.request('/api/boards/main/flow', cookie(member))).status).toBe(200)
   })
 
   it('a person’s comments and actions carry their name', async () => {
     const e = engine()
     const { member } = await withMember(e)
     const item = (await (
-      await e.app.request('/api/items', json('POST', { title: 'x' }, member))
+      await e.app.request('/api/boards/main/items', json('POST', { title: 'x' }, member))
     ).json()) as {
       ref: string
     }
-    await e.app.request(`/api/items/${item.ref}/comments`, json('POST', { body: 'hi' }, member))
-    await e.app.request(`/api/items/${item.ref}/hold`, {
+    await e.app.request(
+      `/api/boards/main/items/${item.ref}/comments`,
+      json('POST', { body: 'hi' }, member),
+    )
+    await e.app.request(`/api/boards/main/items/${item.ref}/hold`, {
       method: 'PUT',
       headers: { Cookie: member },
     })
     const detail = (await (
-      await e.app.request(`/api/items/${item.ref}`, { headers: { Cookie: member } })
+      await e.app.request(`/api/boards/main/items/${item.ref}`, { headers: { Cookie: member } })
     ).json()) as {
       comments: Comment[]
     }
@@ -284,7 +302,9 @@ describe('accounts', () => {
       token: string
     }
     await e.app.request(`/api/accounts/${amy.userId}`, json('PATCH', { disabled: true }, admin))
-    expect((await e.app.request('/api/board', { headers: { Cookie: member } })).status).toBe(401)
+    expect(
+      (await e.app.request('/api/boards/main/board', { headers: { Cookie: member } })).status,
+    ).toBe(401)
     const mcp = await e.app.request('/mcp', {
       method: 'POST',
       headers: { Authorization: `Bearer ${token.token}` },
@@ -321,7 +341,7 @@ describe('personal API tokens', () => {
 
     const client = await connect(e.app, issued.token)
     await client.callTool({ name: 'create_item', arguments: { title: 'via mcp' } })
-    const board = await e.app.request('/api/board', { headers: { Cookie: admin } })
+    const board = await e.app.request('/api/boards/main/board', { headers: { Cookie: admin } })
     expect(JSON.stringify(await board.json())).toContain('via mcp')
 
     const withCookie = await e.app.request('/mcp', { method: 'POST', headers: { Cookie: admin } })
@@ -355,7 +375,7 @@ describe('requests from elsewhere', () => {
     const e = engine()
     expect((await e.app.request('http://evil.example/api/health')).status).toBe(403)
     const cookie = await firstAdmin(e)
-    const cross = await e.app.request('/api/items', {
+    const cross = await e.app.request('/api/boards/main/items', {
       ...json('POST', { title: 'x' }, cookie),
       headers: {
         'Content-Type': 'application/json',
@@ -364,7 +384,7 @@ describe('requests from elsewhere', () => {
       },
     })
     expect(cross.status).toBe(403)
-    const same = await e.app.request('/api/items', {
+    const same = await e.app.request('/api/boards/main/items', {
       ...json('POST', { title: 'x' }, cookie),
       headers: {
         'Content-Type': 'application/json',
@@ -420,7 +440,9 @@ describe('accounts from an outside system', () => {
       externalId: 'ext-eli',
     })
     const admin = cookieOf(res)
-    expect((await e.app.request('/api/board', { headers: { Cookie: admin } })).status).toBe(200)
+    expect(
+      (await e.app.request('/api/boards/main/board', { headers: { Cookie: admin } })).status,
+    ).toBe(200)
     expect((await login(e, 'amy')).status).toBe(401)
     const added = await e.app.request(
       '/api/accounts/batch',
@@ -459,7 +481,9 @@ describe('accounts from an outside system', () => {
     })
     expect(gone.status).toBe(200)
     expect((await login(e, 'amy')).status).toBe(401)
-    expect((await e.app.request('/api/board', { headers: { Cookie: amy } })).status).toBe(401)
+    expect(
+      (await e.app.request('/api/boards/main/board', { headers: { Cookie: amy } })).status,
+    ).toBe(401)
     const self = await e.app.request('/api/accounts', { headers: { Cookie: admin } })
     const me = (await self.json())[0]
     expect(
@@ -486,7 +510,7 @@ describe('behind a proxy at publicUrl', () => {
     expect(res.headers.get('Set-Cookie')).toContain('Secure')
     const cookie = cookieOf(res)
     const write = (origin: string) =>
-      e.app.request('https://tasuki.example/api/items', {
+      e.app.request('https://tasuki.example/api/boards/main/items', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: origin },
         body: JSON.stringify({ title: 'x' }),

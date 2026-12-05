@@ -43,9 +43,17 @@ export interface Session {
 }
 
 // The settings kept in the store, each with versions of its own: the flow (D91), edited by
-// an admin or a maintainer; the instance's, the tracker's (D105), the agents (D107) and the
-// repositories (D120), by an admin only.
-export type SettingsDoc = 'flow' | 'instance' | 'tracker' | 'agents' | 'repos' | 'board'
+// an admin or a maintainer; the instance's, the tracker's (D105), the agents (D107), the
+// repositories (D120) and the list of boards (D155), by an admin only. The flow, the tracker
+// and the board document are each board's own, kept as doc@board (scopedStore).
+export type BoardDoc = 'flow' | 'tracker' | 'board'
+export type SettingsDoc =
+  | BoardDoc
+  | 'instance'
+  | 'agents'
+  | 'repos'
+  | 'boards'
+  | `${BoardDoc}@${string}`
 
 // One save of a settings document. The store keeps it as given; the engine checks it.
 export interface SettingsVersion {

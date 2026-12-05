@@ -28,6 +28,7 @@ import { createApp } from './app'
 import { createLiveFlow, DEFAULT_FLOW, defaultFlow, loadFlow } from './flow'
 import { TEMPLATES } from './prompts'
 import { createRunTokens } from './run-tokens'
+import { oneBoard } from './testing/one-board'
 
 const mapping: StatusMapping = {
   item: { refining: 'Refining', 'ready-to-split': 'Ready to Split', done: 'Done' },
@@ -69,11 +70,14 @@ const liveFlow = (statuses: StatusMapping) =>
 
 const appWith = (): ReturnType<typeof createApp> =>
   createApp({
-    tracker: memoryTracker(),
+    boards: oneBoard({
+      tracker: memoryTracker(),
+      store: memoryStore(),
+      flow: liveFlow(mapping),
+      trackerSettings: PINNED,
+    }),
     store: memoryStore(),
-    flow: liveFlow(mapping),
     instance: createLiveInstance({ pollSeconds: 5 }),
-    trackerSettings: PINNED,
     storeSettings: STORE_PAGE,
     agentSettings: AGENTS,
     approvals: APPROVALS,
@@ -83,13 +87,13 @@ const appWith = (): ReturnType<typeof createApp> =>
 describe('items on the board', () => {
   it('a created item shows up in the refining column', async () => {
     const app = appWith()
-    const created = await app.request('/api/items', {
+    const created = await app.request('/api/boards/main/items', {
       method: 'POST',
       body: JSON.stringify({ title: 'Login page', body: '' }),
     })
     expect(created.status).toBe(201)
 
-    const board = (await (await app.request('/api/board')).json()) as {
+    const board = (await (await app.request('/api/boards/main/board')).json()) as {
       columns: { status: string; displayName: string; items: WorkUnit[] }[]
     }
     expect(
@@ -103,14 +107,14 @@ describe('items on the board', () => {
 
   it('narrows the board to the people picked in the query (D144)', async () => {
     const app = appWith()
-    await app.request('/api/items', {
+    await app.request('/api/boards/main/items', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ title: 'Nobody’s', body: '' }),
     })
     const titles = async (query: string) =>
       (
-        (await (await app.request(`/api/board${query}`)).json()) as {
+        (await (await app.request(`/api/boards/main/board${query}`)).json()) as {
           columns: { items: { title: string }[] }[]
         }
       ).columns.flatMap((c) => c.items.map((i) => i.title))
@@ -121,7 +125,7 @@ describe('items on the board', () => {
   })
 
   it('a blank title is a 400 with the reason', async () => {
-    const res = await appWith().request('/api/items', {
+    const res = await appWith().request('/api/boards/main/items', {
       method: 'POST',
       body: JSON.stringify({ title: ' ' }),
     })
@@ -138,19 +142,21 @@ describe('moving an item', () => {
   ): Promise<Response> | Response =>
     app.request(path, { method: 'POST', body: JSON.stringify(body) })
   const created = async (app: ReturnType<typeof createApp>): Promise<WorkUnit> =>
-    (await (await post(app, '/api/items', { title: 'Login page', body: '' })).json()) as WorkUnit
+    (await (
+      await post(app, '/api/boards/main/items', { title: 'Login page', body: '' })
+    ).json()) as WorkUnit
 
   it('moves the item and the board shows it in the new column', async () => {
     const app = appWith()
     const item = await created(app)
-    const res = await post(app, `/api/items/${item.ref}/transition`, {
+    const res = await post(app, `/api/boards/main/items/${item.ref}/transition`, {
       from: 'refining',
       to: 'done',
     })
     expect(res.status).toBe(200)
     expect(await res.json()).toMatchObject({ ref: item.ref, status: 'done' })
 
-    const board = (await (await app.request('/api/board')).json()) as {
+    const board = (await (await app.request('/api/boards/main/board')).json()) as {
       columns: { status: string; items: WorkUnit[] }[]
     }
     expect(board.columns.map((c) => [c.status, c.items.length])).toEqual([
@@ -163,9 +169,12 @@ describe('moving an item', () => {
   it('a move from a status the item already left is a 409 with where it is now', async () => {
     const app = appWith()
     const item = await created(app)
-    await post(app, `/api/items/${item.ref}/transition`, { from: 'refining', to: 'done' })
+    await post(app, `/api/boards/main/items/${item.ref}/transition`, {
+      from: 'refining',
+      to: 'done',
+    })
 
-    const res = await post(app, `/api/items/${item.ref}/transition`, {
+    const res = await post(app, `/api/boards/main/items/${item.ref}/transition`, {
       from: 'refining',
       to: 'ready-to-split',
     })
@@ -177,14 +186,17 @@ describe('moving an item', () => {
   })
 
   it('an unknown ref is a 404', async () => {
-    const res = await post(appWith(), '/api/items/M-9/transition', { from: 'refining', to: 'done' })
+    const res = await post(appWith(), '/api/boards/main/items/M-9/transition', {
+      from: 'refining',
+      to: 'done',
+    })
     expect(res.status).toBe(404)
   })
 
   it('a status that is not a column is a 400', async () => {
     const app = appWith()
     const item = await created(app)
-    const res = await post(app, `/api/items/${item.ref}/transition`, {
+    const res = await post(app, `/api/boards/main/items/${item.ref}/transition`, {
       from: 'refining',
       to: 'blocked',
     })
@@ -203,7 +215,10 @@ describe('item detail', () => {
   const json = (body: unknown): RequestInit => ({ body: JSON.stringify(body) })
   const created = async (app: ReturnType<typeof createApp>): Promise<WorkUnit> =>
     (await (
-      await app.request('/api/items', { method: 'POST', ...json({ title: 'Login', body: '' }) })
+      await app.request('/api/boards/main/items', {
+        method: 'POST',
+        ...json({ title: 'Login', body: '' }),
+      })
     ).json()) as WorkUnit
   const upload = (
     app: ReturnType<typeof createApp>,
@@ -212,25 +227,25 @@ describe('item detail', () => {
   ): Promise<Response> | Response => {
     const form = new FormData()
     form.append('file', file)
-    return app.request(`/api/items/${ref}/attachments`, { method: 'POST', body: form })
+    return app.request(`/api/boards/main/items/${ref}/attachments`, { method: 'POST', body: form })
   }
 
   it('edits the item, comments on it, and reads it all back', async () => {
     const app = appWith()
     const item = await created(app)
 
-    const edited = await app.request(`/api/items/${item.ref}`, {
+    const edited = await app.request(`/api/boards/main/items/${item.ref}`, {
       method: 'PATCH',
       ...json({ expectedVersion: item.version, body: '**bold**' }),
     })
     expect(edited.status).toBe(200)
-    const comment = await app.request(`/api/items/${item.ref}/comments`, {
+    const comment = await app.request(`/api/boards/main/items/${item.ref}/comments`, {
       method: 'POST',
       ...json({ body: 'ok' }),
     })
     expect(comment.status).toBe(201)
 
-    const detail = (await (await app.request(`/api/items/${item.ref}`)).json()) as {
+    const detail = (await (await app.request(`/api/boards/main/items/${item.ref}`)).json()) as {
       item: WorkUnit
       comments: { author: string; kind: string; body: string }[]
     }
@@ -242,7 +257,7 @@ describe('item detail', () => {
     const app = appWith()
     const item = await created(app)
     const patch = (body: string): Promise<Response> | Response =>
-      app.request(`/api/items/${item.ref}`, {
+      app.request(`/api/boards/main/items/${item.ref}`, {
         method: 'PATCH',
         ...json({ expectedVersion: item.version, body }),
       })
@@ -259,7 +274,7 @@ describe('item detail', () => {
     expect(res.status).toBe(201)
     const { id } = (await res.json()) as { id: string }
 
-    const file = await app.request(`/api/items/${item.ref}/attachments/${id}`)
+    const file = await app.request(`/api/boards/main/items/${item.ref}/attachments/${id}`)
     expect(file.status).toBe(200)
     expect(file.headers.get('content-type')).toBe('image/png')
     expect(file.headers.get('content-disposition')).toBe("inline; filename*=UTF-8''dot.png")
@@ -277,7 +292,7 @@ describe('item detail', () => {
     ] as const) {
       const res = await upload(app, item.ref, new File(['<script>1</script>'], name, { type }))
       const { id } = (await res.json()) as { id: string }
-      const file = await app.request(`/api/items/${item.ref}/attachments/${id}`)
+      const file = await app.request(`/api/boards/main/items/${item.ref}/attachments/${id}`)
       expect(file.headers.get('content-type')).toBe('application/octet-stream')
       expect(file.headers.get('content-disposition')).toMatch(/^attachment;/)
     }
@@ -290,13 +305,13 @@ describe('item detail', () => {
     const { id } = (await res.json()) as { id: string }
     const patch = async (body: string, version: string): Promise<WorkUnit> =>
       (await (
-        await app.request(`/api/items/${item.ref}`, {
+        await app.request(`/api/boards/main/items/${item.ref}`, {
           method: 'PATCH',
           ...json({ expectedVersion: version, body }),
         })
       ).json()) as WorkUnit
     const remove = (): Promise<Response> | Response =>
-      app.request(`/api/items/${item.ref}/attachments/${id}`, { method: 'DELETE' })
+      app.request(`/api/boards/main/items/${item.ref}/attachments/${id}`, { method: 'DELETE' })
 
     const shown = await patch(`![dot.png](attachment:${id})`, item.version)
     const refused = await remove()
@@ -307,9 +322,11 @@ describe('item detail', () => {
 
     await patch('', shown.version)
     expect((await remove()).status).toBe(200)
-    expect((await app.request(`/api/items/${item.ref}/attachments/${id}`)).status).toBe(404)
+    expect((await app.request(`/api/boards/main/items/${item.ref}/attachments/${id}`)).status).toBe(
+      404,
+    )
     expect((await remove()).status).toBe(404)
-    const detail = (await (await app.request(`/api/items/${item.ref}`)).json()) as {
+    const detail = (await (await app.request(`/api/boards/main/items/${item.ref}`)).json()) as {
       attachments: unknown[]
       comments: { kind: string; body: string }[]
     }
@@ -341,11 +358,14 @@ describe('tasks', () => {
     )
     const store = memoryStore()
     const app = createApp({
-      tracker,
+      boards: oneBoard({
+        tracker: tracker,
+        store: store,
+        flow: liveFlow(taskMapping),
+        trackerSettings: PINNED,
+      }),
       store,
-      flow: liveFlow(taskMapping),
       instance: createLiveInstance({ pollSeconds: 5 }),
-      trackerSettings: PINNED,
       storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
@@ -371,13 +391,16 @@ describe('tasks', () => {
 
   it('reads a task with what it waits for, comments on it, and takes it over', async () => {
     const { app, second } = await setup()
-    await app.request(`/api/tasks/${second.ref}/comments`, send('POST', { body: 'mine now' }))
+    await app.request(
+      `/api/boards/main/tasks/${second.ref}/comments`,
+      send('POST', { body: 'mine now' }),
+    )
     const moved = await app.request(
-      `/api/tasks/${second.ref}/transition`,
+      `/api/boards/main/tasks/${second.ref}/transition`,
       send('POST', { from: 'to-do', to: 'manual' }),
     )
     expect(await moved.json()).toMatchObject({ status: 'manual' })
-    expect(await (await app.request(`/api/tasks/${second.ref}`)).json()).toMatchObject({
+    expect(await (await app.request(`/api/boards/main/tasks/${second.ref}`)).json()).toMatchObject({
       task: { ref: second.ref, status: 'manual', blockedBy: [expect.any(String)] },
       comments: [
         { author: 'human', kind: 'note', body: 'mine now' },
@@ -389,13 +412,13 @@ describe('tasks', () => {
   it('a move off the task diagram is a 400, a stale one a 409', async () => {
     const { app, first } = await setup()
     const off = await app.request(
-      `/api/tasks/${first.ref}/transition`,
+      `/api/boards/main/tasks/${first.ref}/transition`,
       send('POST', { from: 'to-do', to: 'done' }),
     )
     expect(off.status).toBe(400)
     expect(await off.json()).toEqual({ error: `${first.ref} cannot go from to-do to done` })
     const stale = await app.request(
-      `/api/tasks/${first.ref}/transition`,
+      `/api/boards/main/tasks/${first.ref}/transition`,
       send('POST', { from: 'manual', to: 'done' }),
     )
     expect(stale.status).toBe(409)
@@ -404,12 +427,14 @@ describe('tasks', () => {
   it('edits and deletes a task, and refuses while an agent works on its item', async () => {
     const { app, store, item, first, second } = await setup()
     const edited = await app.request(
-      `/api/tasks/${first.ref}`,
+      `/api/boards/main/tasks/${first.ref}`,
       send('PATCH', { expectedVersion: first.version, title: 'Prepare well' }),
     )
     expect(await edited.json()).toMatchObject({ title: 'Prepare well' })
-    expect((await app.request(`/api/tasks/${second.ref}`, { method: 'DELETE' })).status).toBe(200)
-    expect((await app.request(`/api/tasks/${second.ref}`)).status).toBe(404)
+    expect(
+      (await app.request(`/api/boards/main/tasks/${second.ref}`, { method: 'DELETE' })).status,
+    ).toBe(200)
+    expect((await app.request(`/api/boards/main/tasks/${second.ref}`)).status).toBe(404)
 
     await store.createRun({
       target: item.ref,
@@ -421,7 +446,7 @@ describe('tasks', () => {
       workspace: '/w',
       leaseSeconds: 60,
     })
-    const refused = await app.request(`/api/tasks/${first.ref}`, { method: 'DELETE' })
+    const refused = await app.request(`/api/boards/main/tasks/${first.ref}`, { method: 'DELETE' })
     expect(refused.status).toBe(400)
     expect(await refused.json()).toEqual({
       error: `an agent is working on ${item.ref}; stop it before changing ${first.ref}`,
@@ -446,6 +471,7 @@ describe("MCP for the user's AI client", () => {
   it('lists the tools', async () => {
     const { tools } = await (await connect()).listTools()
     expect(tools.map((t) => t.name)).toEqual([
+      'list_boards',
       'list_board',
       'create_item',
       'move_item',
@@ -613,7 +639,7 @@ describe("MCP for the user's AI client", () => {
     expect(await order()).toEqual([a, b, c])
     await client.callTool({ name: 'rank_item', arguments: { ref: c, before: a } })
     expect(await order()).toEqual([c, a, b])
-    const res = await app.request(`/api/items/${a}/rank`, {
+    const res = await app.request(`/api/boards/main/items/${a}/rank`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ after: b }),
@@ -690,11 +716,9 @@ describe('the flow settings (D91)', () => {
       'M',
     )
     const app = createApp({
-      tracker,
+      boards: oneBoard({ tracker: tracker, store: store, flow: flow, trackerSettings: PINNED }),
       store,
-      flow,
       instance: createLiveInstance({ pollSeconds: 5 }),
-      trackerSettings: PINNED,
       storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
@@ -703,7 +727,7 @@ describe('the flow settings (D91)', () => {
     return { app, tracker }
   }
   const put = (app: ReturnType<typeof createApp>, version: number | undefined, flow: unknown) =>
-    app.request('/api/flow', {
+    app.request('/api/boards/main/flow', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...(version === undefined ? {} : { version }), flow }),
@@ -716,7 +740,7 @@ describe('the flow settings (D91)', () => {
 
   it('starts on the default, never saved, with what the form picks from', async () => {
     const { app } = await setup()
-    expect(await (await app.request('/api/flow')).json()).toEqual({
+    expect(await (await app.request('/api/boards/main/flow')).json()).toEqual({
       // The default rules run on the first agent (D114).
       flow: defaultFlow('fake'),
       agents: ['fake'],
@@ -734,17 +758,20 @@ describe('the flow settings (D91)', () => {
     const added = withStations([...stations.statuses, { id: 'ai-review', name: 'AI Review' }])
     const saved = await put(app, undefined, added)
     expect(await saved.json()).toEqual({ version: 1 })
-    const board = (await (await app.request('/api/board')).json()) as {
+    const board = (await (await app.request('/api/boards/main/board')).json()) as {
       columns: { status: string }[]
       unmatched: string[]
     }
     expect(board.columns.map((c) => c.status).at(-1)).toBe('ai-review')
     expect(board.unmatched).toEqual([])
-    expect(await (await app.request('/api/flow')).json()).toMatchObject({ version: 1, flow: added })
+    expect(await (await app.request('/api/boards/main/flow')).json()).toMatchObject({
+      version: 1,
+      flow: added,
+    })
 
     const stale = await put(app, undefined, DEFAULT_FLOW)
     expect(stale.status).toBe(409)
-    expect(await (await app.request('/api/flow')).json()).toMatchObject({ version: 1 })
+    expect(await (await app.request('/api/boards/main/flow')).json()).toMatchObject({ version: 1 })
   })
 
   it('the page asks for what the start prints about the tracker (D142)', async () => {
@@ -752,19 +779,24 @@ describe('the flow settings (D91)', () => {
     const store = memoryStore()
     const flow = await loadFlow(store, { agents: ['fake'], defaultMaxAttempts: 3 })
     const app = createApp({
-      tracker: Object.assign(Object.create(tracker) as typeof tracker, {
-        doctor: async () => [{ level: 'warning' as const, message: 'no column for to-do' }],
+      boards: oneBoard({
+        tracker: Object.assign(Object.create(tracker) as typeof tracker, {
+          doctor: async () => [{ level: 'warning' as const, message: 'no column for to-do' }],
+        }),
+        store: store,
+        flow: flow,
+        trackerSettings: {
+          current: () => ({ plugin: '@acme/tracker', options: {} }),
+        } as LiveTracker,
       }),
       store,
-      flow,
       instance: createLiveInstance({ pollSeconds: 5 }),
-      trackerSettings: { current: () => ({ plugin: '@acme/tracker', options: {} }) } as LiveTracker,
       storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
       tokens: createRunTokens(),
     })
-    expect(await (await app.request('/api/flow/check')).json()).toEqual({
+    expect(await (await app.request('/api/boards/main/flow/check')).json()).toEqual({
       findings: [
         { level: 'warning', where: 'tracker @acme/tracker', message: 'no column for to-do' },
       ],
@@ -773,11 +805,13 @@ describe('the flow settings (D91)', () => {
 
   it('the history lists every save newest first, each against the one before it (W4b)', async () => {
     const { app } = await setup()
-    expect(await (await app.request('/api/flow/history')).json()).toEqual({ versions: [] })
+    expect(await (await app.request('/api/boards/main/flow/history')).json()).toEqual({
+      versions: [],
+    })
     const added = withStations([...stations.statuses, { id: 'ai-review', name: 'AI Review' }])
     await put(app, undefined, added)
     await put(app, 1, { ...added, labels: { hold: 'paused' } })
-    const { versions } = (await (await app.request('/api/flow/history')).json()) as {
+    const { versions } = (await (await app.request('/api/boards/main/flow/history')).json()) as {
       versions: { version: number; flow: unknown; changes: { text: string }[] }[]
     }
     expect(versions.map((v) => [v.version, v.changes.map((c) => c.text)])).toEqual([
@@ -786,7 +820,7 @@ describe('the flow settings (D91)', () => {
     ])
     // Restoring is saving an old one again, through the same checks as any save.
     expect(await (await put(app, 2, versions[1]?.flow)).json()).toEqual({ version: 3 })
-    const after = (await (await app.request('/api/flow/history')).json()) as {
+    const after = (await (await app.request('/api/boards/main/flow/history')).json()) as {
       versions: typeof versions
     }
     expect(after.versions[0]?.changes.map((c) => c.text)).toEqual(['Hold label: paused → hold'])
@@ -816,7 +850,7 @@ describe('the flow settings (D91)', () => {
     expect(
       (await put(app, undefined, renamed({ id: 'needs-answers', name: 'Asked' }))).status,
     ).toBe(200)
-    const board = (await (await app.request('/api/board')).json()) as {
+    const board = (await (await app.request('/api/boards/main/board')).json()) as {
       columns: { status: string; displayName: string; items: unknown[] }[]
     }
     expect(board.columns.find((c) => c.status === 'needs-answers')).toMatchObject({
@@ -839,11 +873,14 @@ describe('the built board', () => {
     writeFileSync(join(webDir, 'index.html'), '<div id="app"></div>')
     writeFileSync(join(webDir, 'assets', 'app.js'), 'export {}')
     const app = createApp({
-      tracker: memoryTracker(),
+      boards: oneBoard({
+        tracker: memoryTracker(),
+        store: memoryStore(),
+        flow: liveFlow(mapping),
+        trackerSettings: PINNED,
+      }),
       store: memoryStore(),
-      flow: liveFlow(mapping),
       instance: createLiveInstance({ pollSeconds: 5 }),
-      trackerSettings: PINNED,
       storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
@@ -870,11 +907,14 @@ describe('instance settings (D105)', () => {
     const flow = await loadFlow(store, { agents: ['fake'], defaultMaxAttempts: 3 })
     const instance = createLiveInstance({ pollSeconds: 5 })
     const app = createApp({
-      tracker: memoryTracker(),
+      boards: oneBoard({
+        tracker: memoryTracker(),
+        store: store,
+        flow: flow,
+        trackerSettings: PINNED,
+      }),
       store,
-      flow,
       instance,
-      trackerSettings: PINNED,
       storeSettings: STORE_PAGE,
       agentSettings: AGENTS,
       approvals: APPROVALS,
@@ -937,7 +977,7 @@ describe('instance settings (D105)', () => {
       agent: 'fake',
       outcomes: { succeeded: 'split-review' },
     }
-    const saved = await app.request('/api/flow', {
+    const saved = await app.request('/api/boards/main/flow', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ flow: { ...DEFAULT_FLOW, rules: [rule] } }),

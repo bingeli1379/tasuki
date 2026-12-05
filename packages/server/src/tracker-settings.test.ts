@@ -50,14 +50,14 @@ const setup = async (blocked?: string) => {
   const clock = { now: () => new Date() }
   const store = createSqliteStore(db, clock)
   const flow = await loadFlow(store, { agents: [], defaultMaxAttempts: 3 })
-  const instance = createLiveInstance(pollDefaultFor(DEFAULT_TRACKER.plugin))
+  const instance = createLiveInstance(pollDefaultFor([DEFAULT_TRACKER.plugin]))
   const secrets = loadSecrets(dir)
   const live = await createLiveTracker(
     {
       store,
       flow,
-      instance,
       secrets,
+      switched: () => instance.rebase(pollDefaultFor([live.current().plugin])),
       ctx: { clock, configDir: dir, dataDir: dir },
       storePlugin: '@tasuki/sqlite',
       engineId: 'here',
@@ -281,7 +281,7 @@ describe('the tracker settings (D105, D106)', () => {
   it('a new tracker brings its own poll default unless one was saved', async () => {
     const { instance, live } = await setup()
     expect(instance.current().pollSeconds).toBe(5)
-    instance.rebase(pollDefaultFor('@tasuki/jira-cloud'))
+    instance.rebase(pollDefaultFor(['@tasuki/jira-cloud']))
     expect(instance.current().pollSeconds).toBe(30)
     await live.save(admin, undefined, '@tasuki/sqlite', { refPrefix: 'LAB' })
     expect(instance.current().pollSeconds).toBe(5)

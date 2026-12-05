@@ -55,7 +55,8 @@ flowchart LR
 要點：
 
 - 狀態轉移、權限、驗證只寫在 use case 與 domain 一處，REST、MCP、Poller 進來都過同一關。
-- MCP 有兩個入口：MCP facade 給 engine 派出的 agent，帶 run token，只能碰被派的那張 item；使用者 MCP（`/mcp`）給使用者自己的 AI client，身分是使用者，能做的事跟看板一樣（D57）。
+- MCP 有兩個入口：MCP facade 給 engine 派出的 agent，帶 run token，只能碰被派的那張 item；使用者 MCP（`/mcp`）給使用者自己的 AI client，身分是使用者，能做的事跟看板一樣（D57）。使用者 MCP 一個網址服務一個版子（`/mcp?board=<id>`，沒帶是這個人看得到的第一個），`list_boards` 列出看得到的版子（D155）。
+- 一個 engine 帶好幾個版子（D155）。每個版子一套：store 的切片（`scopedStore`：ref 加上 `<版子 id>/` 前綴、`flow`、`tracker`、`board` 文件存成 `<文件>@<版子 id>`；帳號、session、token、暫停旗標、實例設定整台共用）、流程、tracker、engine 迴圈、心跳（engineId 後面加 `#<版子 id>`）。poll 是一個計時器，每輪依序跑每個版子，兩個版子不會搶同一個空位；limits 是整台的，每個版子認領時扣掉其他版子正在跑的 Run。REST 屬於版子的路由在 `/api/boards/:board/` 底下，server 用 AsyncLocalStorage 記住這個請求是哪個版子。
 - port 的介面定義在 application 層，adapter 去實作它。
 - 真正需要寫成程式介面的是 Tracker、Store、Runner、Auth、Source，它們也是 plugin 的五個角色（D44、D88、D154）。stage 是 config，model 是 agent 的參數，前端是 API 的 client。
 - 所有用到現在時間的地方都從 `Clock` 拿，不直接呼叫 `Date.now()`。
@@ -236,7 +237,7 @@ Jira 模式下 ticket 在 Jira，Run 在 store，兩邊靠 key 互指。tracker 
 | tracker | sqlite 或 Jira | Jira，或跟 store 同一個 postgres、MySQL、SQL Server、MongoDB |
 | store | sqlite | 共用機器時 postgres、MySQL、SQL Server 或 MongoDB（D130、D146） |
 | 登入 | 預設不登入，只綁 127.0.0.1 | 設 auth，或放在反向代理後面 |
-| 單 instance | 是 | 是，一個 tracker project 一個 engine（D66） |
+| 單 instance | 是 | 是，一個 tracker project 一個版子（D66、D155） |
 
 ## 暫定技術棧
 

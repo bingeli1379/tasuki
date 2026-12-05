@@ -6,12 +6,17 @@ import {
   withUnkeyedItems,
   unkeyedStation,
   type Clock,
+  scopedStore,
+  type Board,
   type DoctorFinding,
+  type StorePort,
   type RunnerPort,
   type TrackerPort,
 } from '@tasuki/core'
 import { hostname } from 'node:os'
+import { join } from 'node:path'
 import { styleText } from 'node:util'
+import { readBoards } from './boards'
 import { loadConfig } from './config'
 import { loadFlow, type LiveFlow } from './flow'
 import { loadInstance, pollDefaultFor, type LiveInstance } from './instance'
@@ -136,10 +141,8 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
     return report()
   }
   const base = { clock, configDir: config.configDir, dataDir: config.dataDir }
-  // The store holds the flow, and the rules in it are what the rest is checked against.
-  let flow: LiveFlow
+  // The store holds the flows, and the rules in them are what the rest is checked against.
   let instance: LiveInstance
-  let tracker: TrackerSettings
   let agents: AgentsSettings
   let repos: ReposSettings
   let store: Awaited<ReturnType<typeof loadStore>>
@@ -156,59 +159,84 @@ export async function runDoctor(configPath: string | undefined, clock: Clock): P
     )
     return report()
   }
+  // Each board's tracker and flow, checked on its own and named in what is found (D155).
+  const boards: { board: Board; store: StorePort; tracker: TrackerSettings; flow: LiveFlow }[] = []
   try {
     const secrets = loadSecrets(config.dataDir)
-    tracker = (await readTrackerSettings(store, secrets, config.configDir, config.store.plugin))
-      .settings
     agents = (await readAgentSettings(store, secrets, config.configDir)).settings
     repos = (await readRepoSettings(store, secrets)).settings
-    instance = await loadInstance(store, pollDefaultFor(tracker.plugin))
-    flow = await loadFlow(store, {
-      agents: Object.keys(agents),
-      defaultMaxAttempts: instance.current().limits.defaultMaxAttempts,
-    })
+    const listed = (await readBoards(store)).boards
+    const trackers = await Promise.all(
+      listed.map(async (board) => {
+        const scoped = scopedStore(store, board.id)
+        return {
+          board,
+          store: scoped,
+          tracker: (
+            await readTrackerSettings(scoped, secrets, config.configDir, config.store.plugin)
+          ).settings,
+        }
+      }),
+    )
+    instance = await loadInstance(store, pollDefaultFor(trackers.map((t) => t.tracker.plugin)))
+    for (const t of trackers)
+      boards.push({
+        ...t,
+        flow: await loadFlow(t.store, {
+          agents: Object.keys(agents),
+          defaultMaxAttempts: instance.current().limits.defaultMaxAttempts,
+        }),
+      })
   } catch (e) {
     fail('settings', e)
     return report()
   }
   // On the key files the engine wrote: a plugin fetched with a key is checked with it too.
   const dataDir = config.dataDir
-  const ctx = {
-    ...base,
-    statuses: flow.statuses,
-    gitAccess: (url: string) => gitAccessOf(repos, dataDir, url),
-  }
-  try {
-    const port = withSharedStatuses(
-      withUnkeyedItems(
-        (
-          await openTracker(tracker, {
-            configDir: config.configDir,
-            ctx,
-            store,
-            storePlugin: config.store.plugin,
-          })
-        ).tracker,
+  const gitAccess = (url: string) => gitAccessOf(repos, dataDir, url)
+  const ctx = { ...base, statuses: NO_STATUSES, gitAccess }
+  for (const { board, store: scoped, tracker, flow } of boards) {
+    const named = (f: Finding): Finding => ({ ...f, where: `${f.where} on ${board.name}` })
+    try {
+      const port = withSharedStatuses(
+        withUnkeyedItems(
+          (
+            await openTracker(tracker, {
+              configDir: config.configDir,
+              ctx: {
+                ...base,
+                dataDir: join(config.dataDir, 'boards', board.id),
+                board: board.id,
+                statuses: flow.statuses,
+                gitAccess,
+              },
+              store: scoped,
+              storePlugin: config.store.plugin,
+            })
+          ).tracker,
+          flow.statuses,
+          () => unkeyedStation(flow.current().workflow.roles),
+        ),
+        scoped,
         flow.statuses,
-        () => unkeyedStation(flow.current().workflow.roles),
-      ),
-      store,
-      flow.statuses,
-    )
-    findings.push(
-      ...(await engineCheck(
-        port,
-        clock,
-        engineIdOf(config.dataDir),
-        instance.current().pollSeconds,
-      )),
-      ...(await trackerChecks(port, tracker.plugin, flow)),
-    )
-  } catch (e) {
-    fail(`tracker ${tracker.plugin}`, e)
+      )
+      findings.push(
+        ...(
+          await engineCheck(
+            port,
+            clock,
+            `${engineIdOf(config.dataDir)}#${board.id}`,
+            instance.current().pollSeconds,
+          )
+        ).map(named),
+        ...(await trackerChecks(port, tracker.plugin, flow)).map(named),
+      )
+    } catch (e) {
+      fail(`tracker ${tracker.plugin} on ${board.name}`, e)
+    }
   }
   // What a rule runs on has to work; an agent no rule picks is the Agents page's to flag.
-  const used = new Set(flow.current().rules.map((r) => r.agent))
+  const used = new Set(boards.flatMap(({ flow }) => flow.current().rules.map((r) => r.agent)))
   const runners: Record<string, RunnerPort> = {}
   for (const [name, agent] of Object.entries(agents)) {
     if (!used.has(name)) continue

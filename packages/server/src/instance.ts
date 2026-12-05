@@ -28,9 +28,12 @@ export interface InstanceContext {
 }
 
 // Jira searches are slower and rate limited, so it is polled less often.
-export const pollDefaultFor = (trackerPlugin: string): InstanceContext => ({
-  // Each round asks a hosted tracker or source something, and it counts the requests.
-  pollSeconds: ['@tasuki/jira-cloud', '@tasuki/github', '@tasuki/gitlab'].includes(trackerPlugin)
+// One poll goes round every board (D155), so a board on a hosted tracker or source slows all of
+// them down: each round asks it something, and it counts the requests.
+export const pollDefaultFor = (trackerPlugins: readonly string[]): InstanceContext => ({
+  pollSeconds: trackerPlugins.some((p) =>
+    ['@tasuki/jira-cloud', '@tasuki/github', '@tasuki/gitlab'].includes(p),
+  )
     ? 30
     : 5,
 })

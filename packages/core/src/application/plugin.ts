@@ -13,6 +13,10 @@ export interface PluginContext {
   // The folder the config file is in; relative paths in plugin options resolve against it.
   configDir: string
   dataDir: string
+  // The board a tracker or a source serves (D155). A tracker that keeps its own items keeps
+  // each board's apart: sqlite already does, its dataDir being the board's folder; one that
+  // borrows the store's database puts its tables beside the store's under a name of its own.
+  board?: string
   statuses: StatusMap
   // How git reaches a url that falls under an entry with an SSH key on the Repositories page
   // (D120): that entry's url, and the ssh command offering its key. Undefined, or no answer,

@@ -73,7 +73,7 @@ const setup = async () => {
   const live = await createLiveAgents(
     {
       store,
-      flow,
+      flows: () => [flow],
       secrets,
       ctx: { clock, configDir: dir, dataDir: dir, statuses: flow.statuses },
     },
@@ -211,7 +211,7 @@ describe('the agents settings (D107, D110)', () => {
     const live = await createLiveAgents(
       {
         store,
-        flow,
+        flows: () => [flow],
         secrets,
         ctx: {
           clock: { now: () => new Date() },

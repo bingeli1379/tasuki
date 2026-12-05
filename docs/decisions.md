@@ -507,6 +507,7 @@
 - 現在的狀態：S10 之前沒有任何偵測。同時開 `pnpm dev` 跟 Jira E2E 就會撞到，跑 Jira E2E 前要先關掉 dev。
 - 重新檢視：engine 自己掛掉的停機時間變得不能接受時（目前靠 lease 復原，重開就接回去）；有人需要多個 engine 分工時。
 
+- 2026-12-05 補記（D155）：一個 engine 帶好幾個版子之後，擋的單位是版子：同一個 tracker project 只能被一個版子接。心跳的 engineId 是「主機名:data dir#版子 id」，同一個 engine 的兩個版子接同一個 project 也會互擋。
 ## D67 engine 與它派出的 agent 移動東西都要留原因
 - 決定：
   - 非人的移動，也就是 engine 與 engine 派出的 agent 造成的 item 或 task status 改變，一律在被移動的那張留一則 `system` comment 寫原因。人移動的不用，透過使用者 MCP 叫 AI 移動也算人（D57），`move_item` 不加 reason。
@@ -1863,5 +1864,14 @@
   - 快速同步是「從別的版子套用」：列出差異，人勾要哪些，確認才寫入。不做繼承（base 加覆寫）：差一點的那一點記在哪一層會一直說不清，base 一改好幾個版子一起變，W4b 的歷史也難讀。status 對照不同步，不同 tracker 的 status 不是同一個東西，各版子用 T7 自己補站。
   - 同一個 tracker project 照舊只能被一個版子接，心跳照擋（D66 改寫成「一個 tracker project 一個版子」）。
   - 排在 S14 之前：store 每份文件都多一層版子，beta 使用者升版要整個重來，趁還沒人用時做。
-- 待定：access 要不要細到版子（某人只看得到某個版子）。動工前問作者。
-- 重新檢視：要多台 engine 分工時（D66）。
+  - access（作者 2026-12-05 選的）：每個版子一份「誰看得到」（userId 清單，空著是每個人），admin 全部看得到；access 等級照舊整台一個。沒選每個版子各給等級：等於把整套 access 複製到每個版子，一個人用的情境換不到什麼。
+- 做法（B1，2026-12-05）：
+  - 版子清單是整台的設定文件 `boards`（`{ id, name, people? }`），從沒存過時是一個 `main`。id 從名字來（小寫、數字、`-`），存了就不變，網址與 store 都用它。
+  - 不改五個 store 的表：core 的 `scopedStore` 包在 store 外面，Run 的 target 與 item、`unit_status`、`source_link` 的 ref 加上 `<版子 id>/` 前綴，`flow`、`tracker`、`board` 三份文件存成 `<文件>@<版子 id>`，帳號、session、token、暫停、`instance`、`agents`、`repos`、`boards` 直接穿過去。兩個版子都有 `TSK-1` 也不會撞。
+  - 自己存卡片的 tracker：sqlite 的 `ctx.dataDir` 換成 `<dataDir>/boards/<id>`；postgres、MySQL、SQL Server、MongoDB 借 store 的連線時，schema 或 database 加上 `_<id>`（`ctx.board`），使用者自己填的不動。MySQL 因此要能建 database。工作目錄也在版子的資料夾裡。
+  - engine：每個版子一個 engine（`createEngine`），心跳的 engineId 加 `#<id>`，run token 記著版子，`/agent-mcp` 照它找回版子的 tracker 與 store。poll 是一個計時器，每輪依序跑每個版子；limits 整台算，認領時扣掉其他版子正在跑的 Run（`othersLive`）。poll 的預設看所有版子：有一個是 Jira、GitHub、GitLab 就是 30 秒。
+  - server：屬於版子的 REST（flow、tracker、board、items、tasks、people）搬到 `/api/boards/:board/`，middleware 照路徑找出版子、看不到的回 404，放進 AsyncLocalStorage，handler 裡的 `tracker`、`store`、`flow` 轉到那個版子，路由內容不用改。`GET`、`PUT /api/boards` 列與存版子清單。使用者 MCP 一個網址一個版子（`/mcp?board=<id>`），多一個 `list_boards`，28 個 tool 不用各加參數。agents 存檔時檢查與 rebase 所有版子的流程；General 頁改預設次數也是。doctor 每個版子查一次，在「哪裡」那欄寫 `on <版子名>`。
+  - 看板：網址的 `?board=<id>` 決定在哪個版子，沒有或看不到就是第一個。所有呼叫都走 `api.ts` 的 `call()`，在那裡把屬於版子的路徑改寫成 `/api/boards/<id>/...`。header 在版子超過一個時多一個選單，切換就是換網址重新載入。齒輪多一頁 Boards（admin）：改名、加、刪、選誰看得到；刪的版子要沒有 Run 在跑，它的資料留在 store 與資料夾裡。
+  - 從別的版子套用：Workflow 頁多一個「From another board」，拿表單裡現在這份跟來源版子存的那份比，每一站、每條規則、角色、站的順序、hold label 各一個勾選，說明沿用歷史頁的 `describeChanges`。站的 tracker status 不比、不帶過來，新的站要自己對。勾完放進表單，存檔是一般的存檔，驗證與歷史照舊。
+- 實測：`pnpm test` 963 條（1 條 skip）、`pnpm check` 0 error。新的：`scopedStore` 對真的 sqlite 3 條（兩個版子各自的 Run 與 `TSK-1`、各自的文件與共用的 `instance`、各自的站與 source link 與共用的暫停）；`flow-apply` 3 條（列差異而 tracker status 不算、只帶勾的而保留這邊的 tracker status、角色與 hold label 與順序）。E2E 多 2 條：Boards 頁加版子、header 切過去、建卡、從 Main 只拿 Triage 一站存檔後多一欄、切回 Main 看不到那張卡；有登入時只選 amy 的版子 amy 看得到、bo 的選單沒有它而 API 回 404。`pnpm e2e` 36 條過，`pnpm e2e:github`、`pnpm e2e:gitlab` 各 3 條過。整套 `pnpm e2e:jira` 跑了兩次：第一次 32 條的測試都過，掛在最後刪 KAN 卡片的 `afterAll` 超過 30 秒（S13 打開 dispatch 之後多了好幾張 task），改成四張一起刪、時限兩分鐘；第二次 30 條過、2 條掛（split 到 accepted 那條、Approve 或 Deny 那條，都是等到的時候 Run 還沒結束），單獨重跑兩條都過。Approve 那條在 S13 時也這樣掛過一次，整套跑時的不穩沒有穩定重現。
+- 重新檢視：要多台 engine 分工時（D66）；每個版子要不同的 poll 間隔時；有人要每個版子各自的 access 等級時。

@@ -1,12 +1,15 @@
 import {
   assertEditsInstance,
   InvalidInput,
+  MAIN_BOARD,
   needsSetup,
+  scopedStore,
   type Account,
   type Clock,
   type OptionField,
   type StorePort,
 } from '@tasuki/core'
+import { readBoards } from './boards'
 import type { PluginRef } from './config'
 import { defaultFlow } from './flow'
 import {
@@ -122,11 +125,16 @@ export function createStoreSettings(deps: StoreDeps): StoreSettings {
         deps.signsIn && (await needsSetup(opened)) ? setupTokenFor(deps.dataDir) : undefined
       // A store with no flow starts like a fresh init, its default rules on the agent init picked:
       // the one the rules here run on (D114, D132). Nothing else comes over (D131).
+      // From the first board here, onto the one board a new store starts with (D155).
+      const first = (await readBoards(deps.store)).boards[0]?.id ?? MAIN_BOARD.id
       const agent = (
-        (await deps.store.latestSettings('flow'))?.value as { rules?: { agent?: unknown }[] }
+        (await scopedStore(deps.store, first).latestSettings('flow'))?.value as {
+          rules?: { agent?: unknown }[]
+        }
       )?.rules?.[0]?.agent
-      if (typeof agent === 'string' && (await opened.latestSettings('flow')) === undefined)
-        await opened.saveSettings('flow', undefined, defaultFlow(agent), actor.displayName)
+      const fresh = scopedStore(opened, MAIN_BOARD.id)
+      if (typeof agent === 'string' && (await fresh.latestSettings('flow')) === undefined)
+        await fresh.saveSettings('flow', undefined, defaultFlow(agent), actor.displayName)
       writeStorePointer(deps.dataDir, deps.secrets, { plugin: rawPlugin, options: next })
       deps.restart()
       return setup === undefined ? {} : { setup: `/?setup=${encodeURIComponent(setup)}` }

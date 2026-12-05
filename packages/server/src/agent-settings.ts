@@ -93,7 +93,8 @@ export interface LiveAgents {
 
 export interface AgentsDeps {
   store: StorePort
-  flow: LiveFlow
+  // Every board's flow: a rule on any of them may name an agent (D155).
+  flows: () => readonly LiveFlow[]
   secrets: Secrets
   ctx: PluginContext
 }
@@ -161,7 +162,7 @@ export async function createLiveAgents(
   deps: AgentsDeps,
   initial: { settings: AgentsSettings; version?: number },
 ): Promise<LiveAgents> {
-  const { store, flow, secrets, ctx } = deps
+  const { store, flows, secrets, ctx } = deps
   let settings = initial.settings
   let version = initial.version
   let runners = await buildAll(settings, ctx)
@@ -239,10 +240,11 @@ export async function createLiveAgents(
       }
       const names = Object.keys(next)
       // A flow never saved has the default rules, which move to the first agent (D114).
-      const orphaned =
+      const orphaned = flows().flatMap((flow) =>
         flow.saved().version === undefined
           ? []
-          : flow.current().rules.filter((r) => !names.includes(r.agent))
+          : flow.current().rules.filter((r) => !names.includes(r.agent)),
+      )
       if (orphaned.length > 0)
         throw new InvalidInput(
           `rules still use these agents; point them elsewhere on the Workflow page first: ${orphaned
@@ -254,7 +256,7 @@ export async function createLiveAgents(
       runners = built
       settings = next
       version = saved.version
-      flow.rebase({ ...flow.context, agents: names })
+      for (const flow of flows()) flow.rebase({ ...flow.context, agents: names })
       return saved.version
     },
     async expand(actor, plugin, key, value) {

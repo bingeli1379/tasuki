@@ -72,6 +72,10 @@ export interface EngineDeps {
   mcpUrl: string
   // What its heartbeat on the tracker says it is (D66).
   engineId: string
+  // The board it works (D155), named on each Run's token.
+  board: string
+  // Runs going on the engine's other boards: the limit is the whole machine's (D155).
+  othersLive?: () => Promise<number>
   log?: (message: string) => void
 }
 
@@ -150,7 +154,7 @@ export function createEngine(deps: EngineDeps): Engine {
     named: ReturnType<typeof itemStatusNames>,
   ): Promise<{ done: Promise<void> }> {
     const runner = deps.runners()[rule.agent]
-    const token = tokens.issue(run.id, rule)
+    const token = tokens.issue(run.id, rule, deps.board)
     // The interval is read again each time: a fixed one outlives a shorter lease saved on the
     // General page, and the Run expires while its agent is still alive.
     let renew: NodeJS.Timeout
@@ -273,7 +277,7 @@ export function createEngine(deps: EngineDeps): Engine {
         const blocked = deps.blockedAgents?.() ?? new Set<string>()
         const ready = rules.filter((r) => !blocked.has(r.agent))
         const claimed = await claimItems({ tracker: mine, store, named }, ready, {
-          maxConcurrentRuns: limits().maxConcurrentRuns,
+          maxConcurrentRuns: limits().maxConcurrentRuns - ((await deps.othersLive?.()) ?? 0),
           leaseSeconds: limits().leaseSeconds,
           workspaceRoot: deps.workspaceRoot,
           holdLabel,

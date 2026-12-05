@@ -156,8 +156,41 @@ export class ApiError extends Error {
   }
 }
 
+// One of the boards an engine serves (D155).
+export interface Board {
+  id: string
+  name: string
+  // Who sees it besides the admins, by userId; unset: everyone.
+  people?: string[]
+}
+
+// The board the page shows, named in its address as ?board=id. Everything a board owns is
+// asked of it; a switch loads the page again on the other one.
+let board: string | undefined
+export const currentBoard = (): string =>
+  (board ??= new URLSearchParams(globalThis.location?.search ?? '').get('board') ?? '')
+export function showBoard(id: string): void {
+  board = id
+  const url = new URL(location.href)
+  if (url.searchParams.get('board') === id) return
+  url.searchParams.set('board', id)
+  history.replaceState(history.state, '', url)
+}
+export const boardLink = (id: string): string => {
+  const url = new URL(location.href)
+  url.searchParams.set('board', id)
+  return url.pathname + url.search
+}
+
+const OWNED = /^\/api\/(flow|tracker|board|items|tasks|people)(?=[/?]|$)/
+const onBoard = (path: string): string =>
+  path.replace(
+    OWNED,
+    (_, what: string) => `/api/boards/${encodeURIComponent(currentBoard())}/${what}`,
+  )
+
 export async function call<T>(path: string, init?: RequestInit): Promise<T> {
-  const res = await fetch(path, init)
+  const res = await fetch(onBoard(path), init)
   const data: unknown = await res.json()
   // The session ended (its ttl, sign-out elsewhere, a disabled account): back to the sign-in
   // page. Not for signing in itself, whose 401 is a wrong password.
@@ -173,6 +206,6 @@ export const sendJson = (method: string, body: unknown): RequestInit => ({
 })
 
 export const attachmentUrl = (ref: string, id: string): string =>
-  `/api/items/${encodeURIComponent(ref)}/attachments/${encodeURIComponent(id)}`
+  onBoard(`/api/items/${encodeURIComponent(ref)}/attachments/${encodeURIComponent(id)}`)
 
 export const messageOf = (e: unknown): string => (e instanceof Error ? e.message : String(e))

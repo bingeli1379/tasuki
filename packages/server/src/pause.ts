@@ -1,4 +1,4 @@
-import { pauseEngine, resumeEngine, type Clock } from '@tasuki/core'
+import { MAIN_BOARD, pauseEngine, resumeEngine, scopedStore, type Clock } from '@tasuki/core'
 import { loadConfig } from './config'
 import { defaultFlow } from './flow'
 import { loadStore, NO_STATUSES } from './plugin-loader'
@@ -32,7 +32,8 @@ export async function seedFlow(
   clock: Clock,
   agent: string,
 ): Promise<boolean> {
-  const store = await storeOf(configPath, clock)
+  // A fresh engine has the one board, main (D155).
+  const store = scopedStore(await storeOf(configPath, clock), MAIN_BOARD.id)
   if ((await store.latestSettings('flow')) !== undefined) return false
   await store.saveSettings('flow', undefined, defaultFlow(agent), 'tasuki init')
   return true

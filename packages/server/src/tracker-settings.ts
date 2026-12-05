@@ -21,7 +21,6 @@ import {
   type TrackerPort,
 } from '@tasuki/core'
 import type { LiveFlow } from './flow'
-import { pollDefaultFor, type LiveInstance } from './instance'
 import { offeredPlugins, type OfferedPlugin } from './plugin-catalog'
 import {
   loadSource,
@@ -87,12 +86,13 @@ export interface LiveTracker {
 export interface TrackerDeps {
   store: StorePort
   flow: LiveFlow
-  instance: LiveInstance
   secrets: Secrets
   ctx: Omit<PluginContext, 'statuses'>
   // The store's plugin, whose tracker holds the board when a source is picked (D154).
   storePlugin: string
   engineId: string
+  // Told once the board moved to another tracker, whose poll default may differ.
+  switched?: () => void
   // An error message when another engine already runs the rules on this tracker (D66).
   otherEngine(tracker: TrackerPort): Promise<string | undefined>
 }
@@ -143,7 +143,7 @@ export async function createLiveTracker(
   deps: TrackerDeps,
   initial: { settings: TrackerSettings; version?: number },
 ): Promise<LiveTracker> {
-  const { store, flow, instance, secrets, ctx } = deps
+  const { store, flow, secrets, ctx } = deps
   const build = async (
     settings: TrackerSettings,
   ): Promise<{ tracker: TrackerPort; source?: SourcePort }> => {
@@ -316,9 +316,7 @@ export async function createLiveTracker(
       settings = next
       version = saved.version
       if (retargets) await clearHeartbeat(before, deps.engineId).catch(() => {})
-      if (moves) {
-        instance.rebase(pollDefaultFor(next.plugin))
-      }
+      if (moves) deps.switched?.()
       flow.unmatched = await unmatchedStatuses(port, flow.current().statuses)
       return saved.version
     },

@@ -47,7 +47,7 @@ const STORE = `{ name: 'store', apiVersion: 1, store: () => ({
   latestSettings: async (doc) =>
     ({
       instance: { version: 1, value: { poll: { intervalSeconds: 30 } } },
-      tracker: { version: 1, value: { plugin: 'tracker', options: {} } },
+      'tracker@main': { version: 1, value: { plugin: 'tracker', options: {} } },
       agents: {
         version: 1,
         value: {
@@ -56,7 +56,7 @@ const STORE = `{ name: 'store', apiVersion: 1, store: () => ({
           unused: { plugin: 'runner', options: {} },
         },
       },
-      flow: { version: 1, value: ${JSON.stringify({ ...DEFAULT_FLOW, rules: RULES })} },
+      'flow@main': { version: 1, value: ${JSON.stringify({ ...DEFAULT_FLOW, rules: RULES })} },
     })[doc],
 }) }`
 const tracker = (heartbeat: string) => `{
@@ -97,8 +97,8 @@ describe('doctor', () => {
     )
     expect(await runDoctor(path, clock)).toBe(1)
     expect(printed()).toEqual([
-      'error: engine: another engine runs the rules on this project: other:/data, seen 30s ago. Stop it first; one project takes one engine (D66)',
-      'error: tracker tracker: no transition from 1 to 2',
+      'error: engine on Main: another engine runs the rules on this project: other:/data, seen 30s ago. Stop it first; one project takes one engine (D66)',
+      'error: tracker tracker on Main: no transition from 1 to 2',
       'error: agent broken: plugin "runner": create runner: options.model must be a model name',
       'warning: agent main: allowedTools is empty',
       'doctor: 3 errors, 1 warnings',
@@ -123,7 +123,7 @@ describe('doctor', () => {
       {
         store: STORE,
         tracker: tracker(
-          `{ engineId: ${JSON.stringify(`${hostname()}:${join(dir, 'data')}`)}, lastSeen: '2026-11-22T10:00:59.000Z' }`,
+          `{ engineId: ${JSON.stringify(`${hostname()}:${join(dir, 'data')}#main`)}, lastSeen: '2026-11-22T10:00:59.000Z' }`,
         ),
       },
       {

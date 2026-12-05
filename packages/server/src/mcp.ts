@@ -23,6 +23,7 @@ import {
   assignItem,
   updateTask,
   type Account,
+  type Board,
   type StorePort,
   type TrackerPort,
 } from '@tasuki/core'
@@ -38,6 +39,9 @@ export interface McpDeps {
   flow: LiveFlow
   approvals: Approvals
   actor: Account
+  // The board this address serves, and every board the person sees, for list_boards (D155).
+  board: Board
+  boards: readonly Board[]
 }
 
 const json = (value: unknown): { content: { type: 'text'; text: string }[] } => ({
@@ -46,12 +50,32 @@ const json = (value: unknown): { content: { type: 'text'; text: string }[] } => 
 
 // The user's own AI client (Claude Code, Codex) acting as the user: the same use cases as
 // the board, so whatever a person can do on the board this can do too (D57).
-export function createMcpServer({ tracker, store, flow, approvals, actor }: McpDeps): McpServer {
+export function createMcpServer({
+  tracker,
+  store,
+  flow,
+  approvals,
+  actor,
+  board,
+  boards,
+}: McpDeps): McpServer {
   const { workflow, rules, holdLabel } = flow.current()
   const statuses = flow.statuses
   const server = new McpServer({ name: 'tasuki', version: '0.0.0' })
   const { entry } = workflow.roles
   const noAgent = 'while no agent works on its item (stop_run first)'
+  server.registerTool(
+    'list_boards',
+    {
+      description:
+        `Every board you can see; this address serves ${board.name} (id ${board.id}). Each board ` +
+        'has its own tracker, flow and items; reach another one at this address with ' +
+        '?board=<id> in place of what it has now.',
+      inputSchema: {},
+    },
+    async () =>
+      json({ serving: board.id, boards: boards.map((b) => ({ id: b.id, name: b.name })) }),
+  )
   server.registerTool(
     'list_board',
     {

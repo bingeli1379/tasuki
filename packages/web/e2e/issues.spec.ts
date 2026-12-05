@@ -72,7 +72,7 @@ const remote = (): Remote => (test.info().project.name === 'gitlab' ? gitlab() :
 // A new issue takes the list a few seconds to show (D154), then a poll round to come in.
 const reloadUntilVisible = async (page: Page, card: Locator): Promise<void> => {
   await expect(async () => {
-    await Promise.all([page.waitForResponse('**/api/board'), page.reload()])
+    await Promise.all([page.waitForResponse('**/api/boards/*/board'), page.reload()])
     await expect(card).toBeVisible({ timeout: 1_000 })
   }).toPass({ timeout: 45_000 })
 }
