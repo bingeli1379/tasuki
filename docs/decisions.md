@@ -1032,6 +1032,11 @@
   - 讀檔時 `dispatch` 規則不收 `claim` 與自己宣告的結果，設定頁選 Dispatch 時也不顯示這兩樣。doctor 第 8 條多列 dispatch 會走的 task 轉移。
   - fake runner 在 dispatch 時從 task 自己的標題讀 `[fake:...]`，只回報，不碰 task。
 - 實測：`pnpm test` 490 條、`pnpm check` 沒有錯誤。engine 的整合測試多 8 條：沒有互相等待的 task 一起跑、其餘照順序、全 done 送 `in-review`；`needs_input` 轉 manual、item 進 `blocked`、人做完後接回；失敗兩次後第三輪轉 manual；Stop 只停那一張；人移走 task 或 item 時 soft cancel，而且 split 規則在 task 的 agent 還在時不認領；hold 停掉所有 task 的 agent；lease 過期送回 `to-do` 再跑 attempt 2；worker 只有讀與留言的 tool。E2E 的 sqlite 18 條過，多的一條是 `parallel` 站：在 split-review 把一張 task 改名成 `[fake:hang]`、送到 `parallel`、在 task 詳情按 Stop、標成 done，另一張由自己的 agent 做完，item 到 `In Review` 顯示 2/2。Jira 沒有跑：KAN 沒有 `parallel` 這個 status，E2E 的 Jira 流程把 dispatch 規則拿掉；Jira 的 task workflow 允不允許 `in-progress → done` 這類轉移，要用 doctor 對 KAN 查。
+- 2026-12-05 補記，Jira 上驗過：
+  - doctor 對一條 dispatch 規則（盯 `parallel`、結果 `in-review` 與 `blocked`）算出的轉移查 KAN：task 的 `to-do → in-progress`、`in-progress → done`、`in-progress → manual`、`in-progress → to-do`、`to-do → manual` 都准，沒有任何一條轉移的 finding。
+  - KAN 用 T8 的 `pushStatuses` 補了 `Parallel`（10037），根目錄 `.env` 的 `JIRA_TEST_ITEM_STATUSES` 多 `parallel`。E2E 的 Jira 流程不再拿掉 dispatch 規則，dispatch 那條也不再跳過 jira：`pnpm e2e:jira -g dispatch` 過（task 各自開跑、對一張 task 按 Stop 只停那一張，1.4 分鐘）。
+  - 整套 `pnpm e2e:jira`（11.3 分鐘）：30 條過、1 條 skip、1 條掛。掛的是「agent 問的指令讓卡片亮燈、Approve 或 Deny」，單獨重跑過（43.7 秒），整套才會掛，沒有穩定重現。
+  - 順便看到：KAN 看板的欄從 D153 那次之後只剩 To Do，doctor 對每個 status 報一條「沒有欄」的 warning。`pushStatuses` 排的是已經存在的欄，補不回來，要在 Jira 的看板設定手動加；它在只剩一欄時照樣回 `ordered: true`。
 - 重新檢視：Channels 能在 headless 用、要給 `execute` 加快 soft stop 時（plan.md 待驗證）；要讓 AI 審單張 task 時（目前 dispatch 不走 `in-review`）；要限制單張 item 的平行數時。
 
 ## D103 agent 讀得到附件

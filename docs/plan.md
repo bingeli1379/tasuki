@@ -67,7 +67,7 @@
 | S12b | 互動式 `tasuki init`：選 tracker、agent、要不要登入，Jira 的 issue type 與 link type 向 Jira 查好寫進 config 並附上名稱（D50）；status 對照照舊在設定頁（已完成，D99） | 空資料夾 `tasuki init` 答完問題，直接 `tasuki start` 跑得起來 |
 | S12c | container image（本機 build，在 OrbStack 跑），claude-cli 加 `api-key` 與 `oauth-token` 認證（已完成，D100） | `docker run` 起來後用 token 真的派一次 claude |
 | S12d | codex runner 與 testkit 的 runner 契約，做到契約測試會過（已完成，D101；作者沒有 Codex 帳號，真的跑留在待驗證） | config 寫 codex 的 agent，`doctor` 與契約測試通過 |
-| S13 | engine 依賴圖排程 task、單張 task 的 kill（M2）：`dispatch` mode，跟 `execute` 並存（sqlite 已完成，D102；Jira 待驗證） | 規則換成 `dispatch`，沒有互相等待的 task 一起跑，task 詳情按 Stop 只停那一張 |
+| S13 | engine 依賴圖排程 task、單張 task 的 kill（M2）：`dispatch` mode，跟 `execute` 並存（已完成，D102；Jira 2026-12-05 驗過） | 規則換成 `dispatch`，沒有互相等待的 task 一起跑，task 詳情按 Stop 只停那一張 |
 | W5 | 幾站共用同一個 tracker status，item 在哪站記在 store（已完成，D104） | 設定頁把 `refining` 與 `split-done` 都設成 To Do，卡片在兩站之間移動時 Jira 不動、重新整理後還在原站；在 Jira 把卡拖走，看板跟著 Jira |
 | W6a | 啟動設定縮到開機必要的第一半：`poll`、`limits` 進 store（實例設定，General 頁只給 admin）、config 檔選用、`dataDir` 預設 `~/.tasuki`、環境變數、齒輪改成下拉選單（已完成，D105） | 空資料夾直接 `tasuki start` 起得來；在 General 頁改 poll，不用重啟就生效 |
 | W6b | tracker 進 store、Tracker 頁的表單由 plugin 描述、加密金鑰、secret 只寫不讀、`init` 不再問 tracker（已完成，D105、D106、D111；W7 把 agent 也搬走，`init` 只剩登入與 port） | 在設定頁接上 Jira，token 存完只看得到「已設定」 |
@@ -151,7 +151,6 @@ S13 做完、進 S14 之前，作者自己把整個產品測過一輪並調整�
 
 - codex 真的叫模型時的行為（D101，作者沒有 Codex 帳號）：`exec` 模式下 `approval_policy="never"` 能不能直接呼叫 tasuki 的 MCP tool，還是要另外設 tool 的批准；`workspace-write` 的 sandbox 預設不給網路，agent 能不能 `git push`；`api-key` 用的 `CODEX_API_KEY` 是從官方 SDK 的原始碼讀到的，沒實際打過。headless 的參數、`thread.started` 的 session、resume 找不到時的訊息、`-c` 注入 http MCP 都已經用 0.169.0 實際驗過。claude 的部分已在 S8 與 S12c 驗過（D76、D100）。
 - Claude Code 的 Channels（MCP server 主動推事件進正在跑的 session）能不能給 `execute` 當比較快的 soft stop（D102）：它是 stdio、要 `--channels` 指名、還在 research preview，2.1.323 的 `--help` 裡沒有這個旗標，`claude -p` 底下收不收得到沒查。tasuki 的 facade 是 stateless 的 http，現在推不了。就算推到了，停不停 subagent 還是 orchestrator 自己決定，仍然是 soft。codex 有沒有類似的沒查。
-- `dispatch` 在 Jira 上（D102）：KAN 的 task workflow 允不允許 engine 走的 `to-do → in-progress`、`in-progress → done`、`in-progress → manual`、`to-do → manual`，用 `doctor` 對一份有 dispatch 規則的流程查；KAN 要多一個給 dispatch 盯的 item status，E2E 的 Jira 流程才能跑那一條。
 - agent 讀附件（D103）：真的 claude 收到 `read_attachment` 回的 image content 看不看得到圖、resource blob（PDF 這類）會不會讀；codex 兩種都沒查。
 - 通知（D122）：Chrome 與 Safari 在背景分頁照樣發桌面通知、點了會帶回分頁並開卡；背景每 30 秒讀看板對 Jira 的 rate limit 有沒有影響。
 - agent 照契約自己讀 repo 的說明（D121）：真的 Run 在 midas 這種有 CLAUDE.md 與 local skill 的 repo 上，會不會先讀、會不會在對的時候讀 skill 全文、寫出來的有沒有照著做。

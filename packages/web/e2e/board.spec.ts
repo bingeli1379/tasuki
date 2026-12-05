@@ -694,7 +694,6 @@ test('a dispatch rule runs each task on its own, and Stop on a task ends only th
   page,
   request,
 }) => {
-  test.skip(test.info().project.name === 'jira', 'KAN has no status for the dispatch station')
   test.setTimeout(180_000)
   const title = `e2e dispatch ${Date.now()}`
   const ref = await createThroughApi(request, title)

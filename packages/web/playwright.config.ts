@@ -186,7 +186,7 @@ const rules = [
     outcomes: { succeeded: 'in-review', changes: 'in-progress' },
   },
   // M2 (S13): the engine runs each task on its own, at a station of its own so execute keeps
-  // in-progress. KAN has no such status, so the Jira flow leaves it out.
+  // in-progress. KAN has a Parallel status for it (D102).
   {
     id: 'dispatch',
     watch: 'parallel',
@@ -270,7 +270,7 @@ const trackers = [
           },
           flow: {
             workflow: jiraWorkflow(),
-            rules: rules.filter((r) => r.dispatch !== true),
+            rules,
           },
         },
       ]
