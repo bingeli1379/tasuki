@@ -1841,6 +1841,11 @@
   - GitHub 與 GitLab 的 poll 預設跟 Jira 一樣 30 秒，每輪都會打它們。
   - `list` 會落後：GitHub 實測（2026-12-05，`bingeli1379/test-tasuki-sdd`）新開的 issue 約 5 秒才出現在 `GET /repos/{repo}/issues?state=open`，關掉的約 3 秒才消失，`GET` 單張是即時的。所以 `syncSource` 只在 `list` 與上次同步的結果不同時才 `get` 那張 issue，照 `get` 決定；沒這樣做的話，tasuki 剛關的 issue 下一輪還在 list 裡，會被當成在 GitHub 重開、把卡搬回 To Do。testkit 的 source 契約對 `list` 的斷言等最多 20 秒。
 - 實測：`pnpm test` 948 條（1 條 skip）、`pnpm check` 0 error；core 多 11 條（拉進來只一次、進 done 留摘要再關而且只關一次、沒有成功的 Run 只關不講話、GitHub 關掉移到 done 並照 Run 決定講不講、重開回 entry、移出 done 重開、兩邊同一輪都動時 issue 贏、刪掉的卡與不見的 issue 與只是 list 撈不到的都不動、移卡撞到 StatusConflict 下一輪再試、list 還列著剛關的 issue 時先讀 issue、拉進來的 item 帶 issue 與留言當 sections）；五個 store 的契約多一條（`sourceLinks`）；`github` 用假的 GitHub 跑 source 契約與三條自己的（濾掉 PR、只拿 assignee 的、翻頁；用網址讀別的 repo；options 的錯誤訊息）。`pnpm test:github` 對 `bingeli1379/test-tasuki-sdd` 15 條過。`pnpm e2e:github` 3 條過：issue 帶留言進 To Do，詳情看得到 issue 內文與留言，拖到 Ready to Split 跑完 split，移到 Done 後 GitHub 上多一則 `**split**: The fake runner reported succeeded.` 的摘要、issue 關掉；另一張在 GitHub 關掉後卡片自己到 Done、沒有留言。`pnpm e2e` 34 條過。
+- 做法（PL3，2026-12-05）：
+  - `@tasuki/gitlab` 跟 GitHub 同一個形狀，多一欄選填的 GitLab 網址（空著是 gitlab.com），自架的 GitLab 很常見。project 填路徑（`group/sub/name`），API 用 URL encode 過的路徑當 id。
+  - gitlab.com 現在給的 `web_url` 是 `/-/work_items/N`，不是 `/-/issues/N`（2026-12-05 在 `bingeli1379/test-tasuki-sdd` 看到，issue 改成 work item 之後的樣子）；REST 照樣在 `/projects/:id/issues/:iid` 讀得到。key 照它給的網址存，兩種網址都認。
+  - notes 裡 GitLab 自己寫的（`system: true`，例如「changed the description」）不算留言，不給 agent。
+  - 實測：`pnpm test` 957 條（1 條 skip）；`gitlab` 用假的 GitLab 跑 source 契約與三條自己的（只拿 assignee 的、翻頁、濾掉系統 note；用網址讀別的 project、兩種網址；options 的錯誤訊息與預設網址）。`pnpm test:gitlab` 對 `bingeli1379/test-tasuki-sdd`（private）15 條過。E2E 的 spec 跟 GitHub 共用一份（`issues.spec.ts`），`pnpm e2e:gitlab` 3 條過、`pnpm e2e:github` 再跑一次 3 條過；預設的 `pnpm e2e` 照舊 34 條，不含這份。
 - 重新檢視：有人要讓團隊在 GitHub、GitLab 上看站時；要兩台機器接同一個 repo 時。
 
 ## D155 一台 engine 帶多個版子

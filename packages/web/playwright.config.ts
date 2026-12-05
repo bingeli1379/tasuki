@@ -22,11 +22,15 @@ const jiraVars = [
 // Only from `pnpm e2e:jira` (D145): the jira project empties the Jira test project first.
 const withJira = process.env['TASUKI_TEST_JIRA'] === '1' && jiraVars.every((v) => process.env[v])
 
-// Only from `pnpm e2e:github` (D154): the github project closes every open issue in the test
-// repo first, as the jira one empties its project.
+// Only from `pnpm e2e:github` and `pnpm e2e:gitlab` (D154): each project closes every open
+// issue in its test repo or project first, as the jira one empties its project.
 const withGitHub =
   process.env['TASUKI_TEST_GITHUB'] === '1' &&
   ['GITHUB_TOKEN', 'GITHUB_TEST_REPO'].every((v) => process.env[v])
+const withGitLab =
+  process.env['TASUKI_TEST_GITLAB'] === '1' &&
+  ['GITLAB_TOKEN', 'GITLAB_TEST_PROJECT'].every((v) => process.env[v])
+const gitlabUrl = process.env['GITLAB_URL'] ?? 'https://gitlab.com'
 
 // Workers load this file again; reuse the folder the main process made.
 process.env['TASUKI_E2E_DIR'] ??= mkdtempSync(join(tmpdir(), 'tasuki-e2e-'))
@@ -116,6 +120,37 @@ if (
 ) {
   process.env['TASUKI_E2E_GITHUB_CLOSED'] = '1'
   await closeGitHubIssues()
+}
+
+async function closeGitLabIssues(): Promise<void> {
+  const at = `${gitlabUrl}/api/v4/projects/${encodeURIComponent(String(process.env['GITLAB_TEST_PROJECT']))}/issues`
+  const headers = {
+    Authorization: `Bearer ${process.env['GITLAB_TOKEN']}`,
+    'Content-Type': 'application/json',
+  }
+  for (;;) {
+    const res = await fetch(`${at}?state=opened&per_page=100`, { headers })
+    if (!res.ok) throw new Error(`closing the GitLab test issues: list ${res.status}`)
+    const open = (await res.json()) as { iid: number }[]
+    if (open.length === 0) return
+    for (const i of open) {
+      const closed = await fetch(`${at}/${i.iid}`, {
+        method: 'PUT',
+        headers,
+        body: JSON.stringify({ state_event: 'close' }),
+      })
+      if (!closed.ok) throw new Error(`closing the GitLab test issues: #${i.iid} ${closed.status}`)
+    }
+    await new Promise((r) => setTimeout(r, 6000))
+  }
+}
+if (
+  withGitLab &&
+  (picked.length === 0 || picked.includes('gitlab')) &&
+  process.env['TASUKI_E2E_GITLAB_CLOSED'] === undefined
+) {
+  process.env['TASUKI_E2E_GITLAB_CLOSED'] = '1'
+  await closeGitLabIssues()
 }
 
 // The poll interval and the agents are instance settings, saved by flow.setup.ts (D105,
@@ -242,32 +277,58 @@ const trackers = [
     : []),
 ]
 
-// Issues from GitHub (D154): its own engine and spec, the board tests make cards of their own.
-const github = withGitHub
-  ? [
-      {
-        name: 'github',
-        api: 8793,
-        web: 5184,
-        config: {},
-        testMatch: 'github.spec.ts',
-        tracker: {
-          plugin: '@tasuki/github',
-          options: { repo: process.env['GITHUB_TEST_REPO'], token: process.env['GITHUB_TOKEN'] },
+// Issues from GitHub and GitLab (D154): an engine and a spec of their own, the board tests
+// make cards of their own.
+const sourceFlow = {
+  workflow: { statuses: DEFAULT_WORKFLOW.statuses, roles: DEFAULT_WORKFLOW.roles },
+  rules: rules.filter((r) => r.id === 'split'),
+}
+const sources = [
+  ...(withGitHub
+    ? [
+        {
+          name: 'github',
+          api: 8793,
+          web: 5184,
+          config: {},
+          testMatch: 'issues.spec.ts',
+          tracker: {
+            plugin: '@tasuki/github',
+            options: { repo: process.env['GITHUB_TEST_REPO'], token: process.env['GITHUB_TOKEN'] },
+          },
+          flow: sourceFlow,
         },
-        flow: {
-          workflow: { statuses: DEFAULT_WORKFLOW.statuses, roles: DEFAULT_WORKFLOW.roles },
-          rules: rules.filter((r) => r.id === 'split'),
+      ]
+    : []),
+  ...(withGitLab
+    ? [
+        {
+          name: 'gitlab',
+          api: 8794,
+          web: 5185,
+          config: {},
+          testMatch: 'issues.spec.ts',
+          tracker: {
+            plugin: '@tasuki/gitlab',
+            options: {
+              baseUrl: gitlabUrl,
+              project: process.env['GITLAB_TEST_PROJECT'],
+              token: process.env['GITLAB_TOKEN'],
+            },
+          },
+          flow: sourceFlow,
         },
-      },
-    ]
-  : []
+      ]
+    : []),
+]
 
 // Official plugins are not CLI dependencies (D146): installed next to the configs, where
-// `tasuki plugin add` would put it.
-if (withGitHub && !existsSync(join(dir, 'node_modules/@tasuki/github'))) {
+// `tasuki plugin add` would put them.
+for (const { name } of sources) {
+  const at = join(dir, 'node_modules/@tasuki', name)
+  if (existsSync(at)) continue
   mkdirSync(join(dir, 'node_modules/@tasuki'), { recursive: true })
-  symlinkSync(join(repoRoot, 'packages/github'), join(dir, 'node_modules/@tasuki/github'))
+  symlinkSync(join(repoRoot, 'packages', name), at)
 }
 
 // Signing in on its own engine (S9, D89): the board tests run with nobody signing in. It
@@ -297,10 +358,10 @@ const signInHttp = {
 }
 process.env['TASUKI_E2E_AUTH_HTTP_DATA'] = join(dir, signInHttp.name)
 
-const SIGN_IN_SPECS = ['sign-in.spec.ts', 'sign-in-http.spec.ts', 'github.spec.ts']
+const SIGN_IN_SPECS = ['sign-in.spec.ts', 'sign-in-http.spec.ts', 'issues.spec.ts']
 const engines = [
   ...trackers.map((t) => ({ ...t, testIgnore: SIGN_IN_SPECS })),
-  ...github,
+  ...sources,
   ...[signIn, signInHttp].filter((e) => picked.length === 0 || picked.includes(e.name)),
 ]
 const services =
@@ -320,7 +381,7 @@ const config: PlaywrightTestConfig = defineConfig({
   reporter: process.env['CI'] ? 'github' : 'list',
   projects: [
     // Each tracker's engine starts on the default flow; this saves the one its tests need.
-    ...[...trackers, ...github].map((t) => ({
+    ...[...trackers, ...sources].map((t) => ({
       name: `${t.name}-flow`,
       testMatch: 'flow.setup.ts',
       use: { baseURL: `http://localhost:${t.web}` },
@@ -333,7 +394,7 @@ const config: PlaywrightTestConfig = defineConfig({
         ? { testMatch: t.testMatch }
         : { testIgnore: SIGN_IN_SPECS, dependencies: [`${t.name}-flow`] }),
     })),
-    ...github.map((t) => ({
+    ...sources.map((t) => ({
       name: t.name,
       use: { baseURL: `http://localhost:${t.web}`, browserName: 'chromium' as const },
       testMatch: t.testMatch,

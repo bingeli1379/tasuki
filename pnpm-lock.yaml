@@ -304,6 +304,15 @@ importers:
         specifier: workspace:*
         version: link:../testkit
 
+  packages/gitlab:
+    devDependencies:
+      '@tasuki/core':
+        specifier: workspace:*
+        version: link:../core
+      '@tasuki/testkit':
+        specifier: workspace:*
+        version: link:../testkit
+
   packages/jira-cloud:
     dependencies:
       marklassian:

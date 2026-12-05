@@ -14,6 +14,8 @@
     "e2e:jira": "TASUKI_TEST_JIRA=1 pnpm --filter @tasuki/web e2e --project jira",
     "test:github": "TASUKI_TEST_GITHUB=1 vp test run packages/github",
     "e2e:github": "TASUKI_TEST_GITHUB=1 pnpm --filter @tasuki/web e2e --project github",
+    "test:gitlab": "TASUKI_TEST_GITLAB=1 vp test run packages/gitlab",
+    "e2e:gitlab": "TASUKI_TEST_GITLAB=1 pnpm --filter @tasuki/web e2e --project gitlab",
     "prepare": "vp config --no-agent",
     "verify:plugin-example": "vp run -r build && node scripts/verify-plugin-example.ts",
     "verify:cli-install": "vp run -r build && node scripts/verify-cli-install.ts"
