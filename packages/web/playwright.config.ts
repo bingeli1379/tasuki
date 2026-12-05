@@ -43,10 +43,14 @@ const picked = process.argv.flatMap((arg, i, all) =>
 )
 
 // Both Jira projects watch KAN, and a Jira project takes one engine (D66): jira-direct runs only
-// when asked for by name, never next to jira.
-const jiraProjects = ['jira', 'jira-direct'].filter((name) =>
-  name === 'jira' ? picked.length === 0 || picked.includes(name) : picked.includes(name),
+// when asked for by name, never next to jira. Workers load this file without the command line,
+// so they read the main process's pick.
+process.env['TASUKI_E2E_JIRA_PROJECTS'] ??= JSON.stringify(
+  ['jira', 'jira-direct'].filter((name) =>
+    name === 'jira' ? picked.length === 0 || picked.includes(name) : picked.includes(name),
+  ),
 )
+const jiraProjects: string[] = JSON.parse(process.env['TASUKI_E2E_JIRA_PROJECTS'])
 if (withJira && jiraProjects.length > 1)
   throw new Error('jira and jira-direct both watch the Jira test project: run them one at a time')
 

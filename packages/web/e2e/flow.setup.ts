@@ -21,7 +21,12 @@ setup('save the settings the board tests need', async ({ request }, info) => {
   // board needs to read itself again and show it Running.
   await save(request, '/api/instance', { instance: { poll: { intervalSeconds: 2 } } })
   const tracker = info.project.metadata['tracker'] as object | undefined
-  if (tracker !== undefined) await save(request, '/api/boards/main/tracker', tracker)
+  // jira and jira-direct take KAN one after the other: the engine of the last run was seen within
+  // three polls and counts as another engine until then (D66). One still running stays red.
+  if (tracker !== undefined)
+    await expect(() => save(request, '/api/boards/main/tracker', tracker)).toPass({
+      timeout: 20_000,
+    })
   await save(request, '/api/agents', { agents: info.project.metadata['agents'] })
   await save(request, '/api/boards/main/flow', { flow: info.project.metadata['flow'] })
   // A new engine starts paused (D114); turned on once its rules are in, as a person would.
